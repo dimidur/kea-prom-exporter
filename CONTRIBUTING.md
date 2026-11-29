@@ -21,8 +21,9 @@ the log will say so.
 
 ## Development
 
-The `go` line in `go.mod` is the only place the Go version is set, down to the
-patch: CI installs it and the image build compiles with it. The `golang` base
+The `go` line in `go.mod` is the one place the Go version is chosen, down to
+the patch: CI installs it and the image build compiles with it. The `go` line
+in `tools/go.mod` must equal it, as `go test` checks. The `golang` base
 tag in the `Dockerfile` only bootstraps that build and is updated on its own; it
 does not need to match. With the default `GOTOOLCHAIN`, an older local Go
 downloads the `go.mod` version, so expect a download on your first build. A
@@ -45,14 +46,21 @@ locally, run the pinned version rather than `@latest`.
 
 A change that drops statement coverage below a floor in
 `coverage-baseline.json` fails; add tests rather than lower a floor.
-`scripts/coverage-ratchet.sh` runs the same check locally.
+`.github/scripts/coverage-ratchet.sh` runs the same check locally.
 
-Logic that decides what CI commits or publishes lives in `scripts/`, not in a
-workflow, so that it can be tested; a workflow only chooses, by event, branch
-or tag, which runs get to call it. A change to a script there comes with
-tests in `scripts/tests/`, one bats file per script, against the fakes in
-`scripts/fakes/` rather than the network. `scripts/test-scripts.sh` runs them
-as CI does, fetching the pinned bats on first use; it needs git and jq.
+Logic that decides what CI commits or publishes lives in `.github/scripts/`,
+not in a workflow, so that it can be tested; a workflow only chooses, by event,
+branch or tag, which runs get to call it. A change to a script there comes with
+tests in `tests/` beside it, in the bats file named after it, against the fakes
+in `fakes/` rather than the network. `.github/scripts/test-scripts.sh` runs
+them as CI does, fetching the pinned bats on first use; it needs git, jq and
+ssh-keygen.
+
+So does a change to the git hook in `.githooks/`. A change to
+`.commitlint.yaml` comes with the messages it newly accepts or rejects in
+`.github/scripts/tests/commitlint/commit-messages.bats`, which runs the real
+commitlint, with Go, and the network the first time, to build it:
+`.github/scripts/test-scripts.sh .github/scripts/tests/commitlint`.
 
 ## Tests without a Kea instance
 
@@ -87,13 +95,13 @@ from the standby capture, and the inline `status-get` payloads in `ha_test.go`,
 for HA topologies that cannot be captured either: a downed partner, a backup
 server, and a hub with several relationships. **Check them against what Kea
 accepts before trusting them**: a payload the daemon would reject makes a test
-that passes while proving nothing. Two constraints are enforced at config time,
-not in the `status-get` response:
+that passes while proving nothing. These constraints are enforced at config
+time, not in the `status-get` response:
 
 - Server names must be unique across *all* relationships.
 - More than one relationship requires *every* one to be hot-standby.
 
-Two fields of one partner also have to agree: with the partner in touch,
+Fields of one partner also have to agree: with the partner in touch,
 `communication-interrupted: true` needs an `age` of at least
 `max-response-delay` divided by 1000 and rounded down (60 by default).
 
@@ -146,9 +154,9 @@ func TestSomething(t *testing.T) {
 ```
 
 Table-driven tests mark the sections inside the subtest, where the acting
-happens, not around the table literal. The bats tests in `scripts/tests/`
-follow the same style, with `# Arrange` markers; a table's rows are calls to
-a helper that holds the markers.
+happens, not around the table literal. The bats tests in
+`.github/scripts/tests/` follow the same style, with `# Arrange` markers; a
+table's rows are calls to a helper that holds the markers.
 
 A test that cannot fail is worse than no test. When adding one, make it fail
 first: break the code it guards and watch it go red.
@@ -172,16 +180,37 @@ first: break the code it guards and watch it go red.
 - **Metric names are an API.** Renaming one breaks dashboards and alerts
   downstream, so treat it as a breaking change.
 
+## Pull requests
+
+Every commit a pull request adds but its merges, made with the hook or
+without it, and the pull request's title follow
+[Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), by the
+rules in `.commitlint.yaml`. Once per clone, enable the hook that checks each
+commit as you make it; it needs Go, as the build does, and replaces any hooks
+of your own in `.git/hooks`, which then no longer run:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+`fixup!`, `squash!` and `amend!` commits are refused too: give each commit a
+message of its own, and rework one with `git rebase -i` rather than
+`git commit --fixup`.
+
+A pull request carries exactly one of the category labels in
+`.github/release.yml`, by which the release notes are sorted: `maintenance`
+for anything that is not a fix, a feature, a dependency update or a breaking
+change. Without the rights to label it, name the category in its
+description, and whoever merges it applies the label. The `category-label`
+check fails until it has one; Renovate labels its own.
+
 ## Releases
 
-Maintainer only: a release is cut by tagging `vX.Y.Z`. Whoever merges a pull
-request labels it with its category from `.github/release.yml` first, since
-the release notes are sorted by those labels; Renovate labels its own. A
-release runs the workflows and scripts of the commit it tags, so tag a patch
-to an older line on a commit that carries `main`'s current `.github/` and
-`scripts/`: older copies move `latest` back to it. For the same reason, once
-a higher release exists, do not re-run or dispatch the release of v0.3.1 or
-an earlier tag.
+Maintainer only: a release is cut by tagging `vX.Y.Z`. A release runs the
+workflows and scripts of the commit it tags, so tag a patch to an older line
+on a commit that carries `main`'s current `.github/`: older copies move
+`latest` back to it. For the same reason, once a higher release
+exists, do not re-run or dispatch the release of v0.3.1 or an earlier tag.
 
 Re-run a failed release rather than tagging past it: its tag holds back
 every lower release until it publishes

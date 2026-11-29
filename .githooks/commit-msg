@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Rejects a commit message that is not a Conventional Commit, with commitlint
+# and the rules in .commitlint.yaml: docs/design.md, "Commits follow
+# Conventional Commits". commitlint is the version tools/go.mod pins, which go
+# builds on first use, and again whenever the pin moves.
+#
+# git's own message file is let through when it holds a merge: the merge git
+# is recording, while MERGE_HEAD is there (MERGE_MSG from git merge,
+# COMMIT_EDITMSG from the git commit that ends a conflicted one), or a merge
+# amended with its message unchanged, by --no-edit or in the editor.
+#
+# Usage:
+#   .githooks/commit-msg <message-file>
+#
+# Exit status: 0 when the message is accepted; 1 when it is rejected; 2 on a
+# usage error or a message file that cannot be read; 127 when there is no go.
+# When go cannot build commitlint, go's own, which is 1 or 2 too, after go's
+# message.
+set -euo pipefail
+
+if [[ "$#" -ne 1 ]]; then
+	echo "usage: $0 <message-file>" >&2
+	exit 2
+fi
+message="$1"
+root="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
+
+# The message as git leaves it when an editor ran: what git commit -v puts
+# below the scissors line cut off, and the comment lines stripped. The
+# scissors line is known here in git's default comment character, #.
+edited="$(LC_ALL=C sed '/^# -\{24\} >8 -\{24\}$/,$d' "${message}" | git stripspace --strip-comments)"
+
+if edit_message="$(git rev-parse --git-path COMMIT_EDITMSG 2>/dev/null)"; then
+	merge_head="$(git rev-parse --git-path MERGE_HEAD)"
+	if [[ -e "${merge_head}" ]]; then
+		merge_message="$(git rev-parse --git-path MERGE_MSG)"
+		if [[ "${message}" -ef "${merge_message}" || "${message}" -ef "${edit_message}" ]]; then
+			exit 0
+		fi
+	fi
+	# The merge's stored message, without the signature's report that
+	# log.showSignature would add, against the file, both as an editor's file
+	# is left: whitespace cleaned and comment lines stripped. That holds for
+	# --no-edit too, and under commit.cleanup=verbatim, where git writes its
+	# file as it is.
+	if [[ "${message}" -ef "${edit_message}" ]] && git rev-parse -q --verify HEAD^2 >/dev/null; then
+		merged="$(git log -1 --no-show-signature --format=%B HEAD | git stripspace --strip-comments)"
+		if [[ "${edited}" == "${merged}" ]]; then
+			exit 0
+		fi
+	fi
+fi
+
+# git stores the first line that is not blank as the subject, as it is, when
+# no editor ran, as with -m; to git only spaces, tabs and carriage returns are
+# blank. commitlint drops every line of nothing but whitespace, Unicode
+# whitespace included, and every line that starts with #, and judges the line
+# after them instead. A message of nothing but comment lines is refused
+# whether git would keep it or strip it.
+first="$(LC_ALL=C sed -n $'/[^ \t\r]/{p;q;}' "${message}")"
+
+# Prints why a message whose subject does not start with a letter is refused.
+refusal() {
+	if [[ -z "${first}" ]]; then
+		echo "the message is empty"
+		return
+	fi
+	if [[ -z "${edited}" ]]; then
+		echo "the message holds nothing but comment lines, which git keeps as the message when no editor ran"
+		return
+	fi
+	echo "the subject, the first line that is not blank, does not start with a letter"
+}
+
+if ! LC_ALL=C grep -q '^[A-Za-z]' <<<"${first}"; then
+	refusal >&2
+	exit 1
+fi
+
+# go builds commitlint in tools/, whose go.mod pins it: with modules on, with
+# no workspace of the user's hiding tools/ or asking for another go, and for
+# this machine, whatever GOOS and GOARCH say for the user's own builds. go
+# env prints each value on a line of its own. commitlint reads any stdin that
+# is not a character device in preference to --message, so it is given
+# /dev/null.
+export GO111MODULE=on GOWORK=off
+host="$(go -C "${root}/tools" env GOHOSTOS GOHOSTARCH)"
+commitlint="$(GOOS="${host%%[[:space:]]*}" GOARCH="${host##*[[:space:]]}" go -C "${root}/tools" tool -n commitlint)"
+exec "${commitlint}" lint --config "${root}/.commitlint.yaml" --message "${message}" </dev/null

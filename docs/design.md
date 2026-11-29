@@ -129,8 +129,8 @@ particular numbers.
 ## Coverage is held to a ratchet
 
 Coverage that is only reported drifts down one untested branch at a time. The
-ratchet (`scripts/coverage-ratchet.sh`) holds every file, and the total, to a
-floor that only rises.
+ratchet (`.github/scripts/coverage-ratchet.sh`) holds every file, and the
+total, to a floor that only rises.
 
 - **Floors with slack.** A floor sits 2 points below the coverage that set it
   and never above 90. It catches a file losing its tests without demanding
@@ -178,7 +178,7 @@ not pass through the proxy at all.
 
 So CI commits the version and coverage badges as SVG files to the `badges`
 branch, which holds only them and a README saying what the branch is for,
-and from which the README links them (`scripts/badge.sh`). Each SVG is
+and from which the README links them (`.github/scripts/badge.sh`). Each SVG is
 shields.io's static badge, fetched in CI, where no proxy is waiting on it.
 Fetching rather than drawing with a third-party action means no third-party
 action runs in the job that holds the write token, so fetching and
@@ -238,6 +238,60 @@ every lower release.
 
 For the image, that means building and pushing the version tag alone, then
 deciding, then moving `latest` and the minor line's tag onto the pushed
-version without rebuilding (`scripts/tag-image.sh`). Deciding before the
-build would leave the build's minutes between the decision and the move,
+version without rebuilding (`.github/scripts/tag-image.sh`). Deciding before
+the build would leave the build's minutes between the decision and the move,
 long enough for a higher release to move `latest` first and be overwritten.
+
+## Commits follow Conventional Commits
+
+A commit's type says what kind of change it is before its diff is read, and a
+pull request's title becomes its line in the release notes. One script
+(`.githooks/commit-msg`) checks both, with one config. As a git hook it
+rejects a commit's message before the commit exists. In CI it runs again on
+every commit a pull request adds, and on the title, which exists only there
+(`.github/scripts/check-pr-commits.sh`); that catches what never passed the
+hook, such as a fresh clone, Renovate or a commit made on GitHub.
+
+The checker is the Go port of commitlint: a handful of dependencies, no
+repository to open, and its own list of messages to let through. The hook
+works around its input habits, such as reading stdin before the file it is
+named, and the comments beside each workaround say how; canary tests in
+`.github/scripts/tests/commitlint/` fail once a new commitlint drops a habit,
+so that its workaround can go with it. The hook judges a message as git stores it
+without an editor, since git runs it before it strips an editor's comments
+and gives it no sign of whether it will. conform, the other Go checker, was
+tried and dropped: it opens the repository through go-git, which refuses
+partial clones and sparse checkouts, has no list of messages to let through,
+and brings several times the dependencies. Node's commitlint would bring Node
+and a lockfile into the repository, and the Python and Rust checkers a
+runtime or an installer of their own.
+
+commitlint is a Go tool that `tools/go.mod` pins, a module of its own so that
+its dependencies stay out of the exporter's. `go tool` builds the pinned
+version on first use, keeps it in go's build cache for each platform, and
+builds again when the pin moves, so a Renovate update reaches every clone
+with its next commit; go is needed at every commit. `go run` at a version
+would ask the module proxy on every run, and so refuse every commit offline.
+
+The specification limits no lengths. Headers may run to 100 bytes, as
+commitlint's conventional preset allows 100 characters, and Renovate's
+titles fit; the Go port counts bytes. Bodies have no line limit, since
+dependency updates quote long URLs. A type is spelled as the config lists it,
+in lower case: the specification allows any case, but commitlint does not.
+
+A merge's own message is never checked, since CI lists no merge commits: the
+hook lets through the merge git is recording, and a merge amended with its
+message unchanged. git gives the hook no sign of amending, so
+`git commit -C HEAD` on a merge passes the hook too, and CI judges the commit
+it makes. The hook decides from git's state rather than from the subject's
+wording, so that a commit is judged as CI will judge it: a merge in words of
+its own passes, and an ordinary commit worded like a merge does not. A
+message headed as git heads a revert or a reapply, `Revert "<subject>"` or
+`Reapply "<subject>"`, is let through, whoever wrote it. commitlint's own
+wider list of exemptions is off, so a `fixup!`, `squash!` or `amend!` commit
+is rejected like any other, since `main` takes merge commits and would keep
+it as it is.
+
+Every pull request also carries one category label, by which GitHub sorts
+the release notes. A ruleset cannot require a label, so a check fails
+without one, for the ruleset to require.
