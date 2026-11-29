@@ -16,5 +16,7 @@ kea-prom-exporter-*
 .markdownlint-cli2.jsonc
 cspell.json
 LICENSE
-scripts
+.githooks
+.commitlint.yaml
+tools
 coverage-baseline.json

@@ -28,17 +28,26 @@
       "minimumReleaseAge": "14 days"
     },
     {
-      "description": "go.mod's go line is the project's only Go version, so it follows every Go release; Renovate leaves it alone by default.",
+      "description": "go.mod's go line is the project's one Go version, and tools/go.mod's must equal it, so both follow every Go release in one pull request; Renovate leaves them alone by default.",
       "matchManagers": ["gomod"],
       "matchDepNames": ["go"],
       "matchDepTypes": ["golang"],
-      "rangeStrategy": "bump"
+      "rangeStrategy": "bump",
+      "groupName": "go"
     },
     {
       "description": "Indirect modules are pinned in go.mod like any other, so they move with every release too; Renovate leaves them alone by default.",
       "matchManagers": ["gomod"],
       "matchDepTypes": ["indirect"],
       "enabled": true
+    },
+    {
+      "description": "tools/go.mod pins the tools themselves, which go lists as indirect; the tools' own dependencies move with them, by go mod tidy, rather than one pull request each.",
+      "matchManagers": ["gomod"],
+      "matchFileNames": ["tools/go.mod"],
+      "matchDepTypes": ["indirect"],
+      "matchPackageNames": ["!github.com/conventionalcommit/commitlint"],
+      "enabled": false
     },
     {
       "description": "The renovate-version input of renovatebot/github-action has no place to write a digest, so a digest pin of it can never be applied.",
@@ -107,8 +116,8 @@
     },
     {
       "customType": "regex",
-      "description": "The bats tools scripts/test-scripts.sh fetches, each a tag and the commit it points to.",
-      "managerFilePatterns": ["/^scripts/test-scripts\\.sh$/"],
+      "description": "The bats tools .github/scripts/test-scripts.sh fetches, each a tag and the commit it points to.",
+      "managerFilePatterns": ["/^\\.github/scripts/test-scripts\\.sh$/"],
       "matchStrings": [
         "# renovate: depName=(?<depName>\\S+)\\n\\w+=(?<currentValue>v\\d+\\.\\d+\\.\\d+)@(?<currentDigest>[a-f0-9]{40})"
       ],

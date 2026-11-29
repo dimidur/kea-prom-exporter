@@ -1,8 +1,8 @@
 ---
 name: setup cli
 description: >-
-  Puts the gh and jq that the scripts under scripts/ rely on first on PATH,
-  at pinned versions verified by SHA-256. The runner image's own copies
+  Puts the gh and jq that the scripts under .github/scripts/ rely on first on
+  PATH, at pinned versions verified by SHA-256. The runner image's own copies
   change with the image, and the scripts depend on how these behave, such as
   gh printing GitHub's error body on stdout.
 

@@ -1,0 +1,36 @@
+---
+# What .githooks/commit-msg, and so the pr workflow, accept as a commit
+# message or pull request title. Why these rules: docs/design.md, "Commits
+# follow Conventional Commits".
+min-version: v0.13.0
+formatter: default
+rules:
+  - header-max-length
+  - type-enum
+severity:
+  default: error
+  rules: {}
+settings:
+  header-max-length:
+    argument: 100
+    flags: {}
+  type-enum:
+    argument:
+      - feat
+      - fix
+      - docs
+      - style
+      - refactor
+      - perf
+      - test
+      - build
+      - ci
+      - chore
+      - revert
+    flags: {}
+# commitlint's own ignores would let fixup!, squash! and merge subjects
+# through; only the subjects git gives a revert and a reapply are.
+disable-default-ignores: true
+ignores:
+  - "^Revert \".+\"$"
+  - "^Reapply \".+\"$"

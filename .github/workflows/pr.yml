@@ -1,0 +1,59 @@
+---
+name: pr
+
+# What only a pull request has to show before it is merged: CONTRIBUTING.md,
+# "Pull requests".
+"on":
+  pull_request:
+    branches: [main]
+    types: [opened, edited, reopened, synchronize, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+# A label change or an edit re-runs every job; only the newest run counts.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  category-label:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    steps:
+      # The categories of .github/release.yml, as
+      # .github/scripts/tests/category-labels.bats keeps them.
+      - uses: mheap/github-action-required-labels@23e10fde7e062233401931a0eece796cd9bf3177  # v5.6.0
+        with:
+          mode: exactly
+          count: 1
+          labels: |
+            breaking-change
+            bug
+            enhancement
+            dependencies
+            maintenance
+
+  conventional-commits:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # The merge commit GitHub tests the pull request as: its parents are
+      # main and the pull request's head.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # go.mod's Go, which tools/go.mod follows. The cache, keyed on the
+      # tools module's tools/go.sum, saves a build each time a label changes.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: tools/go.sum
+      - name: commits and title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: .github/scripts/check-pr-commits.sh HEAD^1 HEAD^2 "$TITLE"
