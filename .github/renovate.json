@@ -85,8 +85,8 @@
     },
     {
       "customType": "regex",
-      "description": "The shellcheck release file CI downloads: its version and SHA-256 move together.",
-      "managerFilePatterns": ["/^\\.github/workflows/ci\\.yml$/"],
+      "description": "The shellcheck release file setup-shellcheck downloads: its version and SHA-256 move together.",
+      "managerFilePatterns": ["/^\\.github/actions/setup-shellcheck/action\\.yml$/"],
       "matchStrings": [
         "SHELLCHECK_VERSION: (?<currentValue>v\\d+\\.\\d+\\.\\d+)\\s+SHELLCHECK_SHA256: (?<currentDigest>[a-f0-9]{64})"
       ],

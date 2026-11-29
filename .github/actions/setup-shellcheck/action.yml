@@ -1,0 +1,23 @@
+---
+name: setup shellcheck
+description: >-
+  Puts shellcheck first on PATH, at a pinned version verified by SHA-256. The
+  runner image's own copy changes with the image.
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        # The release file for linux.x86_64, pinned by its SHA-256.
+        SHELLCHECK_VERSION: v0.11.0
+        SHELLCHECK_SHA256: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+      run: |
+        asset="shellcheck-${SHELLCHECK_VERSION:?}.linux.x86_64.tar.xz"
+        dir="${RUNNER_TEMP:?}/shellcheck-${SHELLCHECK_VERSION}"
+        curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${asset}" \
+          "https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/${asset}"
+        echo "${SHELLCHECK_SHA256:?}  ${RUNNER_TEMP}/${asset}" | sha256sum -c -
+        tar -xJf "${RUNNER_TEMP}/${asset}" -C "${RUNNER_TEMP}"
+        echo "${dir}" >> "${GITHUB_PATH:?}"
+        "${dir}/shellcheck" --version

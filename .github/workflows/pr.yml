@@ -56,4 +56,4 @@ jobs:
       - name: commits and title
         env:
           TITLE: ${{ github.event.pull_request.title }}
-        run: .github/scripts/check-pr-commits.sh HEAD^1 HEAD^2 "$TITLE"
+        run: .github/scripts/check-pr-commits.sh HEAD^1 HEAD^2 "${TITLE}"

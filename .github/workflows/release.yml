@@ -95,7 +95,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: .github/scripts/tag-image.sh dimidur/kea-prom-exporter "$TAG"
+        run: .github/scripts/tag-image.sh dimidur/kea-prom-exporter "${TAG}"
 
   # The Docker Hub overview is the README of the tag just published, with
   # relative links made absolute to that tag. A job of its own, so a failure
@@ -154,7 +154,7 @@ jobs:
           TAG: ${{ github.ref_name }}
           STABLE: ${{ steps.classify.outputs.stable }}
           HIGHEST: ${{ steps.classify.outputs.highest }}
-        run: .github/scripts/create-release.sh "$TAG" "$STABLE" "$HIGHEST"
+        run: .github/scripts/create-release.sh "${TAG}" "${STABLE}" "${HIGHEST}"
 
   # The README badge shows the Latest release, read once notes has created
   # this release: docs/design.md, "The badges are committed by CI". No
