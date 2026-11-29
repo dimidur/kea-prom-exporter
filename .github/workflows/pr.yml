@@ -33,6 +33,7 @@ jobs:
             bug
             enhancement
             dependencies
+            documentation
             maintenance
 
   conventional-commits:
