@@ -33,7 +33,8 @@ runs:
         STABLE_ONLY: ${{ inputs.stable-only }}
       run: |
         flags=()
-        if [ "$STABLE_ONLY" = true ]; then
+        if [[ "${STABLE_ONLY:?}" = true ]]; then
           flags+=(--stable-only)
         fi
-        "$GITHUB_WORKSPACE/.github/scripts/classify-release.sh" "${flags[@]}" "$TAG" >> "$GITHUB_OUTPUT"
+        "${GITHUB_WORKSPACE:?}/.github/scripts/classify-release.sh" "${flags[@]}" "${TAG:?}" \
+          >> "${GITHUB_OUTPUT:?}"

@@ -57,9 +57,9 @@ jobs:
       - name: gofmt
         run: |
           unformatted=$(gofmt -l .)
-          if [ -n "$unformatted" ]; then
+          if [[ -n "${unformatted}" ]]; then
             echo "not gofmt-clean:"
-            echo "$unformatted"
+            echo "${unformatted}"
             gofmt -d .
             exit 1
           fi
@@ -98,7 +98,7 @@ jobs:
       - name: raise the coverage floors
         id: raise
         if: env.MAIN_PUSH == 'true'
-        run: .github/scripts/coverage-ratchet.sh bump --reuse >> "$GITHUB_OUTPUT"
+        run: .github/scripts/coverage-ratchet.sh bump --reuse >> "${GITHUB_OUTPUT}"
       - if: steps.raise.outputs.changed == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
@@ -112,7 +112,7 @@ jobs:
         if: env.MAIN_PUSH == 'true'
         run: |
           coverage=$(.github/scripts/coverage-ratchet.sh total --reuse)
-          echo "coverage=$coverage" >> "$GITHUB_OUTPUT"
+          echo "coverage=${coverage}" >> "${GITHUB_OUTPUT}"
 
   # The coverage bot commits the raised floors to main. Why it does so from a
   # job of its own: docs/design.md, "Coverage is held to a ratchet".
@@ -146,8 +146,8 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.coverage-bot.outputs.token }}
         run: >-
-          .github/scripts/commit-floors.sh "$GITHUB_SHA"
-          "$RUNNER_TEMP/floors/coverage-baseline.json" coverage-baseline.json
+          .github/scripts/commit-floors.sh "${GITHUB_SHA}"
+          "${RUNNER_TEMP}/floors/coverage-baseline.json" coverage-baseline.json
 
   # main's measured coverage as the README badge: docs/design.md, "The badges
   # are committed by CI". No third-party action runs in this job, which holds a
@@ -170,80 +170,104 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           COVERAGE: ${{ needs.test.outputs.coverage }}
-        run: .github/scripts/badge.sh coverage "$GITHUB_SHA" "$COVERAGE"
+        run: .github/scripts/badge.sh coverage "${GITHUB_SHA}" "${COVERAGE}"
 
-  docs:
+  markdownlint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: markdownlint
         uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7  # v25.1.0
 
-  yaml:
+  yamllint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: install yamllint
         run: |
-          python3 -m venv "$RUNNER_TEMP/yamllint"
-          "$RUNNER_TEMP/yamllint/bin/pip" install --require-hashes \
+          python3 -m venv "${RUNNER_TEMP}/yamllint"
+          "${RUNNER_TEMP}/yamllint/bin/pip" install --require-hashes \
             --only-binary :all: -r .github/yamllint-requirements.txt
       # --strict also fails on warnings: the default config reports some
       # rules, such as truthy and document-start, as warnings, which otherwise
       # exit 0.
       - name: yamllint
-        run: '"$RUNNER_TEMP/yamllint/bin/yamllint" --strict .'
+        run: '"${RUNNER_TEMP}/yamllint/bin/yamllint" --strict .'
 
-  # Workflows and shell scripts. actionlint runs shellcheck on every
-  # workflow's inline scripts, so both use the one pinned below.
-  workflows-and-scripts:
+  actionlint:
     runs-on: ubuntu-latest
-    env:
-      # The release file for linux.x86_64, pinned by its SHA-256.
-      SHELLCHECK_VERSION: v0.11.0
-      SHELLCHECK_SHA256: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-cli
       # No Go cache: it would share test's key and could be saved from this
-      # job, which builds only actionlint and the commitlint the rules run.
+      # job, which builds only actionlint.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
-      # The runner's own shellcheck changes with the runner image.
-      - name: install shellcheck
-        run: |
-          asset="shellcheck-$SHELLCHECK_VERSION.linux.x86_64.tar.xz"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$asset" \
-            "https://github.com/koalaman/shellcheck/releases/download/$SHELLCHECK_VERSION/$asset"
-          echo "$SHELLCHECK_SHA256  $RUNNER_TEMP/$asset" | sha256sum -c -
-          tar -xJf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/shellcheck-$SHELLCHECK_VERSION" >> "$GITHUB_PATH"
+      # actionlint checks each workflow's inline scripts with the shellcheck
+      # on PATH, which reads SHELLCHECK_OPTS: all optional checks on, as for
+      # the shell files.
+      - uses: ./.github/actions/setup-shellcheck
       - name: actionlint
-        run: |
-          shellcheck --version
-          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
+        env:
+          SHELLCHECK_OPTS: --enable=all
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-shellcheck
       # Every tracked shell file, the tests' .bash and .bats and the git hooks
       # included, with all optional checks on and the files each sources
       # followed.
       - name: shellcheck
         run: |
-          mapfile -t scripts < <(git ls-files '*.sh' '*.bash' '*.bats' '.githooks/*')
-          if [ "${#scripts[@]}" -eq 0 ]; then
+          listed="$(git ls-files '*.sh' '*.bash' '*.bats' '.githooks/*')"
+          if [[ -z "${listed}" ]]; then
             echo "::error::no shell scripts found to check"
             exit 1
           fi
+          mapfile -t scripts <<<"${listed}"
           shellcheck --enable=all -x "${scripts[@]}"
-      - name: script tests
+
+  # The hermetic tests in .github/scripts/tests/, against the fakes in
+  # .github/scripts/fakes/ rather than the network.
+  bats:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-cli
+      - name: bats
         run: .github/scripts/test-scripts.sh
-      # What the commit-msg hook accepts, by the real commitlint, which go
-      # builds here.
+
+  # What the commit-msg hook accepts, by the real commitlint that tools/go.mod
+  # pins, and that module's tidiness, which the test job leaves to this one.
+  commitlint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      # The cache is keyed on tools/go.sum, as the pr workflow's is: both
+      # build the same commitlint.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: tools/go.sum
       - name: commit message rules
         run: .github/scripts/test-scripts.sh .github/scripts/tests/commitlint
-      # The test job checks only the exporter's own module.
       - name: tools/go.mod is tidy
         run: go -C tools mod tidy -diff
 
@@ -251,6 +275,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       # A cache key of its own: setup-go keys the cache on the hash of these
       # files alone, and test's default, go.mod, would give both jobs one
       # cache, saved by whichever finished first.
@@ -279,6 +305,8 @@ jobs:
     needs: [test, security]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
@@ -305,12 +333,12 @@ jobs:
         run: |
           want="go$(awk '$1 == "go" {print $2}' go.mod)"
           got=$(docker run --rm kea-prom-exporter:scan --version)
-          echo "$got"
-          case "$got" in
-            *", $want)") ;;
+          echo "${got}"
+          case "${got}" in
+            *", ${want})") ;;
             *)
-              msg="image binary was not built with $want from go.mod"
-              echo "::error file=Dockerfile::$msg"
+              msg="image binary was not built with ${want} from go.mod"
+              echo "::error file=Dockerfile::${msg}"
               exit 1
               ;;
           esac
@@ -331,20 +359,20 @@ jobs:
             fi
             sleep 1
           done
-          if [ -z "${metrics:-}" ]; then
+          if [[ -z "${metrics:-}" ]]; then
             echo "::error file=Dockerfile::/metrics did not answer within 30s"
             exit 1
           fi
           for want in '^kea_up 0$' '^go_goroutines ' '^process_start_time_seconds '; do
-            if ! grep -q "$want" <<<"$metrics"; then
-              echo "::error file=Dockerfile::/metrics has no line matching $want"
+            if ! grep -q "${want}" <<<"${metrics}"; then
+              echo "::error file=Dockerfile::/metrics has no line matching ${want}"
               exit 1
             fi
           done
           docker stop -t 10 smoke
           code=$(docker inspect -f '{{.State.ExitCode}}' smoke)
-          if [ "$code" != 0 ]; then
-            echo "::error file=Dockerfile::container exited $code on SIGTERM, want 0"
+          if [[ "${code}" != 0 ]]; then
+            echo "::error file=Dockerfile::container exited ${code} on SIGTERM, want 0"
             exit 1
           fi
 
