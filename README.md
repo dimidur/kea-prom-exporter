@@ -360,6 +360,11 @@ Grouped by milestone rather than date.
 - [ ] Multi-target scraping: one process, several Kea peers, selected by
   `?target=<peer>` (the blackbox-exporter pattern).
 
+### Later
+
+- [ ] Example Prometheus alert rules and a Grafana dashboard in the repo,
+  built on the metrics above, so a new user starts with working alerts.
+
 ### Contributions welcome
 
 - [ ] TLS to the Kea control socket (Kea 3.x supports `socket-type: https`

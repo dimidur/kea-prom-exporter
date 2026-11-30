@@ -198,9 +198,10 @@ message of its own, and rework one with `git rebase -i` rather than
 `git commit --fixup`.
 
 A pull request carries exactly one of the category labels in
-`.github/release.yml`, by which the release notes are sorted: `maintenance`
-for anything that is not a fix, a feature, a dependency update or a breaking
-change. Without the rights to label it, name the category in its
+`.github/release.yml`, by which the release notes are sorted:
+`documentation` for a change to docs alone, and `maintenance` for anything
+else that is not a fix, a feature, a dependency update or a breaking change.
+Without the rights to label it, name the category in its
 description, and whoever merges it applies the label. The `category-label`
 check fails until it has one; Renovate labels its own.
 
