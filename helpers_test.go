@@ -71,6 +71,25 @@ func fixtureStatistics[Statistic any](t *testing.T, name string) map[string]Stat
 	return reply[0].Arguments
 }
 
+// futureStatistics stand in for statistics a later Kea release adds: no Kea
+// reports them, so the exporter has no mapping for them.
+var futureStatistics = []string{"some-future-statistic", "subnet[1].some-future-thing"}
+
+// driftedStatistics is the healthy statistic-get-all capture with
+// futureStatistics added: the reply of a Kea newer than the one supported.
+func driftedStatistics(t *testing.T) []byte {
+	t.Helper()
+	statistics := fixtureStatistics[json.RawMessage](t, "statistic-get-all.json")
+	for _, key := range futureStatistics {
+		statistics[key] = json.RawMessage(`[[1,"2026-08-02 20:04:57"]]`)
+	}
+	reply, err := json.Marshal([]map[string]any{{"result": 0, "arguments": statistics}})
+	if err != nil {
+		t.Fatalf("encode drifted statistics: %v", err)
+	}
+	return reply
+}
+
 // fakeListener is a net.Listener with no socket behind it. Accept fails with
 // acceptErr when that is set, and otherwise hands out the connections dial
 // makes until Close.
@@ -357,6 +376,13 @@ func healthyKea(t *testing.T) *fakeKea {
 	return newFakeKea(fixture(t, "statistic-get-all.json"), fixture(t, "status-get.json"))
 }
 
+// driftedKea is healthyKea with driftedStatistics: a healthy Kea newer than
+// the one supported.
+func driftedKea(t *testing.T) *fakeKea {
+	t.Helper()
+	return newFakeKea(driftedStatistics(t), fixture(t, "status-get.json"))
+}
+
 // recordedCall is one command a fakeKea received, with what its context held
 // when it arrived.
 type recordedCall struct {
@@ -469,6 +495,54 @@ func sumOf(families []*dto.MetricFamily, name string) float64 {
 		}
 	}
 	return total
+}
+
+// leaseCounters are the lease lifecycle counters with the help text each is
+// exported with. The per-subnet ones carry subnet="1", the only subnet in the
+// captures.
+var leaseCounters = []struct {
+	name      string
+	help      string
+	perSubnet bool
+}{
+	{"kea_dhcp4_assignments_total", "Addresses assigned to clients since Kea started or the statistic was reset, server-wide: new leases and expired leases taken up again, not renewals. Kept across a configuration change.", false},
+	{"kea_dhcp4_assignments_by_subnet_total", "The same assignments, by subnet: never add them to kea_dhcp4_assignments_total. Kea resets these to 0 on every configuration change.", true},
+	{"kea_dhcp4_leases_reclaimed_total", "Expired leases Kea has reclaimed since it started or the statistic was reset, server-wide. Kept across a configuration change.", false},
+	{"kea_dhcp4_leases_reclaimed_by_subnet_total", "The same reclaimed leases, by subnet: never add them to kea_dhcp4_leases_reclaimed_total. Kea resets these to 0 on every configuration change.", true},
+	{"kea_dhcp4_declined_reclaimed_total", "Declined addresses Kea has returned to the pool after their probation since it started or the statistic was reset, server-wide. Each is also counted in kea_dhcp4_leases_reclaimed_total, so never add the two. Kept across a configuration change.", false},
+	{"kea_dhcp4_declined_reclaimed_by_subnet_total", "The same returned addresses, by subnet: never add them to kea_dhcp4_declined_reclaimed_total. Kea resets these to 0 on every configuration change.", true},
+	{"kea_dhcp4_lease_reuses_total", "Requests and offers Kea answered from the client's existing lease without writing it to the lease database (lease caching), by subnet.", true},
+	{"kea_dhcp4_reservation_conflicts_total", "Times a client's reserved address was held by another client's lease, by the subnet of that lease.", true},
+}
+
+// leaseCounterNames are the families leaseCounters describes.
+func leaseCounterNames() []string {
+	names := make([]string, 0, len(leaseCounters))
+	for _, counter := range leaseCounters {
+		names = append(names, counter.name)
+	}
+	return names
+}
+
+// leaseCounterExposition is the text exposition of every lease counter with
+// the value `values` holds for it, for testutil.CollectAndCompare. Each counter
+// needs a value, so a family left out of a test is a failure, not a 0.
+func leaseCounterExposition(t *testing.T, values map[string]float64) string {
+	t.Helper()
+	var text strings.Builder
+	for _, counter := range leaseCounters {
+		value, ok := values[counter.name]
+		if !ok {
+			t.Fatalf("no expected value for %s", counter.name)
+		}
+		labels := ""
+		if counter.perSubnet {
+			labels = `{subnet="1"}`
+		}
+		fmt.Fprintf(&text, "# HELP %s %s\n# TYPE %s counter\n%s%s %v\n",
+			counter.name, counter.help, counter.name, counter.name, labels, value)
+	}
+	return text.String()
 }
 
 // gather registers source on a pedantic registry, which also checks its

@@ -135,6 +135,18 @@ type descriptors struct {
 	allocFailScope *prometheus.Desc
 	allocFailCause *prometheus.Desc
 
+	// dhcp4 lease lifecycle counters. Each BySubnet field breaks down the
+	// server-wide total above it and is never added to it; leaseReuses and
+	// reservationConflicts are exported per subnet only.
+	assignments               *prometheus.Desc
+	assignmentsBySubnet       *prometheus.Desc
+	leasesReclaimed           *prometheus.Desc
+	leasesReclaimedBySubnet   *prometheus.Desc
+	declinedReclaimed         *prometheus.Desc
+	declinedReclaimedBySubnet *prometheus.Desc
+	leaseReuses               *prometheus.Desc
+	reservationConflicts      *prometheus.Desc
+
 	// HA state.
 	haEnabled        *prometheus.Desc
 	haLocalState     *prometheus.Desc
@@ -198,6 +210,31 @@ func newDescriptors() descriptors {
 	set.allocFailCause = add(namespace+"_allocation_failures_by_cause_total",
 		"Server-wide address allocation failures by cause. A second true partition of the SAME failures: no-pools and attempts-exhausted also sum to the total, so do not add this to "+namespace+"_allocation_failures_by_scope_total.",
 		[]string{"cause"})
+
+	set.assignments = add(namespace+"_assignments_total",
+		"Addresses assigned to clients since Kea started or the statistic was reset, server-wide: new leases and expired leases taken up again, not renewals. Kept across a configuration change.",
+		nil)
+	set.assignmentsBySubnet = add(namespace+"_assignments_by_subnet_total",
+		"The same assignments, by subnet: never add them to "+namespace+"_assignments_total. Kea resets these to 0 on every configuration change.",
+		[]string{"subnet"})
+	set.leasesReclaimed = add(namespace+"_leases_reclaimed_total",
+		"Expired leases Kea has reclaimed since it started or the statistic was reset, server-wide. Kept across a configuration change.",
+		nil)
+	set.leasesReclaimedBySubnet = add(namespace+"_leases_reclaimed_by_subnet_total",
+		"The same reclaimed leases, by subnet: never add them to "+namespace+"_leases_reclaimed_total. Kea resets these to 0 on every configuration change.",
+		[]string{"subnet"})
+	set.declinedReclaimed = add(namespace+"_declined_reclaimed_total",
+		"Declined addresses Kea has returned to the pool after their probation since it started or the statistic was reset, server-wide. Each is also counted in "+namespace+"_leases_reclaimed_total, so never add the two. Kept across a configuration change.",
+		nil)
+	set.declinedReclaimedBySubnet = add(namespace+"_declined_reclaimed_by_subnet_total",
+		"The same returned addresses, by subnet: never add them to "+namespace+"_declined_reclaimed_total. Kea resets these to 0 on every configuration change.",
+		[]string{"subnet"})
+	set.leaseReuses = add(namespace+"_lease_reuses_total",
+		"Requests and offers Kea answered from the client's existing lease without writing it to the lease database (lease caching), by subnet.",
+		[]string{"subnet"})
+	set.reservationConflicts = add(namespace+"_reservation_conflicts_total",
+		"Times a client's reserved address was held by another client's lease, by the subnet of that lease.",
+		[]string{"subnet"})
 
 	// ha_enabled describes the daemon, not any one relationship: it answers
 	// "is the HA hook loaded", which is still meaningful when there are no
@@ -343,15 +380,23 @@ type statMetric struct {
 // statMetrics is the metric each mapped statID is exported as.
 func (d descriptors) statMetrics() map[statID]statMetric {
 	return map[statID]statMetric{
-		statAddressesAssigned: {d.addressesAssigned, prometheus.GaugeValue},
-		statAddressesCapacity: {d.addressesCapacity, prometheus.GaugeValue},
-		statPacketsReceived:   {d.pkt4Received, prometheus.CounterValue},
-		statPacketsSent:       {d.pkt4Sent, prometheus.CounterValue},
-		statAddressesDeclined: {d.addressesDeclined, prometheus.GaugeValue},
-		statPacketsDropped:    {d.pkt4Dropped, prometheus.CounterValue},
-		statDropReason:        {d.pkt4DropReasons, prometheus.CounterValue},
-		statAllocFailByScope:  {d.allocFailScope, prometheus.CounterValue},
-		statAllocFailByCause:  {d.allocFailCause, prometheus.CounterValue},
+		statAddressesAssigned:         {d.addressesAssigned, prometheus.GaugeValue},
+		statAddressesCapacity:         {d.addressesCapacity, prometheus.GaugeValue},
+		statPacketsReceived:           {d.pkt4Received, prometheus.CounterValue},
+		statPacketsSent:               {d.pkt4Sent, prometheus.CounterValue},
+		statAddressesDeclined:         {d.addressesDeclined, prometheus.GaugeValue},
+		statPacketsDropped:            {d.pkt4Dropped, prometheus.CounterValue},
+		statDropReason:                {d.pkt4DropReasons, prometheus.CounterValue},
+		statAllocFailByScope:          {d.allocFailScope, prometheus.CounterValue},
+		statAllocFailByCause:          {d.allocFailCause, prometheus.CounterValue},
+		statAssignments:               {d.assignments, prometheus.CounterValue},
+		statAssignmentsBySubnet:       {d.assignmentsBySubnet, prometheus.CounterValue},
+		statLeasesReclaimed:           {d.leasesReclaimed, prometheus.CounterValue},
+		statLeasesReclaimedBySubnet:   {d.leasesReclaimedBySubnet, prometheus.CounterValue},
+		statDeclinedReclaimed:         {d.declinedReclaimed, prometheus.CounterValue},
+		statDeclinedReclaimedBySubnet: {d.declinedReclaimedBySubnet, prometheus.CounterValue},
+		statLeaseReuses:               {d.leaseReuses, prometheus.CounterValue},
+		statReservationConflicts:      {d.reservationConflicts, prometheus.CounterValue},
 	}
 }
 
@@ -449,8 +494,9 @@ func (c *collector) noteUnhandled(key string) {
 	if !c.unhandled.note(key) {
 		return
 	}
-	// Debug, not info: a stock Kea reports statistics this exporter does
-	// not map, and printing all of them on the first scrape buries anything
-	// that matters.
+	// Debug, not info: a Kea newer than the supported one, or a hook that
+	// reports statistics of its own such as perfmon, can add many statistics
+	// this exporter does not map, and printing all of them on the first scrape
+	// buries anything that matters.
 	c.log.Debug("unhandled statistic; extend the collector to handle it", "statistic", key)
 }

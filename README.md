@@ -55,6 +55,14 @@ lands, so a 3.3 is not supported even while it is newer than 3.2.
 | `kea_dhcp4_packets_dropped_by_reason_total` | `reason` | the same drops, by reason; see the warning below |
 | `kea_dhcp4_allocation_failures_by_scope_total` | `scope` | server-wide allocation failures, partitioned by lookup scope |
 | `kea_dhcp4_allocation_failures_by_cause_total` | `cause` | the **same** failures, partitioned by cause |
+| `kea_dhcp4_assignments_total` | *(none)* | addresses assigned since Kea started or the statistic was reset: new leases and expired ones taken up again, not renewals; **total** |
+| `kea_dhcp4_assignments_by_subnet_total` | `subnet` | the same assignments, by subnet; reset by a configuration change |
+| `kea_dhcp4_leases_reclaimed_total` | *(none)* | expired leases reclaimed since Kea started or the statistic was reset; **total** |
+| `kea_dhcp4_leases_reclaimed_by_subnet_total` | `subnet` | the same reclaimed leases, by subnet; reset by a configuration change |
+| `kea_dhcp4_declined_reclaimed_total` | *(none)* | declined addresses returned to the pool after probation, each also counted in `kea_dhcp4_leases_reclaimed_total`; **total** |
+| `kea_dhcp4_declined_reclaimed_by_subnet_total` | `subnet` | the same returned addresses, by subnet; reset by a configuration change |
+| `kea_dhcp4_lease_reuses_total` | `subnet` | requests and offers answered from the client's existing lease without writing it (lease caching) |
+| `kea_dhcp4_reservation_conflicts_total` | `subnet` | times a client's reserved address was held by another client's lease, by the subnet of that lease |
 | `kea_dhcp4_ha_enabled` | *(none)* | 1 when Kea reports an HA relationship, 0 when the hook is not loaded |
 | `kea_dhcp4_ha_local_state_info` | `relationship`, `peer`, `state`, `role`, `mode` | HA state of this peer |
 | `kea_dhcp4_ha_partner_state_info` | `relationship`, `peer`, `state`, `role` | HA state of the partner; **absent until in touch** |
@@ -68,7 +76,7 @@ lands, so a 3.3 is not supported even while it is newer than 3.2.
 | `kea_exporter_unhandled_statistics` | *(none)* | count of Kea statistics with no mapping here, or whose value is not a number |
 | `kea_exporter_build_info` | `version`, `revision`, `goversion` | build identity (value always 1) |
 
-### Counting failures without double-counting them
+### Counting events without double-counting them
 
 Kea records one event in several statistics at once, so some of these metrics
 deliberately do **not** share a label. Reading them as if they did doubles the
@@ -103,7 +111,9 @@ Several statistics are deliberately **not** exported (why is in
 - the per-pool statistics;
 - `v4-allocation-fail-classes`;
 - the per-subnet `subnet[N].v4-allocation-fail*` keys: the allocation-failure
-  metrics are server-wide.
+  metrics are server-wide;
+- the server-wide `v4-lease-reuses` and `v4-reservation-conflicts`, the sums
+  of their per-subnet keys.
 
 **Dropped packets.** The reasons sum to the total:
 
@@ -117,6 +127,24 @@ Use one or the other, never their sum, and alert on the total.
 `kea_dhcp4_addresses_assigned`, not a sibling of it: Kea keeps declined leases
 counted as assigned. `assigned / capacity` is already right, and
 `assigned + declined` is not.
+
+**Lease counters.** Each `_by_subnet_total` metric breaks down the total beside
+it, counting since the last configuration change: use one or the other, never
+their sum. Any configuration change (`config-reload`, `config-set`, an update
+from the configuration backend, or a `subnet_cmds` update or deletion) resets
+the per-subnet series to 0 while the total keeps counting, so the two stop
+agreeing and across a change the total is the accurate rate. Declined
+addresses returned to the pool are also counted as reclaimed leases, so
+`kea_dhcp4_declined_reclaimed_total` is part of
+`kea_dhcp4_leases_reclaimed_total`, not an addition to it:
+
+```promql
+# Expired leases reclaimed per second, the whole server.
+sum(rate(kea_dhcp4_leases_reclaimed_total[5m]))
+
+# Which subnets they came from.
+sum by (subnet) (rate(kea_dhcp4_leases_reclaimed_by_subnet_total[5m]))
+```
 
 ### HA
 
@@ -193,10 +221,12 @@ Requests that arrive while a round is in progress share it.
 
 **Unknown statistic keys are logged once and ignored, never fatal.** A future
 Kea release that adds statistics degrades to *missing* metrics rather than *no*
-metrics, and `kea_exporter_unhandled_statistics` counts them. A stock Kea
-already reports some statistics this exporter does not map, and more with each
-subnet, so compare the count against your server's own baseline rather than
-alerting on it being above 0.
+metrics, and `kea_exporter_unhandled_statistics` counts them. On the supported
+Kea the count is 0, so a count above 0 after a Kea upgrade means the new
+release reports statistics this exporter does not know yet. A hook that
+reports statistics of its own, such as `perfmon` with monitoring enabled,
+raises the count without an upgrade: compare against your server's own
+baseline then.
 
 Extending coverage starts with a row in one of the tables in
 [`statmap.go`](statmap.go), whose comments list what else a new metric needs.
@@ -347,10 +377,9 @@ Grouped by milestone rather than date.
 
 ### v0.5: feature completeness
 
-- [ ] Full `statistic-get-all` coverage: `reclaimed-*`, `*-lease-reuses`,
-  `*-reservation-conflicts`, and the rest of the long tail.
-  (`v4-allocation-fail-*`, the `pkt4-*-drop` reasons and `declined-addresses`
-  are done.)
+- [x] Full `statistic-get-all` coverage: every statistic the supported Kea
+  reports is exported or deliberately ignored, the lease counters both
+  server-wide and per subnet.
 - [ ] Per-pool subnet metrics (`subnet[N].pool[M].*`), the Kea 3.x dimension.
 - [x] HA partner-side state (`remote.last-state`, `remote.role`) as a labelled
   metric, and every relationship exported rather than only the first.

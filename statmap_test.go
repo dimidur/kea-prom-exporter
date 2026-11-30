@@ -77,6 +77,20 @@ func TestClassifyStat(t *testing.T) {
 
 		{"declined per subnet", "subnet[1].declined-addresses", statAddressesDeclined, []string{"1"}},
 
+		// docs/design.md, "Counters Kea resets on reconfiguration".
+		{"server-wide assignments", "cumulative-assigned-addresses", statAssignments, nil},
+		{"assignments per subnet", "subnet[1].cumulative-assigned-addresses", statAssignmentsBySubnet, []string{"1"}},
+		{"server-wide reclaimed leases", "reclaimed-leases", statLeasesReclaimed, nil},
+		{"reclaimed leases per subnet", "subnet[1].reclaimed-leases", statLeasesReclaimedBySubnet, []string{"1"}},
+		{"server-wide reclaimed declined", "reclaimed-declined-addresses", statDeclinedReclaimed, nil},
+		{"reclaimed declined per subnet", "subnet[1].reclaimed-declined-addresses", statDeclinedReclaimedBySubnet, []string{"1"}},
+		{"lease reuses per subnet", "subnet[1].v4-lease-reuses", statLeaseReuses, []string{"1"}},
+		{"reservation conflicts per subnet", "subnet[1].v4-reservation-conflicts", statReservationConflicts, []string{"1"}},
+
+		// docs/design.md, "Totals of other series are not exported".
+		{"global lease reuses is the subnet sum", "v4-lease-reuses", statIgnored, nil},
+		{"global reservation conflicts is the subnet sum", "v4-reservation-conflicts", statIgnored, nil},
+
 		// docs/design.md, "Drop reasons and the drop total".
 		{"drop total", "pkt4-receive-drop", statPacketsDropped, nil},
 		{"drop reason queue-full", "pkt4-queue-full", statDropReason, []string{"queue-full"}},
@@ -155,15 +169,23 @@ func TestLabelArityMatchesTheDescriptor(t *testing.T) {
 
 	metrics := newDescriptors().statMetrics()
 	probes := map[statID]string{
-		statAddressesAssigned: "subnet[1].assigned-addresses",
-		statAddressesCapacity: "subnet[1].total-addresses",
-		statPacketsReceived:   "pkt4-discover-received",
-		statPacketsSent:       "pkt4-ack-sent",
-		statAddressesDeclined: "subnet[1].declined-addresses",
-		statPacketsDropped:    "pkt4-receive-drop",
-		statDropReason:        "pkt4-queue-full",
-		statAllocFailByScope:  "v4-allocation-fail-subnet",
-		statAllocFailByCause:  "v4-allocation-fail",
+		statAddressesAssigned:         "subnet[1].assigned-addresses",
+		statAddressesCapacity:         "subnet[1].total-addresses",
+		statPacketsReceived:           "pkt4-discover-received",
+		statPacketsSent:               "pkt4-ack-sent",
+		statAddressesDeclined:         "subnet[1].declined-addresses",
+		statPacketsDropped:            "pkt4-receive-drop",
+		statDropReason:                "pkt4-queue-full",
+		statAllocFailByScope:          "v4-allocation-fail-subnet",
+		statAllocFailByCause:          "v4-allocation-fail",
+		statAssignments:               "cumulative-assigned-addresses",
+		statAssignmentsBySubnet:       "subnet[1].cumulative-assigned-addresses",
+		statLeasesReclaimed:           "reclaimed-leases",
+		statLeasesReclaimedBySubnet:   "subnet[1].reclaimed-leases",
+		statDeclinedReclaimed:         "reclaimed-declined-addresses",
+		statDeclinedReclaimedBySubnet: "subnet[1].reclaimed-declined-addresses",
+		statLeaseReuses:               "subnet[1].v4-lease-reuses",
+		statReservationConflicts:      "subnet[1].v4-reservation-conflicts",
 	}
 
 	t.Run("every mapped statID has a probe", func(t *testing.T) {
@@ -675,7 +697,7 @@ func TestUnmappedStatisticsAreLoggedOncePerKey(t *testing.T) {
 
 	// Arrange
 	logger, logs := capturingLogger(slog.LevelDebug)
-	kea := healthyKea(t)
+	kea := driftedKea(t)
 	collector := newCollector(kea, testReport(logger))
 
 	// Act: repeated scrapes over the same statistics.
@@ -693,15 +715,19 @@ func TestUnmappedStatisticsAreLoggedOncePerKey(t *testing.T) {
 		t.Errorf("logged %d unhandled-statistic lines for %d distinct keys over %d scrapes; it must be one per key, not one per scrape",
 			lines, distinct, scrapes)
 	}
+	if distinct != len(futureStatistics) {
+		t.Errorf("logged %d distinct unhandled statistics, want %d, one per unknown key", distinct, len(futureStatistics))
+	}
 }
 
 func TestUnmappedStatisticsLogAtDebugNotHigher(t *testing.T) {
-	// A stock Kea reports statistics this exporter does not map. At info
-	// they would bury anything that matters on every start.
+	// A Kea newer than the supported one can report many statistics this
+	// exporter does not map, the per-subnet ones once per subnet. At info they
+	// would bury anything that matters on every start.
 
 	// Arrange
 	logger, logs := capturingLogger(slog.LevelInfo)
-	kea := healthyKea(t)
+	kea := driftedKea(t)
 	collector := newCollector(kea, testReport(logger))
 
 	// Act
@@ -895,5 +921,31 @@ kea_dhcp4_packets_dropped_total 98836
 	// The scrape is healthy: a standby dropping everything is doing its job.
 	if got := testutil.ToFloat64(upOnly{collector}); got != 1 {
 		t.Errorf("kea_up = %v scraping a healthy standby, want 1", got)
+	}
+}
+
+func TestStandbyExportsBothLeaseCounterLevelsAsKeaReportsThem(t *testing.T) {
+	// The standby reloaded its configuration after it started, so its
+	// per-subnet reclaimed leases restarted from 0 while the server-wide count
+	// kept going: 56 against 34 (docs/design.md, "Counters Kea resets on
+	// reconfiguration"). Both are exported as Kea reports them.
+
+	// Arrange
+	kea := newFakeKea(fixture(t, "statistic-get-all-standby.json"), fixture(t, "status-get-standby.json"))
+	collector := newCollector(kea, testReport(quietLogger))
+	expected := leaseCounterExposition(t, map[string]float64{
+		"kea_dhcp4_assignments_total":                  0,
+		"kea_dhcp4_assignments_by_subnet_total":        0,
+		"kea_dhcp4_leases_reclaimed_total":             56,
+		"kea_dhcp4_leases_reclaimed_by_subnet_total":   34,
+		"kea_dhcp4_declined_reclaimed_total":           0,
+		"kea_dhcp4_declined_reclaimed_by_subnet_total": 0,
+		"kea_dhcp4_lease_reuses_total":                 0,
+		"kea_dhcp4_reservation_conflicts_total":        0,
+	})
+
+	// Act + Assert
+	if err := testutil.CollectAndCompare(collector, strings.NewReader(expected), leaseCounterNames()...); err != nil {
+		t.Errorf("standby lease counters: %v", err)
 	}
 }

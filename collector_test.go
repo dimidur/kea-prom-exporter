@@ -52,10 +52,11 @@ func TestEveryDescriptorIsInDescribe(t *testing.T) {
 }
 
 func TestCollectAgainstRealKeaOutput(t *testing.T) {
-	// The values the exporter derives from a real Kea capture, for the subnet
-	// and HA families. Exact values, not "the family is non-empty": a
-	// presence check passes for a mislabelled aggregate, such as pkt4-sent
-	// emitted as type="sent" beside the real types, which doubles any sum().
+	// The values the exporter derives from a real Kea capture, for the subnet,
+	// HA and lease counter families. Exact values, not "the family is
+	// non-empty": a presence check passes for a mislabelled aggregate, such as
+	// pkt4-sent emitted as type="sent" beside the real types, which doubles
+	// any sum().
 
 	// Arrange
 	kea := healthyKea(t)
@@ -85,6 +86,19 @@ kea_dhcp4_ha_partner_in_touch{peer="kea-standby",relationship="kea-primary"} 1
 # TYPE kea_dhcp4_ha_partner_last_contact_seconds gauge
 kea_dhcp4_ha_partner_last_contact_seconds{peer="kea-standby",relationship="kea-primary"} 2
 `
+	// The server-wide counters run ahead of the per-subnet ones because the
+	// primary reloaded its configuration after it started (docs/design.md,
+	// "Counters Kea resets on reconfiguration").
+	leaseCountersExpected := leaseCounterExposition(t, map[string]float64{
+		"kea_dhcp4_assignments_total":                  47,
+		"kea_dhcp4_assignments_by_subnet_total":        25,
+		"kea_dhcp4_leases_reclaimed_total":             47,
+		"kea_dhcp4_leases_reclaimed_by_subnet_total":   25,
+		"kea_dhcp4_declined_reclaimed_total":           0,
+		"kea_dhcp4_declined_reclaimed_by_subnet_total": 0,
+		"kea_dhcp4_lease_reuses_total":                 83712,
+		"kea_dhcp4_reservation_conflicts_total":        0,
+	})
 
 	// Act + Assert
 	if err := testutil.CollectAndCompare(collector, strings.NewReader(subnetExpected),
@@ -96,6 +110,9 @@ kea_dhcp4_ha_partner_last_contact_seconds{peer="kea-standby",relationship="kea-p
 		"kea_dhcp4_ha_enabled", "kea_dhcp4_ha_partner_in_touch",
 		"kea_dhcp4_ha_partner_last_contact_seconds"); err != nil {
 		t.Errorf("HA metrics: %v", err)
+	}
+	if err := testutil.CollectAndCompare(collector, strings.NewReader(leaseCountersExpected), leaseCounterNames()...); err != nil {
+		t.Errorf("lease counters: %v", err)
 	}
 }
 
@@ -437,13 +454,13 @@ func TestPerPoolStatisticsAreNotDoubleCounted(t *testing.T) {
 
 func TestConcurrentScrapesAreRaceFree(t *testing.T) {
 	// Prometheus may call Collect concurrently when scrapes overlap, so
-	// per-collector state must be safe under that. Real statistics make every
-	// scrape record the unmapped keys, and a failing status-get makes every
-	// scrape count an error, so an unsynchronised write to either is what
-	// `go test -race` flags here.
+	// per-collector state must be safe under that. Statistics the exporter
+	// does not know make every scrape record unmapped keys, and a failing
+	// status-get makes every scrape count an error, so an unsynchronised
+	// write to either is what `go test -race` flags here.
 
 	// Arrange
-	kea := newFakeKea(fixture(t, "statistic-get-all.json"), nil)
+	kea := newFakeKea(driftedStatistics(t), nil)
 	collector := newCollector(kea, testReport(quietLogger))
 	const scrapes = 8
 
@@ -560,7 +577,7 @@ func TestUnhandledSetNotesEachKeyOnce(t *testing.T) {
 
 	// Arrange
 	var set unhandledSet
-	keys := []string{"reclaimed-leases", "reclaimed-leases", "v4-lease-reuses"}
+	keys := []string{"some-future-statistic", "some-future-statistic", "subnet[1].some-future-thing"}
 	wantNew := []bool{true, false, true}
 	const wantCount = 2
 
@@ -584,8 +601,9 @@ func TestUnhandledStatisticsAreCounted(t *testing.T) {
 	// otherwise drift after a Kea upgrade needs a restart at a higher log
 	// level to discover.
 
-	// Arrange
-	kea := healthyKea(t)
+	// Arrange: the supported Kea reports nothing unmapped, so the drift is the
+	// statistics a later release might add.
+	kea := driftedKea(t)
 	logger, logs := capturingLogger(slog.LevelDebug)
 	collector := newCollector(kea, testReport(logger))
 
@@ -604,10 +622,8 @@ func TestUnhandledStatisticsAreCounted(t *testing.T) {
 	if !found {
 		t.Fatal("kea_exporter_unhandled_statistics was not exported")
 	}
-	// The real fixture contains statistics this exporter does not map; the
-	// exact count is not the contract, being non-zero and observable is.
-	if got == 0 {
-		t.Errorf("unhandled statistics = 0, but the fixture contains unmapped keys")
+	if got != float64(len(futureStatistics)) {
+		t.Errorf("unhandled statistics = %v, want %d, one per unknown key", got, len(futureStatistics))
 	}
 	if logged := float64(len(loggedUnhandled(logs.String()))); got != logged {
 		t.Errorf("gauge = %v, but %v unhandled statistics were logged", got, logged)

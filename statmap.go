@@ -38,6 +38,14 @@ const (
 	statDropReason
 	statAllocFailByScope
 	statAllocFailByCause
+	statAssignments
+	statAssignmentsBySubnet
+	statLeasesReclaimed
+	statLeasesReclaimedBySubnet
+	statDeclinedReclaimed
+	statDeclinedReclaimedBySubnet
+	statLeaseReuses
+	statReservationConflicts
 )
 
 // statTarget is a table entry: which metric a statistic feeds, plus any label
@@ -61,10 +69,19 @@ type statTarget struct {
 var exactStats = map[string]statTarget{
 	// Grand totals, and totals of the per-subnet series exported instead
 	// (docs/design.md, "Totals of other series are not exported").
-	"pkt4-received":      {id: statIgnored},
-	"pkt4-sent":          {id: statIgnored},
-	"assigned-addresses": {id: statIgnored},
-	"declined-addresses": {id: statIgnored},
+	"pkt4-received":            {id: statIgnored},
+	"pkt4-sent":                {id: statIgnored},
+	"assigned-addresses":       {id: statIgnored},
+	"declined-addresses":       {id: statIgnored},
+	"v4-lease-reuses":          {id: statIgnored},
+	"v4-reservation-conflicts": {id: statIgnored},
+
+	// Lifetime counters, exported beside their per-subnet breakdowns because
+	// a configuration change resets only the per-subnet ones (docs/design.md,
+	// "Counters Kea resets on reconfiguration").
+	"cumulative-assigned-addresses": {id: statAssignments},
+	"reclaimed-leases":              {id: statLeasesReclaimed},
+	"reclaimed-declined-addresses":  {id: statDeclinedReclaimed},
 
 	// Exported from the server-wide keys, where the address gauges come from
 	// the per-subnet ones, and as two metrics rather than one labelled metric
@@ -103,6 +120,17 @@ var subnetStats = map[string]statTarget{
 	"assigned-addresses": {id: statAddressesAssigned},
 	"total-addresses":    {id: statAddressesCapacity},
 	"declined-addresses": {id: statAddressesDeclined},
+
+	// Breakdowns of the lifetime counters in exactStats (docs/design.md,
+	// "Counters Kea resets on reconfiguration").
+	"cumulative-assigned-addresses": {id: statAssignmentsBySubnet},
+	"reclaimed-leases":              {id: statLeasesReclaimedBySubnet},
+	"reclaimed-declined-addresses":  {id: statDeclinedReclaimedBySubnet},
+
+	// Exported per subnet only: their server-wide keys are the sum, ignored in
+	// exactStats.
+	"v4-lease-reuses":          {id: statLeaseReuses},
+	"v4-reservation-conflicts": {id: statReservationConflicts},
 
 	// Per-subnet allocation failures: the server-wide ones are exported
 	// instead (docs/design.md, "Allocation failures are two metrics").

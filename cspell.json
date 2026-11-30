@@ -58,6 +58,7 @@
     "nonroot",
     "NOSYSTEM",
     "onclick",
+    "perfmon",
     "pipefail",
     "promhttp",
     "promlint",

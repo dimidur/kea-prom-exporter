@@ -43,10 +43,37 @@ A statistic that counts what exported series already count would double any
 - `pkt4-received` and `pkt4-sent`, grand totals rather than packet types;
 - the server-wide `assigned-addresses` and `declined-addresses`, the totals of
   the per-subnet ones;
+- the server-wide `v4-lease-reuses` and `v4-reservation-conflicts`, the sums of
+  the per-subnet ones; Kea keeps the per-subnet ones across a configuration
+  change, unlike the per-subnet counters below;
 - the per-pool statistics (`subnet[N].pool[M].<name>`): the address gauges are
   exported per subnet, and the per-pool ones count only the addresses inside a
   pool. Every per-pool key is ignored, including ones the exporter does not
   otherwise know.
+
+## Counters Kea resets on reconfiguration
+
+Kea keeps `cumulative-assigned-addresses`, `reclaimed-leases` and
+`reclaimed-declined-addresses` both server-wide and per subnet, and treats the
+two levels differently. Any configuration change (`config-reload`,
+`config-set`, an update from the configuration backend, or a `subnet_cmds`
+update or deletion) recreates the per-subnet copies at 0, while the
+server-wide copies keep counting until Kea restarts or the statistic is reset.
+The captured fixtures show it: both peers had reloaded since they started, and
+their per-subnet counts trail the server-wide ones.
+
+So both levels are exported, under different names, rather than either alone:
+
+- **The per-subnet series alone would lose counts.** Prometheus sees a reset
+  only when a sample is lower than the one before it. A counter that climbs
+  back past its last scraped value within one scrape interval hides its
+  reset, and `rate()` misses everything counted up to that value. Every
+  configuration change also puts a reset into every per-subnet series.
+- **The server-wide series alone cannot say which subnet.**
+
+The per-subnet metrics are named `_by_subnet_total` beside their total, the
+way the drop reasons are named beside the drop total, so the two are never
+mistaken for one family to sum.
 
 ## Statistics the exporter cannot export
 
