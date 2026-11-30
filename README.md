@@ -302,7 +302,7 @@ cannot hold up the others.
 Released images are on Docker Hub as
 [`dimidur/kea-prom-exporter`](https://hub.docker.com/r/dimidur/kea-prom-exporter),
 for `linux/amd64` and `linux/arm64`. Each stable release is tagged with its
-version (`0.3.0`). Its minor line's tag (`0.3`) points at the highest stable
+version (`0.4.0`). Its minor line's tag (`0.4`) points at the highest stable
 release of that line, and `latest` at the highest overall, so a patch to an
 older line leaves `latest` alone. A prerelease (`1.2.0-rc1`) gets only its
 own tag. Pin a version. Releases after 0.3.0 have
@@ -313,7 +313,7 @@ The image runs as **uid 65532** (`nonroot`), so a mounted password file must be
 readable by that user; a `0600` file owned by your account is not.
 
 ```bash
-VERSION=0.3.0                  # the release to run
+VERSION=0.4.0                  # the release to run
 chmod 0644 kea-password        # or: chown 65532 kea-password
 docker run --rm -p 9547:9547 \
   -e KEA_URL=http://host.docker.internal:8001/ \
