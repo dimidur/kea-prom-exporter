@@ -23,16 +23,24 @@ var metricContract = map[string][]string{
 	"kea_dhcp4_addresses_declined":                 {"subnet"},
 	"kea_dhcp4_allocation_failures_by_cause_total": {"cause"},
 	"kea_dhcp4_allocation_failures_by_scope_total": {"scope"},
+	"kea_dhcp4_assignments_by_subnet_total":        {"subnet"},
+	"kea_dhcp4_assignments_total":                  {},
+	"kea_dhcp4_declined_reclaimed_by_subnet_total": {"subnet"},
+	"kea_dhcp4_declined_reclaimed_total":           {},
 	"kea_dhcp4_ha_communication_interrupted":       {"peer", "relationship"},
 	"kea_dhcp4_ha_enabled":                         {},
 	"kea_dhcp4_ha_local_state_info":                {"mode", "peer", "relationship", "role", "state"},
 	"kea_dhcp4_ha_partner_in_touch":                {"peer", "relationship"},
 	"kea_dhcp4_ha_partner_last_contact_seconds":    {"peer", "relationship"},
 	"kea_dhcp4_ha_partner_state_info":              {"peer", "relationship", "role", "state"},
+	"kea_dhcp4_lease_reuses_total":                 {"subnet"},
+	"kea_dhcp4_leases_reclaimed_by_subnet_total":   {"subnet"},
+	"kea_dhcp4_leases_reclaimed_total":             {},
 	"kea_dhcp4_packets_dropped_by_reason_total":    {"reason"},
 	"kea_dhcp4_packets_dropped_total":              {},
 	"kea_dhcp4_packets_received_total":             {"type"},
 	"kea_dhcp4_packets_sent_total":                 {"type"},
+	"kea_dhcp4_reservation_conflicts_total":        {"subnet"},
 	"kea_exporter_build_info":                      {"goversion", "revision", "version"},
 	"kea_exporter_unhandled_statistics":            {},
 	"kea_scrape_duration_seconds":                  {},
@@ -41,20 +49,10 @@ var metricContract = map[string][]string{
 }
 
 // unmappedStatistics are the statistics a stock Kea reports that the exporter
-// does not map yet, with the subnet index written as [N]. A statistic in
-// neither this list nor the mapping tables is one a Kea release added.
-var unmappedStatistics = []string{
-	"cumulative-assigned-addresses",
-	"reclaimed-declined-addresses",
-	"reclaimed-leases",
-	"subnet[N].cumulative-assigned-addresses",
-	"subnet[N].reclaimed-declined-addresses",
-	"subnet[N].reclaimed-leases",
-	"subnet[N].v4-lease-reuses",
-	"subnet[N].v4-reservation-conflicts",
-	"v4-lease-reuses",
-	"v4-reservation-conflicts",
-}
+// does not map yet, with the subnet index written as [N]: none, on the
+// supported Kea with no hook that reports statistics of its own. A statistic
+// in neither this list nor the mapping tables is one a Kea release added.
+var unmappedStatistics = []string{}
 
 // statisticIndex matches the index in a statistic name such as subnet[1].
 var statisticIndex = regexp.MustCompile(`\[[0-9]+\]`)
