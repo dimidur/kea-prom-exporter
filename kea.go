@@ -168,8 +168,8 @@ func newestSample(raw json.RawMessage) (float64, sampleKind) {
 	if err := json.Unmarshal(raw, &samples); err != nil {
 		return 0, sampleUnreadable
 	}
-	// An empty list or a null is no value: docs/design.md, "Statistics the
-	// exporter cannot export".
+	// An empty list or a null is no value: docs/explanation/metrics.md,
+	// "Statistics the exporter cannot export".
 	if len(samples) == 0 {
 		return 0, sampleMissing
 	}

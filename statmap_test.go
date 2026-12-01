@@ -31,10 +31,12 @@ func TestClassifyStat(t *testing.T) {
 		{"subnet capacity", "subnet[1].total-addresses", statAddressesCapacity, []string{"1"}},
 		{"multi-digit subnet id", "subnet[42].assigned-addresses", statAddressesAssigned, []string{"42"}},
 
-		// docs/design.md, "Totals of other series are not exported".
+		// docs/explanation/metrics.md, "Totals of other series are not
+		// exported".
 		{"per-pool is ignored", "subnet[1].pool[0].assigned-addresses", statIgnored, nil},
 
-		// docs/design.md, "Totals of other series are not exported".
+		// docs/explanation/metrics.md, "Totals of other series are not
+		// exported".
 		{"received aggregate is ignored", "pkt4-received", statIgnored, nil},
 		{"sent aggregate is ignored", "pkt4-sent", statIgnored, nil},
 
@@ -61,23 +63,25 @@ func TestClassifyStat(t *testing.T) {
 		// has one either way; passing zero would panic in Gather.
 		{"empty subnet id", "subnet[].assigned-addresses", statAddressesAssigned, []string{""}},
 
-		// docs/design.md, "Totals of other series are not exported".
+		// docs/explanation/metrics.md, "Totals of other series are not
+		// exported".
 		{"global assigned is the subnet sum", "assigned-addresses", statIgnored, nil},
 		{"global declined is the subnet sum", "declined-addresses", statIgnored, nil},
 
-		// docs/design.md, "Allocation failures are two metrics".
+		// docs/explanation/metrics.md, "Allocation failures are two metrics".
 		{"alloc fail scope shared-network", "v4-allocation-fail-shared-network", statAllocFailByScope, []string{"shared-network"}},
 		{"alloc fail scope subnet", "v4-allocation-fail-subnet", statAllocFailByScope, []string{"subnet"}},
 		{"alloc fail cause no-pools", "v4-allocation-fail-no-pools", statAllocFailByCause, []string{"no-pools"}},
 		{"alloc fail cause exhausted", "v4-allocation-fail", statAllocFailByCause, []string{"attempts-exhausted"}},
 		{"per-subnet alloc fail duplicates the global", "subnet[1].v4-allocation-fail", statIgnored, nil},
 
-		// docs/design.md, "Allocation failures are two metrics".
+		// docs/explanation/metrics.md, "Allocation failures are two metrics".
 		{"alloc fail classes is not exported", "v4-allocation-fail-classes", statIgnored, nil},
 
 		{"declined per subnet", "subnet[1].declined-addresses", statAddressesDeclined, []string{"1"}},
 
-		// docs/design.md, "Counters Kea resets on reconfiguration".
+		// docs/explanation/metrics.md, "Counters Kea resets on
+		// reconfiguration".
 		{"server-wide assignments", "cumulative-assigned-addresses", statAssignments, nil},
 		{"assignments per subnet", "subnet[1].cumulative-assigned-addresses", statAssignmentsBySubnet, []string{"1"}},
 		{"server-wide reclaimed leases", "reclaimed-leases", statLeasesReclaimed, nil},
@@ -87,11 +91,12 @@ func TestClassifyStat(t *testing.T) {
 		{"lease reuses per subnet", "subnet[1].v4-lease-reuses", statLeaseReuses, []string{"1"}},
 		{"reservation conflicts per subnet", "subnet[1].v4-reservation-conflicts", statReservationConflicts, []string{"1"}},
 
-		// docs/design.md, "Totals of other series are not exported".
+		// docs/explanation/metrics.md, "Totals of other series are not
+		// exported".
 		{"global lease reuses is the subnet sum", "v4-lease-reuses", statIgnored, nil},
 		{"global reservation conflicts is the subnet sum", "v4-reservation-conflicts", statIgnored, nil},
 
-		// docs/design.md, "Drop reasons and the drop total".
+		// docs/explanation/metrics.md, "Drop reasons and the drop total".
 		{"drop total", "pkt4-receive-drop", statPacketsDropped, nil},
 		{"drop reason queue-full", "pkt4-queue-full", statDropReason, []string{"queue-full"}},
 		{"rfc-violation is a drop reason too", "pkt4-rfc-violation", statDropReason, []string{"rfc-violation"}},
@@ -379,10 +384,10 @@ func TestTablesAndClassifierAgree(t *testing.T) {
 
 func TestAllocationFailureMetricsAgainstAFailingServer(t *testing.T) {
 	// The captured fixture cannot cover this: a healthy server has no
-	// allocation failures to report (docs/design.md, "Allocation failures are
-	// two metrics"). This fixture is derived from the real capture and
-	// constructed so both partitions sum to the same real total (10), which is
-	// the property the two-metric split exists to preserve.
+	// allocation failures to report (docs/explanation/metrics.md, "Allocation
+	// failures are two metrics"). This fixture is derived from the real capture
+	// and constructed so both partitions sum to the same real total (10), which
+	// is the property the two-metric split exists to preserve.
 
 	// Arrange: the collector and the expected exposition. The Act is the
 	// Gather inside CollectAndCompare below, which is where an arity mismatch
@@ -422,11 +427,11 @@ kea_dhcp4_addresses_declined{subnet="1"} 2
 
 func TestFixtureCarriesThePerSubnetAllocationFailKeys(t *testing.T) {
 	// The derived fixture exists for the subnet[N].v4-allocation-fail* keys,
-	// which a healthy capture lacks (docs/design.md, "Allocation failures are
-	// two metrics"). They are deliberately ignored rather than exported, so
-	// nothing in the output would notice if they vanished from the file; the
-	// fixture's own content has to be checked, as the per-pool guard in
-	// collector_test.go does.
+	// which a healthy capture lacks (docs/explanation/metrics.md, "Allocation
+	// failures are two metrics"). They are deliberately ignored rather than
+	// exported, so nothing in the output would notice if they vanished from the
+	// file; the fixture's own content has to be checked, as the per-pool guard
+	// in collector_test.go does.
 
 	// Arrange
 	statistics := fixtureStatistics[json.RawMessage](t, "statistic-get-all-with-failures.json")
@@ -500,9 +505,9 @@ func TestTablesWithoutExtraSupportDoNotUseIt(t *testing.T) {
 }
 
 func TestDropReasonsSumToTheDropTotal(t *testing.T) {
-	// The drop reasons sum to the drop total (docs/design.md, "Drop reasons
-	// and the drop total"), so the two must agree. If they diverge, either Kea
-	// changed or a reason is mapped onto the wrong metric.
+	// The drop reasons sum to the drop total (docs/explanation/metrics.md,
+	// "Drop reasons and the drop total"), so the two must agree. If they
+	// diverge, either Kea changed or a reason is mapped onto the wrong metric.
 	//
 	// The real capture is the evidence about Kea, and the derived one
 	// exercises reasons the capture leaves at zero.
@@ -662,7 +667,7 @@ func TestFixturesKeepKeasSampleShape(t *testing.T) {
 func TestAllocationFailureSeriesExistOnAHealthyServer(t *testing.T) {
 	// A healthy server must still export the allocation-failure series, or an
 	// alert cannot tell "no failures" from "exporter broken"
-	// (docs/design.md, "Allocation failures are two metrics").
+	// (docs/explanation/metrics.md, "Allocation failures are two metrics").
 	//
 	// The real capture is a healthy server, so it is the right evidence.
 
@@ -811,8 +816,8 @@ func TestDropReasonsPartitionTheDropTotalOnRealCaptures(t *testing.T) {
 	// The drop reasons sum to the total on every capture, real and derived,
 	// including a hot-standby standby that drops every packet. Between
 	// packets received and the typed counters, the only relation asserted is
-	// that the typed counters never exceed packets received (docs/design.md,
-	// "Drop reasons and the drop total").
+	// that the typed counters never exceed packets received
+	// (docs/explanation/metrics.md, "Drop reasons and the drop total").
 	for _, name := range []string{
 		"statistic-get-all.json",
 		"statistic-get-all-with-failures.json",
@@ -927,8 +932,8 @@ kea_dhcp4_packets_dropped_total 98836
 func TestStandbyExportsBothLeaseCounterLevelsAsKeaReportsThem(t *testing.T) {
 	// The standby reloaded its configuration after it started, so its
 	// per-subnet reclaimed leases restarted from 0 while the server-wide count
-	// kept going: 56 against 34 (docs/design.md, "Counters Kea resets on
-	// reconfiguration"). Both are exported as Kea reports them.
+	// kept going: 56 against 34 (docs/explanation/metrics.md, "Counters Kea
+	// resets on reconfiguration"). Both are exported as Kea reports them.
 
 	// Arrange
 	kea := newFakeKea(fixture(t, "statistic-get-all-standby.json"), fixture(t, "status-get-standby.json"))

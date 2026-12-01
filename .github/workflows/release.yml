@@ -15,10 +15,10 @@ jobs:
     permissions:
       contents: write
 
-  # The tagged tree against the Kea it pins (docs/design.md, "Compatibility is
-  # checked against a real Kea"). The called workflow's issue job needs
-  # issues: write to be granted here, but it runs only on a Renovate pull
-  # request, never on a release.
+  # The tagged tree against the Kea it pins (docs/explanation/project.md,
+  # "Compatibility is checked against a real Kea"). The called workflow's issue
+  # job needs issues: write to be granted here, but it runs only on a Renovate
+  # pull request, never on a release.
   compat:
     uses: ./.github/workflows/compat.yml
     permissions:
@@ -27,8 +27,8 @@ jobs:
 
   # This job and overview hold Docker Hub credentials, so the SHA pins in them
   # matter most. Each job that moves something naming the latest release
-  # classifies the tag itself: docs/design.md, "Only the highest release
-  # names the latest".
+  # classifies the tag itself: docs/explanation/project.md, "Only the highest
+  # release names the latest".
   publish:
     needs: [verify, compat]
     # Tags only. Run on a branch, the semver patterns do not match, so
@@ -157,8 +157,8 @@ jobs:
         run: .github/scripts/create-release.sh "${TAG}" "${STABLE}" "${HIGHEST}"
 
   # The README badge shows the Latest release, read once notes has created
-  # this release: docs/design.md, "The badges are committed by CI". No
-  # third-party action runs in this job, which holds a write token.
+  # this release: docs/explanation/project.md, "The badges are committed by CI".
+  # No third-party action runs in this job, which holds a write token.
   version-badge:
     needs: notes
     if: startsWith(github.ref, 'refs/tags/v')

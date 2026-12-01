@@ -2,8 +2,8 @@
 name: compat
 
 # Runs the compatibility check: the exporter against the Kea that KEA_IMAGE
-# pins. When it runs, and why: docs/design.md, "Compatibility is checked
-# against a real Kea".
+# pins. When it runs, and why: docs/explanation/project.md, "Compatibility is
+# checked against a real Kea".
 
 "on":
   workflow_call:

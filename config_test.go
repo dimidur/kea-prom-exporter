@@ -251,9 +251,9 @@ func TestEveryFlagHasAnEnvEquivalent(t *testing.T) {
 }
 
 func TestFlagDefaultsAreTheDocumentedOnes(t *testing.T) {
-	// README's flag table states every default, --help prints each flag's
-	// DefValue, and the image exposes the default listen port, so a default
-	// changed here silently contradicts all three.
+	// The flag table in docs/reference/configuration.md states every default,
+	// --help prints each flag's DefValue, and the image exposes the default
+	// listen port, so a default changed here silently contradicts all three.
 	tests := []struct {
 		flag string
 		want string
@@ -285,9 +285,9 @@ func TestFlagDefaultsAreTheDocumentedOnes(t *testing.T) {
 }
 
 func TestEnvNamesAreTheDocumentedOnes(t *testing.T) {
-	// README's flag table and its container example tell people which
-	// variables to set, so a renamed variable is a setting every deployment
-	// that uses it silently loses.
+	// The flag table in docs/reference/configuration.md and the README's quick
+	// start tell people which variables to set, so a renamed variable is a
+	// setting every deployment that uses it silently loses.
 
 	// Arrange
 	documented := map[string]string{
@@ -313,7 +313,8 @@ func TestEnvNamesAreTheDocumentedOnes(t *testing.T) {
 
 func TestTimeoutFallbackIsTheDocumentedDefault(t *testing.T) {
 	// A zero or negative --kea-timeout falls back to defaultKeaTimeout, which
-	// README states is the same 5s as the flag's default.
+	// docs/reference/configuration.md states is the same 5s as the flag's
+	// default.
 
 	// Arrange
 	const documented = "5s"

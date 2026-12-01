@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Rejects a commit message that is not a Conventional Commit, with commitlint
-# and the rules in .commitlint.yaml: docs/design.md, "Commits follow
-# Conventional Commits". commitlint is the version tools/go.mod pins, which go
-# builds on first use, and again whenever the pin moves.
+# and the rules in .commitlint.yaml: docs/explanation/project.md, "Commits
+# follow Conventional Commits". commitlint is the version tools/go.mod pins,
+# which go builds on first use, and again whenever the pin moves.
 #
 # git's own message file is let through when it holds a merge: the merge git
 # is recording, while MERGE_HEAD is there (MERGE_MSG from git merge,

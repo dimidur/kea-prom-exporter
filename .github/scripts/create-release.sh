@@ -2,7 +2,7 @@
 # Creates a tag's GitHub release, with notes generated from the merged pull
 # requests and sorted by the labels in .github/release.yml. Whether it is a
 # prerelease and whether it becomes Latest come from classify-release.sh:
-# docs/design.md, "Only the highest release names the latest".
+# docs/explanation/project.md, "Only the highest release names the latest".
 #
 # Usage:
 #   .github/scripts/create-release.sh <tag> <stable> <highest>

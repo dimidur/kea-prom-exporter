@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Decides what a release tag may move, from the tags pushed so far:
-# docs/design.md, "Only the highest release names the latest".
+# docs/explanation/project.md, "Only the highest release names the latest".
 #
 # Usage:
 #   .github/scripts/classify-release.sh [--stable-only] <tag>

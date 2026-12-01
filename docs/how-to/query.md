@@ -1,0 +1,87 @@
+# Querying the metrics
+
+How to read the exporter's metrics in PromQL without double-counting, and how
+to keep to configured subnets. What each metric is, is in the
+[metric reference](../reference/metrics.md).
+
+## Counting events without double-counting them
+
+Kea records one event in several statistics at once, so some of the metrics
+deliberately do **not** share a label. Reading them as if they did doubles the
+numbers.
+
+What follows are the rules for whoever reads these metrics. Why the exporter is
+built to them is in [the metrics explanation](../explanation/metrics.md).
+
+**Allocation failures.** Kea counts a single failure twice: once by scope
+(`shared-network` or `subnet`) and once by cause (`no-pools` or
+`attempts-exhausted`). Scope and cause are two *different* partitions of the
+same events, and each sums to the real total on its own:
+
+```promql
+# Either of these is the real failure rate. Adding them together is not.
+sum(rate(kea_dhcp4_allocation_failures_by_scope_total[5m]))
+sum(rate(kea_dhcp4_allocation_failures_by_cause_total[5m]))
+
+# Why did allocation fail?
+sum by (cause) (rate(kea_dhcp4_allocation_failures_by_cause_total[5m]))
+```
+
+`attempts-exhausted` is this exporter's label for Kea's `v4-allocation-fail`.
+Despite what Kea's ARM says, that statistic is not the total: it is a peer of
+`no-pools`, counting failures after at least one allocation attempt.
+
+Several statistics are deliberately **not** exported (why is in
+[the metrics explanation](../explanation/metrics.md)):
+
+- the `pkt4-received` / `pkt4-sent` grand totals;
+- the server-wide `assigned-addresses` and `declined-addresses`;
+- the per-pool statistics;
+- `v4-allocation-fail-classes`;
+- the per-subnet `subnet[N].v4-allocation-fail*` keys: the allocation-failure
+  metrics are server-wide;
+- the server-wide `v4-lease-reuses` and `v4-reservation-conflicts`, the sums
+  of their per-subnet keys.
+
+**Dropped packets.** The reasons sum to the total:
+
+```promql
+sum(kea_dhcp4_packets_dropped_by_reason_total) == kea_dhcp4_packets_dropped_total
+```
+
+Use one or the other, never their sum, and alert on the total.
+
+**Declined addresses.** `kea_dhcp4_addresses_declined` is a subset of
+`kea_dhcp4_addresses_assigned`, not a sibling of it: Kea keeps declined leases
+counted as assigned. `assigned / capacity` is already right, and
+`assigned + declined` is not.
+
+**Lease counters.** Each `_by_subnet_total` metric breaks down the total beside
+it, counting since the last configuration change: use one or the other, never
+their sum. Any configuration change (`config-reload`, `config-set`, an update
+from the configuration backend, or a `subnet_cmds` update or deletion) resets
+the per-subnet series to 0 while the total keeps counting, so the two stop
+agreeing and across a change the total is the accurate rate. Declined
+addresses returned to the pool are also counted as reclaimed leases, so
+`kea_dhcp4_declined_reclaimed_total` is part of
+`kea_dhcp4_leases_reclaimed_total`, not an addition to it:
+
+```promql
+# Expired leases reclaimed per second, the whole server.
+sum(rate(kea_dhcp4_leases_reclaimed_total[5m]))
+
+# Which subnets they came from.
+sum by (subnet) (rate(kea_dhcp4_leases_reclaimed_by_subnet_total[5m]))
+```
+
+## Configured subnets only
+
+A subnet removed from Kea's configuration can keep series, for reasons in
+[the metrics explanation](../explanation/metrics.md#removed-subnets-are-reported-as-kea-reports-them).
+To see only the subnets Kea is configured with, join on
+`kea_dhcp4_addresses_capacity`, which Kea reports only for configured
+subnets:
+
+```promql
+kea_dhcp4_addresses_assigned and on (instance, subnet) kea_dhcp4_addresses_capacity
+```

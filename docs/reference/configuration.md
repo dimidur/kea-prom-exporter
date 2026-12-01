@@ -1,0 +1,30 @@
+# Configuration
+
+Every flag and its environment variable. How to run the exporter with them is
+in [Running the exporter](../how-to/run.md).
+
+Every flag that configures the running exporter has an environment equivalent,
+and an explicit flag always wins over the environment. A value the environment
+cannot supply, such as an unparseable `KEA_TIMEOUT` or an unrecognised
+`LOG_LEVEL`, is reported at `WARN` and the default is kept, rather than being
+applied silently or zeroed. The exporter takes flags only: a positional
+argument is refused with exit 2, as an unknown flag is.
+
+| Flag | Env | Default | Notes |
+| --- | --- | --- | --- |
+| `--listen` | `LISTEN` | `:9547` | |
+| `--kea-url` | `KEA_URL` | `http://127.0.0.1:8001/` | |
+| `--kea-user` | `KEA_USER` | *(empty)* | empty disables basic auth |
+| `--kea-password-file` | `KEA_PASSWORD_FILE` | *(empty)* | preferred over the inline form |
+| `--kea-password` | `KEA_PASSWORD` | *(empty)* | visible in `docker inspect` |
+| `--kea-timeout` | `KEA_TIMEOUT` | `5s` | **per control command**, and a scrape sends its commands one after another; zero or less means `5s` |
+| `--kea-service` | `KEA_SERVICE` | `dhcp4` | only `dhcp4` is implemented |
+| `--log-level` | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `--log-format` | `LOG_FORMAT` | `text` | `text` or `json` |
+| `--version` | *(none)* | *(none)* | prints build identity and exits; deliberately has no env form |
+
+`--log-level=debug` additionally names each Kea statistic the exporter has no
+mapping for or whose value is not a number, and each mapped statistic left out
+of a scrape because its value was empty or null. The unhandled ones are always
+counted in `kea_exporter_unhandled_statistics`, so drift after a Kea upgrade is
+visible without turning debug logging on.

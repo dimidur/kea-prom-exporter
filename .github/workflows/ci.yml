@@ -115,7 +115,8 @@ jobs:
           echo "coverage=${coverage}" >> "${GITHUB_OUTPUT}"
 
   # The coverage bot commits the raised floors to main. Why it does so from a
-  # job of its own: docs/design.md, "Coverage is held to a ratchet".
+  # job of its own: docs/explanation/project.md, "Coverage is held to a
+  # ratchet".
   raise-floors:
     needs: test
     if: needs.test.outputs.floors-changed == 'true'
@@ -149,9 +150,9 @@ jobs:
           .github/scripts/commit-floors.sh "${GITHUB_SHA}"
           "${RUNNER_TEMP}/floors/coverage-baseline.json" coverage-baseline.json
 
-  # main's measured coverage as the README badge: docs/design.md, "The badges
-  # are committed by CI". No third-party action runs in this job, which holds a
-  # write token.
+  # main's measured coverage as the README badge: docs/explanation/project.md,
+  # "The badges are committed by CI". No third-party action runs in this job,
+  # which holds a write token.
   coverage-badge:
     needs: test
     if: needs.test.outputs.coverage != ''

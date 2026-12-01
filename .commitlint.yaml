@@ -1,7 +1,7 @@
 ---
 # What .githooks/commit-msg, and so the pr workflow, accept as a commit
-# message or pull request title. Why these rules: docs/design.md, "Commits
-# follow Conventional Commits".
+# message or pull request title. Why these rules: docs/explanation/project.md,
+# "Commits follow Conventional Commits".
 min-version: v0.13.0
 formatter: default
 rules:
