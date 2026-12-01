@@ -380,11 +380,21 @@ Grouped by milestone rather than date.
 - [x] Full `statistic-get-all` coverage: every statistic the supported Kea
   reports is exported or deliberately ignored, the lease counters both
   server-wide and per subnet.
-- [ ] Per-pool subnet metrics (`subnet[N].pool[M].*`), the Kea 3.x dimension.
+- [ ] Per-pool subnet metrics (`subnet[N].pool[M].*`), the Kea 3.x dimension,
+  under names of their own: the per-subnet metrics already count every pool,
+  so the per-pool keys are ignored today rather than added to them.
+- [ ] Subnet identity: a `kea_dhcp4_subnet_info` metric giving each subnet ID
+  its prefix, shared network and chosen `user-context` keys, read from
+  `config-get` only when the configuration hash changes.
 - [x] HA partner-side state (`remote.last-state`, `remote.role`) as a labelled
   metric, and every relationship exported rather than only the first.
 - [ ] HA served scopes (`local.scopes`, `remote.last-scopes`), which say which
   peer is actually answering during a failover.
+- [ ] Kea health from `status-get`, which every scrape already fetches: uptime
+  and the time since the last configuration change, the state of Kea's
+  listening sockets, whether DHCP service is disabled and by what, the HA
+  partner's clock skew and unacked and connecting clients, and the packet
+  queue and thread pool.
 - [ ] DHCPv6 support, mirroring the dhcp4 collector.
 - [ ] Multi-target scraping: one process, several Kea peers, selected by
   `?target=<peer>` (the blackbox-exporter pattern).
@@ -393,6 +403,10 @@ Grouped by milestone rather than date.
 
 - [ ] Example Prometheus alert rules and a Grafana dashboard in the repo,
   built on the metrics above, so a new user starts with working alerts.
+- [ ] A note for large servers: Kea keeps 20 samples of every statistic by
+  default and `statistic-get-all` returns them all, while the exporter reads
+  only the newest, so lowering the count with
+  `statistic-sample-count-set-all` shrinks every scrape.
 
 ### Contributions welcome
 
@@ -402,6 +416,8 @@ Grouped by milestone rather than date.
   recompile.
 - [ ] Kea-version detection at startup, warning when the target reports a major
   version this hasn't been validated against.
+- [ ] Statistics of the DHCP-DDNS daemon (`kea-dhcp-ddns`), so failed DNS
+  updates are visible.
 
 ## Non-goals
 
