@@ -9,7 +9,7 @@ query them without double-counting is in
 
 | metric | labels | meaning |
 | --- | --- | --- |
-| `kea_dhcp4_addresses_assigned` | `subnet` | leases currently issued |
+| `kea_dhcp4_addresses_assigned` | `subnet` | leases currently issued; configured subnets only |
 | `kea_dhcp4_addresses_capacity` | `subnet` | pool size |
 | `kea_dhcp4_addresses_declined` | `subnet` | addresses currently declined |
 | `kea_dhcp4_packets_received_total` | `type` | DHCPv4 packets in, by op |

@@ -187,7 +187,7 @@ func newDescriptors() descriptors {
 		[]string{"command"})
 
 	set.addressesAssigned = add(namespace+"_addresses_assigned",
-		"Currently assigned IPv4 addresses in the subnet. Includes declined addresses: Kea keeps them assigned so pool-utilisation stays meaningful, so do not add "+namespace+"_addresses_declined to this.",
+		"Currently assigned IPv4 addresses in the subnet, for configured subnets only. Includes declined addresses: Kea keeps them assigned so pool-utilisation stays meaningful, so do not add "+namespace+"_addresses_declined to this.",
 		[]string{"subnet"})
 	set.addressesCapacity = add(namespace+"_addresses_capacity",
 		"Pool size: total IPv4 addresses in the subnet's pools.", []string{"subnet"})
@@ -363,10 +363,38 @@ func (c *collector) collectStats(ctx context.Context, out chan<- prometheus.Metr
 	if err != nil {
 		return err
 	}
+	configured := configuredSubnets(stats)
 	for key, samples := range stats {
-		c.emitStat(out, key, samples)
+		c.emitStat(out, key, samples, configured)
 	}
 	return nil
+}
+
+// configuredSubnets is the IDs of the subnets Kea is configured with, read
+// from the statistics as those with a capacity: Kea reports total-addresses
+// only for configured subnets (docs/explanation/metrics.md, "A removed
+// subnet's assigned gauge is left out").
+func configuredSubnets(stats map[string]json.RawMessage) map[string]struct{} {
+	configured := map[string]struct{}{}
+	for key := range stats {
+		if id, labels := classifyStat(key); id == statAddressesCapacity {
+			configured[labels[0]] = struct{}{}
+		}
+	}
+	return configured
+}
+
+// isRemovedSubnetGauge reports whether resolved is the assigned-addresses
+// gauge of a subnet missing from configured, which is left out
+// (docs/explanation/metrics.md, "A removed subnet's assigned gauge is left
+// out"). Only a statistic about to be emitted carries the subnet label this
+// reads.
+func isRemovedSubnetGauge(resolved resolvedStat, configured map[string]struct{}) bool {
+	if resolved.outcome != statEmit || resolved.id != statAddressesAssigned {
+		return false
+	}
+	_, ok := configured[resolved.labels[0]]
+	return !ok
 }
 
 // statMetric binds a statID to what the exporter exports for it. Kept beside
@@ -440,9 +468,14 @@ func resolveStat(stats map[statID]statMetric, key string) resolvedStat {
 
 // emitStat translates one statistic, its samples as Kea reported them, into at
 // most one metric. What the key means is decided first, so only a mapped
-// statistic has its value read.
-func (c *collector) emitStat(out chan<- prometheus.Metric, key string, samples json.RawMessage) {
-	c.emitResolved(out, key, samples, resolveStat(c.stats, key))
+// statistic has its value read, and the assigned-addresses gauge of a subnet
+// missing from configured is left out before it is.
+func (c *collector) emitStat(out chan<- prometheus.Metric, key string, samples json.RawMessage, configured map[string]struct{}) {
+	resolved := resolveStat(c.stats, key)
+	if isRemovedSubnetGauge(resolved, configured) {
+		return
+	}
+	c.emitResolved(out, key, samples, resolved)
 }
 
 // emitResolved carries out what resolveStat decided for key.
