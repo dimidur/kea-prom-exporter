@@ -87,8 +87,8 @@ kea_dhcp4_ha_partner_in_touch{peer="kea-standby",relationship="kea-primary"} 1
 kea_dhcp4_ha_partner_last_contact_seconds{peer="kea-standby",relationship="kea-primary"} 2
 `
 	// The server-wide counters run ahead of the per-subnet ones because the
-	// primary reloaded its configuration after it started (docs/design.md,
-	// "Counters Kea resets on reconfiguration").
+	// primary reloaded its configuration after it started
+	// (docs/explanation/metrics.md, "Counters Kea resets on reconfiguration").
 	leaseCountersExpected := leaseCounterExposition(t, map[string]float64{
 		"kea_dhcp4_assignments_total":                  47,
 		"kea_dhcp4_assignments_by_subnet_total":        25,
@@ -214,10 +214,10 @@ func TestMaxScrapeDurationFollowsScrapeCommands(t *testing.T) {
 }
 
 func TestPacketTypesDoNotIncludeTheAggregate(t *testing.T) {
-	// pkt4-sent is the total of the per-type series (docs/design.md, "Totals of
-	// other series are not exported"), so emitting it as type="sent" would
-	// double sum(). This capture sent only offers and ACKs, so there the
-	// per-type series sum to exactly the total.
+	// pkt4-sent is the total of the per-type series
+	// (docs/explanation/metrics.md, "Totals of other series are not exported"),
+	// so emitting it as type="sent" would double sum(). This capture sent only
+	// offers and ACKs, so there the per-type series sum to exactly the total.
 
 	// Arrange
 	aggregate, kind := newestSample(fixtureStatistics[json.RawMessage](t, "statistic-get-all.json")["pkt4-sent"])
@@ -411,8 +411,8 @@ func TestUndecodableStatisticsFailTheScrape(t *testing.T) {
 }
 
 func TestPerPoolStatisticsAreNotDoubleCounted(t *testing.T) {
-	// The per-pool keys must be skipped (docs/design.md, "Totals of other
-	// series are not exported").
+	// The per-pool keys must be skipped (docs/explanation/metrics.md, "Totals
+	// of other series are not exported").
 
 	// Arrange
 	statistics := fixtureStatistics[json.RawMessage](t, "statistic-get-all.json")
@@ -478,9 +478,9 @@ func TestConcurrentScrapesAreRaceFree(t *testing.T) {
 }
 
 func TestAMappedStatisticWithNoValueIsLeftOutNotUnhandled(t *testing.T) {
-	// A mapped statistic with no value to report (docs/design.md, "Statistics
-	// the exporter cannot export") is left out: exporting it anyway would
-	// publish a confident 0. Its readable sibling still is exported. Its
+	// A mapped statistic with no value to report (docs/explanation/metrics.md,
+	// "Statistics the exporter cannot export") is left out: exporting it anyway
+	// would publish a confident 0. Its readable sibling still is exported. Its
 	// mapping is complete, so counting it as unhandled would send the reader
 	// looking for a gap that does not exist.
 	tests := []struct {
@@ -552,7 +552,7 @@ func TestOnlyAMappedStatisticHasItsValueRead(t *testing.T) {
 func TestAMalformedSubnetKeyDoesNotFailTheScrape(t *testing.T) {
 	// A key that only resembles subnet[N].<name> is unhandled, not read as
 	// one, which would duplicate the real key's series and fail the scrape
-	// (docs/design.md, "Defensive choices").
+	// (docs/explanation/metrics.md, "Defensive choices").
 
 	// Arrange
 	stats := []byte(`[{"result":0,"arguments":{

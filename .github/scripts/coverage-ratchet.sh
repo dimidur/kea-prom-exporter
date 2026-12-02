@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Coverage ratchet: the unit tests' statement coverage, per file and in total,
 # held to the floors recorded in coverage-baseline.json. Why it is built this
-# way: docs/design.md, "Coverage is held to a ratchet".
+# way: docs/explanation/project.md, "Coverage is held to a ratchet".
 #
 # A floor is min(coverage - buffer, cap), at least 0, rounded to 2 decimals.
 # cap and buffer are kept in the baseline.

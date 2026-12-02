@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks every commit a pull request adds, and its title, with the commit-msg
-# hook: docs/design.md, "Commits follow Conventional Commits". Each rejected
-# message is reported, and the check fails once all have been read.
+# hook: docs/explanation/project.md, "Commits follow Conventional Commits". Each
+# rejected message is reported, and the check fails once all have been read.
 #
 # Usage:
 #   .github/scripts/check-pr-commits.sh <base> <head> <title>

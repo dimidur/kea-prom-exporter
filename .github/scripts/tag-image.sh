@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Points the image's `latest` and minor-line tags at a release already pushed
 # under its version tag, as far as classify-release.sh lets it:
-# docs/design.md, "Only the highest release names the latest". It classifies
-# immediately before moving them, so the decision is as fresh as it can be.
+# docs/explanation/project.md, "Only the highest release names the latest". It
+# classifies immediately before moving them, so the decision is as fresh as it
+# can be.
 #
 # Usage:
 #   .github/scripts/tag-image.sh <image> <tag>

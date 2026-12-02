@@ -70,8 +70,9 @@ real output is what this exporter gets wrong if it gets anything wrong, and
 hand-written JSON tends to encode the author's assumptions rather than the
 daemon's behaviour.
 
-Before constructing or editing one, read [docs/design.md](docs/design.md): it
-says what the exporter relies on in Kea's output.
+Before constructing or editing one, read
+[docs/explanation/metrics.md](docs/explanation/metrics.md): it says what the
+exporter relies on in Kea's output.
 
 If you add support for statistics that the existing fixtures don't contain,
 please add a fixture captured from a real Kea rather than composing one by hand.
@@ -123,14 +124,25 @@ built from the replies the failing run saved as its `kea-replies` artifact.
 
 ## Documentation
 
-A design decision goes in [docs/design.md](docs/design.md): what the exporter
-does, and what in Kea's output it relies on, not how Kea works inside. Code and
-test comments point to its heading rather than repeat it.
+The docs follow Diataxis: each file holds one kind of text, and the kind
+picks its place.
+
+- **How-to** (steps toward a reader's goal) goes in `docs/how-to/`.
+- **Reference** (every metric, label and flag) goes in `docs/reference/`.
+- **Explanation** (why it is built this way) goes in `docs/explanation/`:
+  [metrics.md](docs/explanation/metrics.md) for the metrics and what in Kea's
+  output they rely on, not how Kea works inside;
+  [project.md](docs/explanation/project.md) for how the repository, its
+  checks and its releases work. Code and test comments point to a heading
+  there rather than repeat it.
+- **README.md** is the landing page: what this is, its status, the quick
+  start and links into `docs/`.
 
 README.md is also the Docker Hub overview, published from the highest stable
-release. Write its relative links inline, `[text](docs/design.md)`: a
-reference-style or HTML link stays relative there and breaks. Keep it well
-under 25,000 bytes, Docker Hub's limit, past which it is cut short.
+release. Write its relative links inline,
+`[text](docs/explanation/metrics.md)`: a reference-style or HTML link stays
+relative there and breaks. Keep it well under 25,000 bytes, Docker Hub's
+limit, past which it is cut short.
 
 ## Test style
 
@@ -163,6 +175,10 @@ first: break the code it guards and watch it go red.
 
 ## Things worth knowing before changing the collector
 
+- **A new metric starts with a row** in one of the tables in
+  [`statmap.go`](statmap.go), whose comments list the code it also needs. It
+  also needs an entry in `metricContract` and a row in
+  [docs/reference/metrics.md](docs/reference/metrics.md).
 - **`Collect` can run concurrently.** The Prometheus collector contract allows
   it, even though the server here makes overlapping scrapes share one call.
   Per-collector state must be safe under that: the scrape error counter is
@@ -176,7 +192,8 @@ first: break the code it guards and watch it go red.
   never *no* metrics.
 - **Per-pool statistics stay ignored.** A test guards this against a fixture
   that really does contain them. Why they are a breakdown of the per-subnet
-  ones is in [docs/design.md](docs/design.md#totals-of-other-series-are-not-exported).
+  ones is in
+  [docs/explanation/metrics.md](docs/explanation/metrics.md#totals-of-other-series-are-not-exported).
 - **Metric names are an API.** Renaming one breaks dashboards and alerts
   downstream, so treat it as a breaking change.
 
@@ -207,15 +224,20 @@ check fails until it has one; Renovate labels its own.
 
 ## Releases
 
-Maintainer only: a release is cut by tagging `vX.Y.Z`. A release runs the
-workflows and scripts of the commit it tags, so tag a patch to an older line
-on a commit that carries `main`'s current `.github/`: older copies move
-`latest` back to it. For the same reason, once a higher release
-exists, do not re-run or dispatch the release of v0.3.1 or an earlier tag.
+Maintainer only: a release is cut by tagging `vX.Y.Z`. Before tagging a
+stable release, move the README's quick start to its version: the quick start
+holds the only release version in the docs, and the release publishes that
+README as the Docker Hub overview.
+
+A release runs the workflows and scripts of the commit it tags, so tag a
+patch to an older line on a commit that carries `main`'s current `.github/`:
+older copies move `latest` back to it. For the same reason, once a higher
+release exists, do not re-run or dispatch the release of v0.3.1 or an earlier
+tag.
 
 Re-run a failed release rather than tagging past it: its tag holds back
 every lower release until it publishes
-([docs/design.md](docs/design.md#only-the-highest-release-names-the-latest)),
+([docs/explanation/project.md](docs/explanation/project.md#only-the-highest-release-names-the-latest)),
 and the release-tags ruleset lets only the maintainer delete a tag.
 
 ## License

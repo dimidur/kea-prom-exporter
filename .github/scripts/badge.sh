@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Draws one README badge and commits it to the badges branch, from which the
 # README links it. Why it decides at run time whether, and for the version
-# what, to publish, and fetches the SVG rather than drawing it: docs/design.md,
-# "The badges are committed by CI".
+# what, to publish, and fetches the SVG rather than drawing it:
+# docs/explanation/project.md, "The badges are committed by CI".
 #
 # Usage:
 #   .github/scripts/badge.sh coverage <commit> <percent>

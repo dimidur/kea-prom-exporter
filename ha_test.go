@@ -24,8 +24,9 @@ func TestEveryHARelationshipIsExported(t *testing.T) {
 	//
 	// It follows the constraints in CONTRIBUTING.md, "Tests without a Kea
 	// instance": the hub carries a different server name in each
-	// relationship, and both are hot-standby. Roles follow the ARM too: the central server is the standby in every
-	// relationship and each branch is the primary.
+	// relationship, and both are hot-standby. Roles follow the ARM too: the
+	// central server is the standby in every relationship and each branch is
+	// the primary.
 	status := []byte(`[{"result":0,"arguments":{"high-availability":[
 	  {"ha-mode":"hot-standby","ha-servers":{
 	   "local":{"role":"standby","state":"hot-standby","server-name":"server2"},
@@ -122,8 +123,9 @@ kea_dhcp4_ha_partner_state_info{peer="kea-standby",relationship="kea-primary",ro
 
 func TestPartnerStateIsOmittedWhenKeaReportsItEmpty(t *testing.T) {
 	// Kea reports last-state:"" until it has a state for the partner
-	// (docs/design.md, "Partner metrics before Kea has a partner state").
-	// Exporting that yields state="", so the metric is withheld instead.
+	// (docs/explanation/metrics.md, "Partner metrics before Kea has a partner
+	// state"). Exporting that yields state="", so the metric is withheld
+	// instead.
 
 	// Arrange
 	status := []byte(`[{"result":0,"arguments":{"high-availability":[{"ha-mode":"hot-standby",
@@ -147,8 +149,8 @@ func TestUnavailablePartnerStateIsStillExported(t *testing.T) {
 	// heartbeat, with in-touch true. It is the most alertable partner state
 	// there is, and the one most at risk from a gate written slightly too
 	// broadly. The last-state gate and the in-touch gate are the same
-	// condition (docs/design.md, "Partner metrics before Kea has a partner
-	// state"), so no test can tell them apart.
+	// condition (docs/explanation/metrics.md, "Partner metrics before Kea has a
+	// partner state"), so no test can tell them apart.
 
 	// Arrange: the partner-down fixture, a capture of the situation that
 	// produces this state.
@@ -257,9 +259,9 @@ func TestIdentityDerivesLabelsFromWhicheverNamesKeaGave(t *testing.T) {
 
 func TestCollidingIdentitiesDoNotDestroyTheWholeScrape(t *testing.T) {
 	// Kea refuses a configuration that would produce these inputs, but they
-	// are defended against anyway (docs/design.md, "Defensive choices"). Each
-	// subtest is a distinct way two relationships can arrive at the same
-	// label pair.
+	// are defended against anyway (docs/explanation/metrics.md, "Defensive
+	// choices"). Each subtest is a distinct way two relationships can arrive at
+	// the same label pair.
 	//
 	// The subnet assertion is the point of the test: it proves an HA oddity
 	// does not cost the metrics that have nothing to do with HA.
@@ -465,8 +467,9 @@ kea_dhcp4_ha_enabled 0
 }
 
 func TestPartnerAgeIsAbsentUntilInTouch(t *testing.T) {
-	// The partner age is withheld until in-touch is true (docs/design.md,
-	// "Partner metrics before Kea has a partner state").
+	// The partner age is withheld until in-touch is true
+	// (docs/explanation/metrics.md, "Partner metrics before Kea has a partner
+	// state").
 
 	// Arrange
 	status := []byte(`[{"result":0,"arguments":{"high-availability":[{"ha-mode":"hot-standby",

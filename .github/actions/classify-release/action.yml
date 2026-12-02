@@ -2,9 +2,9 @@
 name: classify release
 description: >-
   What the tag being released may move, read from the tags pushed so far:
-  docs/design.md, "Only the highest release names the latest". Needs the
-  repository checked out, the pinned gh and jq (setup-cli) and a token that
-  can read the repository.
+  docs/explanation/project.md, "Only the highest release names the latest".
+  Needs the repository checked out, the pinned gh and jq (setup-cli) and a
+  token that can read the repository.
 
 inputs:
   stable-only:

@@ -4,8 +4,8 @@ package main
 
 // The compatibility check: the exporter against a running Kea. How to run it
 // is in CONTRIBUTING.md, "Tests against a real Kea"; why it exists and when CI
-// runs it is in docs/design.md, "Compatibility is checked against a real Kea".
-// The Kea under test is the one .github/compat/kea.sh starts.
+// runs it is in docs/explanation/project.md, "Compatibility is checked against
+// a real Kea". The Kea under test is the one .github/compat/kea.sh starts.
 
 import (
 	"log/slog"

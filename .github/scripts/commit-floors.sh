@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Commits raised coverage floors to main, on top of the commit they were
-# measured on: docs/design.md, "Coverage is held to a ratchet". GitHub refuses
-# the commit once main has moved on, which is tolerated, since the run for the
-# newer commit raises the floors; any other refusal fails.
+# measured on: docs/explanation/project.md, "Coverage is held to a ratchet".
+# GitHub refuses the commit once main has moved on, which is tolerated, since
+# the run for the newer commit raises the floors; any other refusal fails.
 #
 # The floors come from a job that runs the tests and their dependencies, so
 # they are committed only if they keep the ratchet's rule against the

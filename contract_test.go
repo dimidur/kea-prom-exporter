@@ -100,7 +100,7 @@ func assertExportsExactly(t *testing.T, families []*dto.MetricFamily, want map[s
 	}
 	for name := range exported {
 		if _, ok := want[name]; !ok {
-			t.Errorf("%s is exported but not expected; a new metric belongs in metricContract and the README metric table", name)
+			t.Errorf("%s is exported but not expected; a new metric belongs in metricContract and docs/reference/metrics.md", name)
 		}
 	}
 }
