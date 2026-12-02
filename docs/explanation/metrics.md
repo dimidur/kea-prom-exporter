@@ -77,27 +77,32 @@ The per-subnet metrics are named `_by_subnet_total` beside their total, the
 way the drop reasons are named beside the drop total, so the two are never
 mistaken for one family to sum.
 
-## Removed subnets are reported as Kea reports them
+## A removed subnet's assigned gauge is left out
 
-Kea keeps some statistics for a subnet removed from its configuration, and the
-exporter reports them as Kea does:
+Kea keeps some statistics for a subnet removed from its configuration. The
+exporter leaves out the one that goes wrong on every configuration change and
+reports the rest as Kea does.
 
+- **`kea_dhcp4_addresses_assigned` is left out for a subnet Kea reports no
+  capacity for.** While leases of a removed subnet remain, each
+  configuration change recounts them and adds them to the assigned value
+  already there, so the value would grow with every change until Kea
+  restarts. Kea reports `total-addresses` only for configured subnets, so its
+  absence marks a removed one. Removing a subnet's `total-addresses` with
+  `statistic-remove` hides that subnet's assigned gauge too, until the next
+  configuration change.
+- `kea_dhcp4_addresses_declined` follows the removed subnet's declined
+  leases as they are reclaimed or deleted, as it does for a configured
+  subnet. If the change that removes the subnet leaves no IPv4 subnet at
+  all, Kea deletes this gauge without recounting it, and a later reclaim of
+  a declined lease recreates it below 0.
 - `kea_dhcp4_lease_reuses_total` and `kea_dhcp4_reservation_conflicts_total`
   stay at their last values until Kea restarts, for every removed subnet.
+- The reclaimed-lease counters count real reclaims of the removed subnet's
+  leases as they expire.
 
-While leases of the removed subnet remain:
-
-- **`kea_dhcp4_addresses_assigned` becomes wrong from the first
-  configuration change after the removal.** Each change recounts the leases
-  still held in the subnet and adds them to the value already there, so it
-  grows with every change until Kea restarts.
-- `kea_dhcp4_addresses_declined` follows the subnet's declined leases while
-  it has some, then keeps its last value.
-- The reclaimed-lease counters count real reclaims of its leases as they
-  expire.
-
-Kea reports a subnet's capacity only while the subnet is configured, so
-joining on `kea_dhcp4_addresses_capacity` keeps the configured subnets alone:
+To leave out the removed subnets' remaining series too, join on
+`kea_dhcp4_addresses_capacity`:
 [Querying the metrics](../how-to/query.md#configured-subnets-only).
 
 ## Statistics the exporter cannot export

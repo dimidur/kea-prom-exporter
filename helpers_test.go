@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"iter"
 	"log/slog"
 	"net"
 	"net/http"
@@ -486,15 +487,31 @@ func sumFamily(t *testing.T, source prometheus.Collector, name string) float64 {
 // sumOf totals every sample in the family called name.
 func sumOf(families []*dto.MetricFamily, name string) float64 {
 	var total float64
-	for _, family := range families {
-		if family.GetName() != name {
-			continue
-		}
-		for _, metric := range family.GetMetric() {
-			total += metric.GetCounter().GetValue() + metric.GetGauge().GetValue()
-		}
+	for metric := range familyMetrics(families, name) {
+		total += sampleValue(metric)
 	}
 	return total
+}
+
+// familyMetrics yields every series of the family called name.
+func familyMetrics(families []*dto.MetricFamily, name string) iter.Seq[*dto.Metric] {
+	return func(yield func(*dto.Metric) bool) {
+		for _, family := range families {
+			if family.GetName() != name {
+				continue
+			}
+			for _, metric := range family.GetMetric() {
+				if !yield(metric) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// sampleValue is the value of a counter or gauge series.
+func sampleValue(metric *dto.Metric) float64 {
+	return metric.GetCounter().GetValue() + metric.GetGauge().GetValue()
 }
 
 // leaseCounters are the lease lifecycle counters with the help text each is
@@ -543,6 +560,20 @@ func leaseCounterExposition(t *testing.T, values map[string]float64) string {
 			counter.name, counter.help, counter.name, counter.name, labels, value)
 	}
 	return text.String()
+}
+
+// valuesByLabel is the family called name, as each series' value keyed by the
+// value of its label called labelName.
+func valuesByLabel(families []*dto.MetricFamily, name, labelName string) map[string]float64 {
+	values := map[string]float64{}
+	for metric := range familyMetrics(families, name) {
+		for _, label := range metric.GetLabel() {
+			if label.GetName() == labelName {
+				values[label.GetValue()] = sampleValue(metric)
+			}
+		}
+	}
+	return values
 }
 
 // gather registers source on a pedantic registry, which also checks its

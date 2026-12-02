@@ -76,12 +76,13 @@ sum by (subnet) (rate(kea_dhcp4_leases_reclaimed_by_subnet_total[5m]))
 
 ## Configured subnets only
 
-A subnet removed from Kea's configuration can keep series, for reasons in
-[the metrics explanation](../explanation/metrics.md#removed-subnets-are-reported-as-kea-reports-them).
+The exporter leaves out the assigned gauge of a subnet removed from Kea's
+configuration, but its other series can stay, for reasons in
+[the metrics explanation](../explanation/metrics.md#a-removed-subnets-assigned-gauge-is-left-out).
 To see only the subnets Kea is configured with, join on
 `kea_dhcp4_addresses_capacity`, which Kea reports only for configured
 subnets:
 
 ```promql
-kea_dhcp4_addresses_assigned and on (instance, subnet) kea_dhcp4_addresses_capacity
+kea_dhcp4_lease_reuses_total and on (instance, subnet) kea_dhcp4_addresses_capacity
 ```

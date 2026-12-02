@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -62,7 +63,7 @@ func TestCollectAgainstRealKeaOutput(t *testing.T) {
 	kea := healthyKea(t)
 	collector := newCollector(kea, testReport(quietLogger))
 	subnetExpected := `
-# HELP kea_dhcp4_addresses_assigned Currently assigned IPv4 addresses in the subnet. Includes declined addresses: Kea keeps them assigned so pool-utilisation stays meaningful, so do not add kea_dhcp4_addresses_declined to this.
+# HELP kea_dhcp4_addresses_assigned Currently assigned IPv4 addresses in the subnet, for configured subnets only. Includes declined addresses: Kea keeps them assigned so pool-utilisation stays meaningful, so do not add kea_dhcp4_addresses_declined to this.
 # TYPE kea_dhcp4_addresses_assigned gauge
 kea_dhcp4_addresses_assigned{subnet="1"} 23
 # HELP kea_dhcp4_addresses_capacity Pool size: total IPv4 addresses in the subnet's pools.
@@ -232,18 +233,13 @@ func TestPacketTypesDoNotIncludeTheAggregate(t *testing.T) {
 
 	// Assert
 	var sum float64
-	for _, family := range families {
-		if family.GetName() != "kea_dhcp4_packets_sent_total" {
-			continue
-		}
-		for _, metric := range family.GetMetric() {
-			for _, label := range metric.GetLabel() {
-				if label.GetName() == "type" && (label.GetValue() == "sent" || label.GetValue() == "received") {
-					t.Errorf("aggregate exported as a packet type: type=%q", label.GetValue())
-				}
+	for metric := range familyMetrics(families, "kea_dhcp4_packets_sent_total") {
+		for _, label := range metric.GetLabel() {
+			if label.GetName() == "type" && (label.GetValue() == "sent" || label.GetValue() == "received") {
+				t.Errorf("aggregate exported as a packet type: type=%q", label.GetValue())
 			}
-			sum += metric.GetCounter().GetValue()
 		}
+		sum += sampleValue(metric)
 	}
 	if sum != aggregate {
 		t.Errorf("per-type packets sum to %v, Kea's aggregate is %v; on this capture they agree", sum, aggregate)
@@ -425,7 +421,7 @@ func TestPerPoolStatisticsAreNotDoubleCounted(t *testing.T) {
 	if perPool == 0 {
 		t.Fatal("fixture lost its per-pool statistics; this guard is now vacuous")
 	}
-	// One assigned-addresses series per subnet, never per pool.
+	// One assigned-addresses series per configured subnet, never per pool.
 	subnets := map[string]struct{}{}
 	for key := range statistics {
 		if strings.HasPrefix(key, "subnet[") && strings.HasSuffix(key, "].assigned-addresses") {
@@ -523,6 +519,125 @@ func TestAMappedStatisticWithNoValueIsLeftOutNotUnhandled(t *testing.T) {
 	}
 }
 
+func TestRemovedSubnetsLeaveOutTheirAssignedGauge(t *testing.T) {
+	// A subnet without a capacity has its assigned-addresses gauge left out
+	// and everything else exported (docs/explanation/metrics.md, "A removed
+	// subnet's assigned gauge is left out"). The left-out gauge is not read
+	// either: its unreadable value would otherwise count as unhandled.
+
+	// Arrange: subnet 1 configured, subnet 2 removed with leases remaining.
+	stats := []byte(`[{"result":0,"arguments":{
+	  "subnet[1].total-addresses":[[121,"2026-08-02 20:04:57"]],
+	  "subnet[1].assigned-addresses":[[23,"2026-08-02 20:04:57"]],
+	  "subnet[1].declined-addresses":[[1,"2026-08-02 20:04:57"]],
+	  "subnet[2].assigned-addresses":[["text","2026-08-02 20:04:57"]],
+	  "subnet[2].declined-addresses":[[3,"2026-08-02 20:04:57"]],
+	  "subnet[2].reclaimed-leases":[[4,"2026-08-02 20:04:57"]],
+	  "subnet[2].v4-lease-reuses":[[7,"2026-08-02 20:04:57"]]}}]`)
+	kea := newFakeKea(stats, fixture(t, "status-get.json"))
+	collector := newCollector(kea, testReport(quietLogger))
+
+	// Act
+	families := gather(t, collector)
+
+	// Assert
+	want := map[string]map[string]float64{
+		"kea_dhcp4_addresses_assigned":               {"1": 23},
+		"kea_dhcp4_addresses_declined":               {"1": 1, "2": 3},
+		"kea_dhcp4_addresses_capacity":               {"1": 121},
+		"kea_dhcp4_leases_reclaimed_by_subnet_total": {"2": 4},
+		"kea_dhcp4_lease_reuses_total":               {"2": 7},
+	}
+	for name, wantValues := range want {
+		if got := valuesByLabel(families, name, "subnet"); !maps.Equal(got, wantValues) {
+			t.Errorf("%s = %v, want %v", name, got, wantValues)
+		}
+	}
+	if got := sumOf(families, "kea_exporter_unhandled_statistics"); got != 0 {
+		t.Errorf("kea_exporter_unhandled_statistics = %v, want 0: a left-out gauge is neither read nor drift", got)
+	}
+}
+
+func TestNoConfiguredSubnetLeavesOutEveryAssignedGauge(t *testing.T) {
+	// With no subnet configured, Kea reports no total-addresses at all, so
+	// every assigned-addresses gauge belongs to a removed subnet; the declined
+	// gauge stays, and the scrape itself is healthy.
+
+	// Arrange
+	stats := []byte(`[{"result":0,"arguments":{
+	  "subnet[3].assigned-addresses":[[5,"2026-08-02 20:04:57"]],
+	  "subnet[3].declined-addresses":[[2,"2026-08-02 20:04:57"]],
+	  "pkt4-received":[[10,"2026-08-02 20:04:57"]]}}]`)
+	kea := newFakeKea(stats, fixture(t, "status-get.json"))
+	collector := newCollector(kea, testReport(quietLogger))
+
+	// Act
+	families := gather(t, collector)
+
+	// Assert
+	if got := valuesByLabel(families, "kea_dhcp4_addresses_assigned", "subnet"); len(got) != 0 {
+		t.Errorf("kea_dhcp4_addresses_assigned = %v, want no series", got)
+	}
+	if got := valuesByLabel(families, "kea_dhcp4_addresses_declined", "subnet"); !maps.Equal(got, map[string]float64{"3": 2}) {
+		t.Errorf("kea_dhcp4_addresses_declined = %v, want map[3:2]", got)
+	}
+	if got := sumOf(families, "kea_up"); got != 1 {
+		t.Errorf("kea_up = %v, want 1", got)
+	}
+}
+
+func TestOnlyAnEmittedStatisticIsCheckedForARemovedSubnet(t *testing.T) {
+	// A statistic resolved to anything but a metric to emit carries no
+	// labels; the removed-subnet check must leave it to emitResolved, which
+	// skips, counts or logs it, rather than read a label it does not have.
+	for name, outcome := range map[string]statOutcome{
+		"missing descriptor": statMissingDescriptor,
+		"skip":               statSkip,
+		"record unhandled":   statRecordUnhandled,
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Arrange
+			resolved := resolvedStat{outcome: outcome, id: statAddressesAssigned}
+
+			// Act
+			removed := isRemovedSubnetGauge(resolved, map[string]struct{}{})
+
+			// Assert
+			if removed {
+				t.Error("isRemovedSubnetGauge = true for a statistic that is not emitted, want false")
+			}
+		})
+	}
+}
+
+func TestConfiguredSubnetsAreThoseWithACapacity(t *testing.T) {
+	// Kea reports total-addresses only for configured subnets, so that key
+	// alone marks a subnet as configured: per-pool and server-wide capacities
+	// do not, and a malformed key is no subnet at all. An empty ID is the
+	// empty label the classifier gives every key of that subnet.
+
+	// Arrange
+	stats := map[string]json.RawMessage{
+		"subnet[1].total-addresses":         nil,
+		"subnet[1].assigned-addresses":      nil,
+		"subnet[7].assigned-addresses":      nil,
+		"subnet[12].total-addresses":        nil,
+		"subnet[9].pool[0].total-addresses": nil,
+		"subnet[5]_total-addresses":         nil,
+		"subnet[].total-addresses":          nil,
+		"total-addresses":                   nil,
+	}
+
+	// Act
+	configured := configuredSubnets(stats)
+
+	// Assert
+	want := map[string]struct{}{"1": {}, "12": {}, "": {}}
+	if !maps.Equal(configured, want) {
+		t.Errorf("configuredSubnets = %v, want %v", configured, want)
+	}
+}
+
 func TestOnlyAMappedStatisticHasItsValueRead(t *testing.T) {
 	// A mapped statistic Kea now reports as something other than a number is
 	// drift worth counting. An ignored statistic is not exported whatever it
@@ -530,6 +645,7 @@ func TestOnlyAMappedStatisticHasItsValueRead(t *testing.T) {
 
 	// Arrange
 	stats := []byte(`[{"result":0,"arguments":{
+	  "subnet[1].total-addresses":[[121,"2026-08-02 20:04:57"]],
 	  "subnet[1].assigned-addresses":[["text","2026-08-02 20:04:57"]],
 	  "pkt4-received":[["text","2026-08-02 20:04:57"]]}}]`)
 	kea := newFakeKea(stats, fixture(t, "status-get.json"))
@@ -556,6 +672,7 @@ func TestAMalformedSubnetKeyDoesNotFailTheScrape(t *testing.T) {
 
 	// Arrange
 	stats := []byte(`[{"result":0,"arguments":{
+	  "subnet[1].total-addresses":[[121,"2026-08-02 20:04:57"]],
 	  "subnet[1].assigned-addresses":[[23,"2026-08-02 20:04:57"]],
 	  "subnet[1]_assigned-addresses":[[23,"2026-08-02 20:04:57"]]}}]`)
 	kea := newFakeKea(stats, fixture(t, "status-get.json"))
@@ -613,11 +730,9 @@ func TestUnhandledStatisticsAreCounted(t *testing.T) {
 	// Assert
 	var got float64
 	var found bool
-	for _, family := range families {
-		if family.GetName() == "kea_exporter_unhandled_statistics" && len(family.GetMetric()) > 0 {
-			found = true
-			got = family.GetMetric()[0].GetGauge().GetValue()
-		}
+	for metric := range familyMetrics(families, "kea_exporter_unhandled_statistics") {
+		found = true
+		got = sampleValue(metric)
 	}
 	if !found {
 		t.Fatal("kea_exporter_unhandled_statistics was not exported")
