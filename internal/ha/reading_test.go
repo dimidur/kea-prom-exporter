@@ -10,41 +10,72 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
-// Tests for part.go: sending status-get and reading the HA payload from its
-// reply.
+// Tests for reading.go: the HA families, and the metrics the HA list of a
+// status-get reply yields.
 //
 // The hand-written payloads in this package's tests follow the constraints in
 // CONTRIBUTING.md, under "Tests without a Kea instance".
 
-// partAnswering is the part on its own, with Kea answering status-get with
-// arguments.
-func partAnswering(arguments json.RawMessage) *scrapetest.PartCollector {
-	return scrapetest.Answering(NewPart(), arguments)
-}
-
-func TestStatusGetDecodeErrorFailsTheScrape(t *testing.T) {
-	// A status-get whose arguments do not decode is a broken scrape, not an
-	// absent HA hook. Swallowing the error would report kea_up 1 with no HA
-	// metrics, indistinguishable from the hook not being loaded.
+func TestAnHAListThatDoesNotDecodeIsAnErrorAndNoMetric(t *testing.T) {
+	// A high-availability list that does not decode is a broken reply, not an
+	// absent HA hook: reporting ha_enabled 0 for it would pass a broken
+	// scrape off as a server without the hook.
 
 	// Arrange
-	collector := partAnswering(json.RawMessage(`{"high-availability":"not-an-array"}`))
+	collector := emitting(json.RawMessage(`{"high-availability":"not-an-array"}`))
 
 	// Act
-	scrapetest.CollectAll(collector)
+	metrics := scrapetest.CollectAll(collector)
 
 	// Assert
-	if collector.Err == nil || !strings.Contains(collector.Err.Error(), "decode status-get arguments") {
-		t.Errorf("Scrape error = %v, want the decode failure attributed to status-get", collector.Err)
+	if collector.Err == nil || !strings.Contains(collector.Err.Error(), "high-availability") {
+		t.Errorf("Emit error = %v, want the decode failure, naming the list", collector.Err)
+	}
+	if len(metrics) != 0 {
+		t.Errorf("Emit sent %d metrics for a list it could not read, want none", len(metrics))
+	}
+}
+
+func TestHAHookAbsentIsDistinguishableFromScrapeFailure(t *testing.T) {
+	// No relationships, whether the high-availability key is missing, null
+	// or an empty list, means the hook is not loaded. That must be an
+	// explicit 0, not silence, or it is indistinguishable from status-get
+	// having failed; and it is not an error, or the scrape would fail.
+	tests := []struct {
+		name   string
+		status string
+	}{
+		{"no high-availability key", `{"pid":1,"uptime":10}`},
+		{"a null high-availability list", `{"high-availability":null}`},
+		{"an empty high-availability list", `{"high-availability":[]}`},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			collector := emitting(json.RawMessage(testCase.status))
+			expected := `
+# HELP kea_dhcp4_ha_enabled 1 when Kea reports an HA relationship, 0 when the HA hook is not loaded.
+# TYPE kea_dhcp4_ha_enabled gauge
+kea_dhcp4_ha_enabled 0
+`
+
+			// Act + Assert
+			if err := testutil.CollectAndCompare(collector, strings.NewReader(expected), "kea_dhcp4_ha_enabled"); err != nil {
+				t.Errorf("ha_enabled: %v", err)
+			}
+			if collector.Err != nil {
+				t.Errorf("Emit error = %v with the HA hook absent, want none", collector.Err)
+			}
+		})
 	}
 }
 
 func TestTheHealthyCaptureYieldsItsHARelationship(t *testing.T) {
-	// The values the part derives from a real Kea capture: the primary of a
+	// The values the HA list of a real Kea capture yields: the primary of a
 	// hot-standby pair, in touch with its standby.
 
 	// Arrange
-	collector := partAnswering(keatest.Arguments(t, keatest.StatusGet))
+	collector := emitting(keatest.Arguments(t, keatest.StatusGet))
 	expected := `
 # HELP kea_dhcp4_ha_communication_interrupted 1 if HA communication with the partner is interrupted, else 0.
 # TYPE kea_dhcp4_ha_communication_interrupted gauge
@@ -71,7 +102,7 @@ kea_dhcp4_ha_partner_last_contact_seconds{peer="kea-standby",relationship="kea-p
 		t.Errorf("HA metrics: %v", err)
 	}
 	if collector.Err != nil {
-		t.Errorf("scraping the healthy capture failed: %v", collector.Err)
+		t.Errorf("reading the healthy capture failed: %v", collector.Err)
 	}
 }
 
@@ -83,7 +114,7 @@ func TestStandbyPeerFromALiveCapture(t *testing.T) {
 	// age-0-but-in-touch case is exactly what the in-touch gate was built for.
 
 	// Arrange
-	collector := partAnswering(keatest.Arguments(t, keatest.StatusGetStandby))
+	collector := emitting(keatest.Arguments(t, keatest.StatusGetStandby))
 	expected := `
 # HELP kea_dhcp4_ha_enabled 1 when Kea reports an HA relationship, 0 when the HA hook is not loaded.
 # TYPE kea_dhcp4_ha_enabled gauge

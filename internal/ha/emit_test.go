@@ -24,7 +24,7 @@ func TestEveryHARelationshipIsExported(t *testing.T) {
 	// relationship, and both are hot-standby. Roles follow the ARM too: the
 	// central server is the standby in every relationship and each branch is
 	// the primary.
-	collector := partAnswering(json.RawMessage(`{"high-availability":[
+	collector := emitting(json.RawMessage(`{"high-availability":[
 	  {"ha-mode":"hot-standby","ha-servers":{
 	   "local":{"role":"standby","state":"hot-standby","server-name":"server2"},
 	   "remote":{"age":2,"communication-interrupted":false,"in-touch":true,
@@ -74,7 +74,7 @@ func TestRelationshipLabelIsIdenticalFromBothPeers(t *testing.T) {
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			collector := partAnswering(keatest.Arguments(t, testCase.status))
+			collector := emitting(keatest.Arguments(t, testCase.status))
 
 			// The relationship label is the same string in both subtests;
 			// only peer flips. That is the property being pinned.
@@ -98,7 +98,7 @@ func TestPartnerStateAndRoleAreExported(t *testing.T) {
 	// cannot distinguish "my partner is syncing" from "my partner is gone".
 
 	// Arrange: the real primary capture, whose partner reports hot-standby.
-	collector := partAnswering(keatest.Arguments(t, keatest.StatusGet))
+	collector := emitting(keatest.Arguments(t, keatest.StatusGet))
 	expected := `
 # HELP kea_dhcp4_ha_partner_state_info HA state of the partner as this peer last recorded it (info-metric; value always 1). Absent until Kea has a state for the partner, because it reports an empty state until then.
 # TYPE kea_dhcp4_ha_partner_state_info gauge
@@ -119,7 +119,7 @@ func TestPartnerStateIsOmittedWhenKeaReportsItEmpty(t *testing.T) {
 	// instead.
 
 	// Arrange
-	collector := partAnswering(json.RawMessage(`{"high-availability":[{"ha-mode":"hot-standby",
+	collector := emitting(json.RawMessage(`{"high-availability":[{"ha-mode":"hot-standby",
 	  "ha-servers":{"local":{"role":"primary","state":"waiting","server-name":"a"},
 	  "remote":{"age":0,"communication-interrupted":true,"in-touch":false,
 	            "last-state":"","role":"standby","server-name":"b"}}}]}`))
@@ -143,7 +143,7 @@ func TestUnavailablePartnerStateIsStillExported(t *testing.T) {
 
 	// Arrange: the partner-down capture, of the situation that produces this
 	// state.
-	collector := partAnswering(keatest.Arguments(t, keatest.StatusGetPartnerDown))
+	collector := emitting(keatest.Arguments(t, keatest.StatusGetPartnerDown))
 	expected := `
 # HELP kea_dhcp4_ha_partner_state_info HA state of the partner as this peer last recorded it (info-metric; value always 1). Absent until Kea has a state for the partner, because it reports an empty state until then.
 # TYPE kea_dhcp4_ha_partner_state_info gauge
@@ -166,7 +166,7 @@ func TestBackupServerHasNoPartnerMetrics(t *testing.T) {
 	// Local state is still exported, labelled with the only name Kea gave.
 
 	// Arrange
-	collector := partAnswering(json.RawMessage(`{"high-availability":[{"ha-mode":"passive-backup",
+	collector := emitting(json.RawMessage(`{"high-availability":[{"ha-mode":"passive-backup",
 	  "ha-servers":{"local":{"role":"backup","state":"backup","server-name":"archive"}}}]}`))
 	expected := `
 # HELP kea_dhcp4_ha_local_state_info HA state of this peer (info-metric; value always 1; state in label).
@@ -202,7 +202,7 @@ func TestPartnerDownIsReported(t *testing.T) {
 	// capture carve-out in CONTRIBUTING.
 
 	// Arrange
-	collector := partAnswering(keatest.Arguments(t, keatest.StatusGetPartnerDown))
+	collector := emitting(keatest.Arguments(t, keatest.StatusGetPartnerDown))
 	expected := `
 # HELP kea_dhcp4_ha_communication_interrupted 1 if HA communication with the partner is interrupted, else 0.
 # TYPE kea_dhcp4_ha_communication_interrupted gauge
@@ -222,45 +222,10 @@ kea_dhcp4_ha_partner_last_contact_seconds{peer="kea-primary",relationship="kea-p
 		t.Errorf("partner-down metrics: %v", err)
 	}
 
-	// Losing the partner is not a scrape failure: the exporter is fine and the
+	// Losing the partner is not a failed reading: the exporter is fine and the
 	// HA metrics are precisely how whoever runs it learns the pair is degraded.
 	if collector.Err != nil {
-		t.Errorf("Scrape error = %v with the partner down, want none", collector.Err)
-	}
-}
-
-func TestHAHookAbsentIsDistinguishableFromScrapeFailure(t *testing.T) {
-	// No relationships, whether the `high-availability` key is missing or its
-	// list is empty, means the hook is not loaded. That must be an explicit
-	// 0, not silence, or it is indistinguishable from status-get having
-	// failed.
-	tests := []struct {
-		name   string
-		status string
-	}{
-		{"no high-availability key", `{"pid":1,"uptime":10}`},
-		{"an empty high-availability list", `{"high-availability":[]}`},
-	}
-	for _, testCase := range tests {
-		t.Run(testCase.name, func(t *testing.T) {
-			// Arrange
-			collector := partAnswering(json.RawMessage(testCase.status))
-			expected := `
-# HELP kea_dhcp4_ha_enabled 1 when Kea reports an HA relationship, 0 when the HA hook is not loaded.
-# TYPE kea_dhcp4_ha_enabled gauge
-kea_dhcp4_ha_enabled 0
-`
-
-			// Act + Assert
-			if err := testutil.CollectAndCompare(collector, strings.NewReader(expected), "kea_dhcp4_ha_enabled"); err != nil {
-				t.Errorf("ha_enabled: %v", err)
-			}
-			// And the scrape itself is healthy: an absent hook is not an
-			// error.
-			if collector.Err != nil {
-				t.Errorf("Scrape error = %v with the HA hook absent, want none", collector.Err)
-			}
-		})
+		t.Errorf("Emit error = %v with the partner down, want none", collector.Err)
 	}
 }
 
@@ -270,7 +235,7 @@ func TestPartnerAgeIsAbsentUntilInTouch(t *testing.T) {
 	// state").
 
 	// Arrange
-	collector := partAnswering(json.RawMessage(`{"high-availability":[{"ha-mode":"hot-standby",
+	collector := emitting(json.RawMessage(`{"high-availability":[{"ha-mode":"hot-standby",
 	  "ha-servers":{"local":{"role":"primary","state":"waiting","server-name":"a"},
 	  "remote":{"age":0,"communication-interrupted":true,"in-touch":false,"server-name":"b"}}}]}`))
 	expected := `

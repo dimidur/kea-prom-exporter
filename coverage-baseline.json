@@ -20,7 +20,7 @@
     "internal/ha/metrics.go": {
       "statements": 95
     },
-    "internal/ha/part.go": {
+    "internal/ha/reading.go": {
       "statements": 95
     },
     "internal/kea/client.go": {
@@ -78,6 +78,9 @@
       "statements": 95
     },
     "internal/stats/statstest/unmapped.go": {
+      "statements": 95
+    },
+    "internal/status/part.go": {
       "statements": 95
     },
     "internal/tbtest/recording.go": {

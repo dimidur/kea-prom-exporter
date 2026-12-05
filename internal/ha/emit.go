@@ -7,19 +7,19 @@ package ha
 
 import "github.com/prometheus/client_golang/prometheus"
 
-// emit sends the HA metrics arguments report: whether the HA hook is loaded,
-// then each relationship's state.
-func emit(out chan<- prometheus.Metric, arguments statusArguments) {
+// emitReported sends the HA metrics that relationships report: whether the HA
+// hook is loaded, then each relationship's state.
+func emitReported(out chan<- prometheus.Metric, relationships []relationship) {
 	// An absent HA hook and a failed status-get would both show up as missing
 	// HA metrics. An explicit 0 distinguishes them without reading logs.
-	if len(arguments.HighAvailability) == 0 {
+	if len(relationships) == 0 {
 		out <- prometheus.MustNewConstMetric(enabled, prometheus.GaugeValue, 0)
 		return
 	}
 	out <- prometheus.MustNewConstMetric(enabled, prometheus.GaugeValue, 1)
 
-	ids := identities(arguments.HighAvailability)
-	for i, entry := range arguments.HighAvailability {
+	ids := identities(relationships)
+	for i, entry := range relationships {
 		emitRelationship(out, entry, ids[i])
 	}
 }

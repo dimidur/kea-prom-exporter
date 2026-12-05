@@ -28,18 +28,12 @@ type partnerServer struct {
 }
 
 // relationship is one entry of status-get's high-availability list: one
-// relationship as this server sees it.
+// relationship as this server sees it. Only the fields emit.go and
+// identity.go read are decoded.
 type relationship struct {
 	HAMode    string `json:"ha-mode"`
 	HAServers struct {
 		Local  localServer    `json:"local"`
 		Remote *partnerServer `json:"remote"`
 	} `json:"ha-servers"`
-}
-
-// statusArguments is the part of status-get's arguments the HA metrics are
-// read from; the full reply is much richer, and only the fields emit.go and
-// identity.go read are decoded.
-type statusArguments struct {
-	HighAvailability []relationship `json:"high-availability"`
 }

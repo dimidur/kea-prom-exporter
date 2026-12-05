@@ -8,9 +8,9 @@ package main
 import (
 	"log/slog"
 
-	"github.com/dimidur/kea-prom-exporter/internal/ha"
 	"github.com/dimidur/kea-prom-exporter/internal/scrape"
 	"github.com/dimidur/kea-prom-exporter/internal/stats"
+	"github.com/dimidur/kea-prom-exporter/internal/status"
 )
 
 // roundParts builds every part of a scrape, in the order their commands are
@@ -19,7 +19,7 @@ import (
 // counted in.
 var roundParts = []func(log *slog.Logger) scrape.Part{
 	stats.NewPart,
-	func(*slog.Logger) scrape.Part { return ha.NewPart() },
+	func(*slog.Logger) scrape.Part { return status.NewPart() },
 }
 
 // newCollector returns the collector that scrapes caller with every part of
