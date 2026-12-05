@@ -18,24 +18,25 @@ one class, so it counts the same failures as the by-cause metric.
 
 The server-wide failure statistics are exported, not the per-subnet ones. Kea
 reports the server-wide ones from startup and the per-subnet ones only after a
-first failure (the live capture `testdata/statistic-get-all.json` has the
-server-wide ones and none of the per-subnet ones), so a healthy server would
-otherwise have no series at all, and an alert could not tell "no failures" from
-"exporter broken". The cost is the subnet dimension.
+first failure (the live capture
+`internal/kea/keatest/testdata/statistic-get-all.json` has the server-wide ones
+and none of the per-subnet ones), so a healthy server would otherwise have no
+series at all, and an alert could not tell "no failures" from "exporter
+broken". The cost is the subnet dimension.
 
 ## Drop reasons and the drop total
 
-The drop reasons sum to the drop total in every capture in `testdata/`. Both are
-exported, as two metrics rather than the total plus a label: the reasons say
-why packets were dropped, and the total stays complete when a Kea release adds
-a reason the exporter does not know.
+The drop reasons sum to the drop total in every capture in
+`internal/kea/keatest/testdata/`. Both are exported, as two metrics rather than
+the total plus a label: the reasons say why packets were dropped, and the total
+stays complete when a Kea release adds a reason the exporter does not know.
 
 Between packets received and the per-type counters, the only relation assumed
 is that the per-type counters never exceed packets received. A packet can be
 counted as received and dropped without being counted by type: in the live
-capture `testdata/statistic-get-all-standby.json`, from a hot-standby standby,
-all 98,836 packets received were dropped as not-for-us and every per-type
-counter is 0.
+capture `internal/kea/keatest/testdata/statistic-get-all-standby.json`, from a
+hot-standby standby, all 98,836 packets received were dropped as not-for-us and
+every per-type counter is 0.
 
 ## Totals of other series are not exported
 

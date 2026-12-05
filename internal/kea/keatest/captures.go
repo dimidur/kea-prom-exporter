@@ -1,0 +1,86 @@
+// Package keatest is what Kea says, for tests: replies captured from a live
+// Kea control socket, what a later Kea release would report, and an HTTP
+// transport that answers in Kea's place. The fake Kea a scrape calls is
+// scrapetest.Kea. Only tests import it.
+package keatest
+
+// Replies captured from a live Kea 3.2.0 control socket, with hostnames
+// replaced by neutral peer names. Testing against captured output rather than
+// hand-written JSON is the point: it pins the exporter to the shape Kea
+// actually emits, including the per-pool statistic dimension that only
+// appears on 3.x.
+//
+// One reason to change: a capture is added or retaken.
+
+import (
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"testing"
+)
+
+// The captures, by file name under testdata/.
+const (
+	StatisticGetAll             = "statistic-get-all.json"
+	StatisticGetAllWithFailures = "statistic-get-all-with-failures.json"
+	StatisticGetAllStandby      = "statistic-get-all-standby.json"
+	StatusGet                   = "status-get.json"
+	StatusGetPartnerDown        = "status-get-partner-down.json"
+	StatusGetStandby            = "status-get-standby.json"
+)
+
+//go:embed testdata/*.json
+var captures embed.FS
+
+// Reply is the capture called name as Kea sent it: the whole reply, envelope
+// included.
+func Reply(t testing.TB, name string) []byte {
+	t.Helper()
+	reply, err := captures.ReadFile("testdata/" + name)
+	if err != nil {
+		t.Fatalf("read capture %s: %v", name, err)
+		return nil
+	}
+	return reply
+}
+
+// Arguments is the arguments of the first reply in the capture called name:
+// what a Kea client returns for it.
+func Arguments(t testing.TB, name string) json.RawMessage {
+	t.Helper()
+	arguments, err := firstArguments(Reply(t, name))
+	if err != nil {
+		t.Fatalf("capture %s: %v", name, err)
+		return nil
+	}
+	return arguments
+}
+
+// firstArguments is the arguments of the first reply in Kea's reply array.
+func firstArguments(reply []byte) (json.RawMessage, error) {
+	var replies []struct {
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if err := json.Unmarshal(reply, &replies); err != nil {
+		return nil, fmt.Errorf("decode: %w", err)
+	}
+	if len(replies) == 0 {
+		return nil, errors.New("holds no reply")
+	}
+	return replies[0].Arguments, nil
+}
+
+// Statistics decodes a statistic-get-all capture to its statistics, keyed by
+// name, each decoded as Statistic: json.RawMessage for Kea's raw sample
+// encoding, [][]json.RawMessage for its samples, newest first, each a value
+// and a timestamp.
+func Statistics[Statistic any](t testing.TB, name string) map[string]Statistic {
+	t.Helper()
+	var statistics map[string]Statistic
+	if err := json.Unmarshal(Arguments(t, name), &statistics); err != nil {
+		t.Fatalf("decode the statistics of %s: %v", name, err)
+		return nil
+	}
+	return statistics
+}

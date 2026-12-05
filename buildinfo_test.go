@@ -3,12 +3,15 @@ package main
 import (
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"testing"
+
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 // Tests for buildinfo.go: what --version and kea_exporter_build_info report.
 
-func TestResolveFromBuildInfo(t *testing.T) {
+func TestEveryShapeOfBuildInfoResolvesToItsIdentity(t *testing.T) {
 	// --version and kea_exporter_build_info are how a deployment tells which
 	// commit it runs, so every shape of build info a binary can carry must
 	// resolve to the right identity.
@@ -143,5 +146,27 @@ func TestVersionLineNamesVersionRevisionAndGoVersion(t *testing.T) {
 	// Assert
 	if got != want {
 		t.Errorf("versionLine() = %q, want %q", got, want)
+	}
+}
+
+func TestBuildInfoGaugeCarriesTheIdentityItWasGiven(t *testing.T) {
+	// kea_exporter_build_info answers the first question in any bug report,
+	// so every part of the identity is a label, and the value is 1 by the
+	// info-metric convention.
+
+	// Arrange
+	id := buildID{version: "v1.2.3", revision: "cafebabe", goVersion: "go1.2.3"}
+	const want = `
+# HELP kea_exporter_build_info Build identity of the running exporter (info-metric; value always 1).
+# TYPE kea_exporter_build_info gauge
+kea_exporter_build_info{goversion="go1.2.3",revision="cafebabe",version="v1.2.3"} 1
+`
+
+	// Act
+	err := testutil.CollectAndCompare(buildInfoGauge(id), strings.NewReader(want))
+
+	// Assert
+	if err != nil {
+		t.Error(err)
 	}
 }

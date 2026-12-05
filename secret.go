@@ -2,10 +2,8 @@ package main
 
 // Loading the Kea control-socket credential.
 //
-// One reason to change: how the secret is supplied (a file, an env var,
-// and in future perhaps a systemd credential or a secrets manager).
-// Deliberately separate from config.go, which changes when a flag is
-// added, a different trigger entirely.
+// One reason to change: how the secret is supplied (a file, or the value
+// given inline).
 
 import (
 	"fmt"

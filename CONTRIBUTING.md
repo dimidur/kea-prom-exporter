@@ -64,11 +64,11 @@ commitlint, with Go, and the network the first time, to build it:
 
 ## Tests without a Kea instance
 
-`testdata/` holds **real** `statistic-get-all` and `status-get` responses
-captured from a live Kea, with hostnames replaced. That is deliberate: parsing
-real output is what this exporter gets wrong if it gets anything wrong, and
-hand-written JSON tends to encode the author's assumptions rather than the
-daemon's behaviour.
+`internal/kea/keatest/testdata/` holds **real** `statistic-get-all` and
+`status-get` responses captured from a live Kea, with hostnames replaced, and
+`keatest` hands them to tests. That is deliberate: parsing real output is what
+this exporter gets wrong if it gets anything wrong, and hand-written JSON tends
+to encode the author's assumptions rather than the daemon's behaviour.
 
 Before constructing or editing one, read
 [docs/explanation/metrics.md](docs/explanation/metrics.md): it says what the
@@ -80,8 +80,9 @@ please add a fixture captured from a real Kea rather than composing one by hand.
 There is one carve-out, and it is narrow. Some statistics only appear once
 something has gone wrong (the per-subnet allocation failures appear only after
 a lease request fails), and inducing that on a production DHCP server to take
-a capture is not reasonable. `testdata/statistic-get-all-with-failures.json`
-covers those. It is *derived from* the real capture rather than written from
+a capture is not reasonable.
+`internal/kea/keatest/testdata/statistic-get-all-with-failures.json` covers
+those. It is *derived from* the real capture rather than written from
 scratch: the same sample shape, with the per-subnet allocation-failure keys
 added and counters raised to values that keep the exporter's invariants: both
 allocation-failure partitions sum to the same total, and the drop reasons sum
@@ -91,13 +92,14 @@ not. If you need to extend it, derive it the same way; do not hand-write a
 fresh document, because the failure mode is exactly the one this section warns
 about: a fixture that encodes what you believe instead of what the daemon does.
 
-The same carve-out covers `testdata/status-get-partner-down.json`, derived
-from the standby capture, and the inline `status-get` payloads in `ha_test.go`,
-for HA topologies that cannot be captured either: a downed partner, a backup
-server, and a hub with several relationships. **Check them against what Kea
-accepts before trusting them**: a payload the daemon would reject makes a test
-that passes while proving nothing. These constraints are enforced at config
-time, not in the `status-get` response:
+The same carve-out covers
+`internal/kea/keatest/testdata/status-get-partner-down.json`, derived from the
+standby capture, and the inline `status-get` payloads in the tests of
+`internal/ha/`, for HA topologies that cannot be captured either: a downed
+partner, a backup server, and a hub with several relationships. **Check them
+against what Kea accepts before trusting them**: a payload the daemon would
+reject makes a test that passes while proving nothing. These constraints are
+enforced at config time, not in the `status-get` response:
 
 - Server names must be unique across *all* relationships.
 - More than one relationship requires *every* one to be hot-standby.
@@ -116,8 +118,9 @@ Reference Manual (ARM) and satisfy yourself the daemon would accept it.
 does; its header lists the variables it and the test read, and the `env` block
 of `compat.yml` has their values.
 
-Mapping a statistic listed in `unmappedStatistics`, in `contract_test.go`,
-means removing it from that list in the same change.
+Mapping a statistic listed in `UnmappedStatistics`, in
+`internal/stats/statstest/unmapped.go`, means removing it from that list in the
+same change.
 
 A fix for a break the check found comes with a unit test that reproduces it,
 built from the replies the failing run saved as its `kea-replies` artifact.
@@ -155,13 +158,13 @@ func TestSomething(t *testing.T) {
     // Why this matters, in one or two lines.
 
     // Arrange
-    collector := newCollector(newFakeKea(statistics, status), testReport(quietLogger))
+    collector := partAnswering(keatest.Arguments(t, keatest.StatisticGetAll), scrapetest.QuietLogger)
 
     // Act
-    got := collectAll(collector)
+    families := scrapetest.Gather(t, collector)
 
     // Assert
-    if len(got) == 0 { ... }
+    if len(families) == 0 { ... }
 }
 ```
 
@@ -173,12 +176,17 @@ table's rows are calls to a helper that holds the markers.
 A test that cannot fail is worse than no test. When adding one, make it fail
 first: break the code it guards and watch it go red.
 
+Fakes and fixtures that tests in more than one package use live in a package
+named after what they support, with `test` appended, such as
+`internal/kea/keatest`, and with tests of their own. Only such a package may
+have a name ending in `test`: CI refuses a binary that imports one.
+
 ## Things worth knowing before changing the collector
 
 - **A new metric starts with a row** in one of the tables in
-  [`statmap.go`](statmap.go), whose comments list the code it also needs. It
-  also needs an entry in `metricContract` and a row in
-  [docs/reference/metrics.md](docs/reference/metrics.md).
+  [`internal/stats/mapping.go`](internal/stats/mapping.go), whose comments
+  list the code it also needs. It also needs an entry in `metricContract` and a
+  row in [docs/reference/metrics.md](docs/reference/metrics.md).
 - **`Collect` can run concurrently.** The Prometheus collector contract allows
   it, even though the server here makes overlapping scrapes share one call.
   Per-collector state must be safe under that: the scrape error counter is

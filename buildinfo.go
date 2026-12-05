@@ -9,6 +9,9 @@ import (
 	"fmt"
 	"runtime"
 	"runtime/debug"
+
+	"github.com/dimidur/kea-prom-exporter/internal/scrape"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 // Set at build time with -X main.version / -X main.revision. Both are empty
@@ -27,6 +30,20 @@ type buildID struct{ version, revision, goVersion string }
 // versionLine is what --version prints.
 func (id buildID) versionLine() string {
 	return fmt.Sprintf("kea-prom-exporter %s (revision %s, %s)", id.version, id.revision, id.goVersion)
+}
+
+// buildInfoGauge is kea_exporter_build_info for id: the first question asked
+// in a bug report, answered on every scrape.
+func buildInfoGauge(id buildID) prometheus.Collector {
+	return prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: scrape.ExporterNamespace + "_build_info",
+		Help: "Build identity of the running exporter (info-metric; value always 1).",
+		ConstLabels: prometheus.Labels{
+			"version":   id.version,
+			"revision":  id.revision,
+			"goversion": id.goVersion,
+		},
+	}, func() float64 { return 1 })
 }
 
 // buildSource is where the identity of a binary comes from: the version and

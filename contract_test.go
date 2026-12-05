@@ -1,18 +1,20 @@
 package main
 
 import (
+	"encoding/json"
 	"maps"
 	"regexp"
 	"slices"
 	"testing"
 
+	"github.com/dimidur/kea-prom-exporter/internal/scrape/scrapetest"
+	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 )
 
-// The exporter's contract with whoever reads its metrics and with Kea: the
-// metric set it exports, and the Kea statistics it knows it does not map. The
-// unit tests and the compatibility check in compat_test.go both hold the
-// exporter to these.
+// The exporter's contract with whoever reads its metrics: the metric set it
+// exports. The unit tests and the compatibility check in compat_test.go both
+// hold the exporter to it.
 
 // metricContract is every metric family the exporter exports, with its label
 // names sorted: the exporter's public API.
@@ -46,21 +48,6 @@ var metricContract = map[string][]string{
 	"kea_scrape_duration_seconds":                  {},
 	"kea_scrape_errors_total":                      {"command"},
 	"kea_up":                                       {},
-}
-
-// unmappedStatistics are the statistics a stock Kea reports that the exporter
-// does not map yet, with the subnet index written as [N]: none, on the
-// supported Kea with no hook that reports statistics of its own. A statistic
-// in neither this list nor the mapping tables is one a Kea release added.
-var unmappedStatistics = []string{}
-
-// statisticIndex matches the index in a statistic name such as subnet[1].
-var statisticIndex = regexp.MustCompile(`\[[0-9]+\]`)
-
-// unmappedForm is key as unmappedStatistics writes it, with [N] for each
-// index.
-func unmappedForm(key string) string {
-	return statisticIndex.ReplaceAllString(key, "[N]")
 }
 
 // withoutRelationshipMetrics is contract without the families labelled by HA
@@ -114,11 +101,10 @@ func TestExportedMetricSetIsExactlyTheContract(t *testing.T) {
 	// effect noticed after release.
 
 	// Arrange
-	kea := healthyKea(t)
-	collector := newCollector(kea, testReport(quietLogger))
+	collector := newCollector(healthyKea(t), scrapetest.Report(scrapetest.QuietLogger))
 
 	// Act
-	families := gather(t, collector)
+	families := scrapetest.Gather(t, collector, buildInfoGauge(testBuild))
 
 	// Assert
 	assertExportsExactly(t, families, metricContract)
@@ -131,12 +117,54 @@ func TestKeaWithoutHAExportsTheContractWithoutRelationshipMetrics(t *testing.T) 
 	// pull request, and a helper that dropped too many families fails.
 
 	// Arrange
-	noHA := []byte(`[{"result":0,"arguments":{"pid":1,"uptime":10}}]`)
-	collector := newCollector(newFakeKea(fixture(t, "statistic-get-all.json"), noHA), testReport(quietLogger))
+	kea := healthyKea(t)
+	kea.Replies["status-get"] = json.RawMessage(`{"pid":1,"uptime":10}`)
+	collector := newCollector(kea, scrapetest.Report(scrapetest.QuietLogger))
 
 	// Act
-	families := gather(t, collector)
+	families := scrapetest.Gather(t, collector, buildInfoGauge(testBuild))
 
 	// Assert
 	assertExportsExactly(t, families, withoutRelationshipMetrics(metricContract))
+}
+
+func TestDescribeSendsEveryFamilyOfTheContractOnce(t *testing.T) {
+	// A family is described by the part or the collector that exports it, so
+	// one left out would be emitted but never described, and one described by
+	// two would fail registration. The pedantic registry that Gather uses
+	// rejects a family emitted without being described; this pins the other
+	// direction, against the contract rather than against each part.
+
+	// Arrange
+	sources := []prometheus.Collector{newCollector(nil, scrapetest.Report(scrapetest.QuietLogger)), buildInfoGauge(testBuild)}
+	fqName := regexp.MustCompile(`fqName: "([^"]+)"`)
+
+	// Act
+	sent := make(chan *prometheus.Desc)
+	go func() {
+		for _, source := range sources {
+			source.Describe(sent)
+		}
+		close(sent)
+	}()
+	described := map[string]int{}
+	for desc := range sent {
+		match := fqName.FindStringSubmatch(desc.String())
+		if match == nil {
+			t.Fatalf("no fqName in descriptor %s", desc)
+		}
+		described[match[1]]++
+	}
+
+	// Assert
+	for name := range metricContract {
+		if count := described[name]; count != 1 {
+			t.Errorf("%s is described %d times, want once", name, count)
+		}
+	}
+	for name := range described {
+		if _, ok := metricContract[name]; !ok {
+			t.Errorf("%s is described but not in metricContract", name)
+		}
+	}
 }

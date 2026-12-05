@@ -12,6 +12,11 @@ name: compat
     paths:
       - compat_test.go
       - contract_test.go
+      - fake_kea_test.go
+      - fake_process_test.go
+      - internal/kea/keatest/**
+      - internal/scrape/scrapetest/**
+      - internal/stats/statstest/**
       - .github/compat/**
       - .github/workflows/compat.yml
 

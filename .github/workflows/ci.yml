@@ -93,6 +93,17 @@ jobs:
           CGO_ENABLED=0 go build -trimpath -ldflags="-s -w"
           -o /tmp/kea-prom-exporter .
 
+      # A package whose name ends in "test" holds fakes and fixtures for the
+      # tests, and no other package may take such a name. The compiler lets
+      # production code import one, so this refuses a binary that does.
+      - name: the binary imports no test-support package
+        run: |
+          deps="$(go list -deps .)"
+          if grep -E '^github\.com/dimidur/kea-prom-exporter/.*test$' <<<"${deps}"; then
+            echo "::error::the exporter imports a test-support package"
+            exit 1
+          fi
+
       # Last, so only a green job on main raises the floors. The changed
       # baseline goes to raise-floors, which commits it.
       - name: raise the coverage floors

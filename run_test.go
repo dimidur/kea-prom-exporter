@@ -19,6 +19,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dimidur/kea-prom-exporter/internal/kea"
+	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
+	"github.com/dimidur/kea-prom-exporter/internal/scrape/scrapetest"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -61,10 +64,10 @@ func newTestRun(files map[string]string, env map[string]string) *testRun {
 			test.signals = signals
 			return signalled, test.releaseSignals
 		},
-		keaTransport:      stubTransport{err: errNoKea},
+		keaTransport:      keatest.StubTransport{Err: keatest.ErrNoKea},
 		adoptLogger:       func(logger *slog.Logger) { test.adopted = append(test.adopted, logger) },
 		build:             buildSource{readInfo: func() (*debug.BuildInfo, bool) { return nil, false }},
-		now:               stoppedClock,
+		now:               (&scrapetest.Clock{}).Now,
 		runtimeCollectors: []prometheus.Collector{runtimeProbe()},
 	}
 	return test
@@ -225,15 +228,15 @@ func TestRunServesMetricsFromTheConfiguredKea(t *testing.T) {
 	// Arrange: every request to Kea takes one second of the process's clock.
 	test := newTestRun(nil, nil)
 	test.proc.build.readInfo = sentinelBuildInfo
-	clock := &testClock{}
-	test.proc.now = clock.now
-	test.proc.keaTransport = stubTransport{err: errNoKea, observe: func(*http.Request) { clock.advance(time.Second) }}
+	clock := &scrapetest.Clock{}
+	test.proc.now = clock.Now
+	test.proc.keaTransport = keatest.StubTransport{Err: keatest.ErrNoKea, Observe: func(*http.Request) { clock.Advance(time.Second) }}
 	wantMetrics := []string{
 		"kea_up 0", `revision="abc123"`, `goversion="go0.0.0-sentinel"`,
-		fmt.Sprintf("kea_scrape_duration_seconds %d", len(scrapeCommands)),
+		fmt.Sprintf("kea_scrape_duration_seconds %d", len(roundParts)),
 		runtimeProbeSample,
 	}
-	wantLogged := []string{`level=ERROR msg="control command failed"`, "kea.test:8001", errNoKea.Error()}
+	wantLogged := []string{`level=ERROR msg="control command failed"`, "kea.test:8001", keatest.ErrNoKea.Error()}
 	exited := startRun(t, test, "kea-prom-exporter", "--kea-url=http://kea.test:8001/")
 
 	// Act
@@ -287,14 +290,14 @@ func TestRunSendsKeaTheCredentialsItIsGiven(t *testing.T) {
 			// Arrange
 			test := newTestRun(testCase.files, testCase.env)
 			var credentials []string
-			test.proc.keaTransport = stubTransport{
-				err: errNoKea,
-				observe: func(req *http.Request) {
+			test.proc.keaTransport = keatest.StubTransport{
+				Err: keatest.ErrNoKea,
+				Observe: func(req *http.Request) {
 					user, password, _ := req.BasicAuth()
 					credentials = append(credentials, user+":"+password)
 				},
 			}
-			want := slices.Repeat([]string{"exporter:kea-password"}, len(scrapeCommands))
+			want := slices.Repeat([]string{"exporter:kea-password"}, len(roundParts))
 			exited := startRun(t, test, "kea-prom-exporter", append([]string{"--kea-user=exporter"}, testCase.args...)...)
 
 			// Act
@@ -400,7 +403,8 @@ func TestRunLogsAtTheConfiguredLevel(t *testing.T) {
 }
 
 func TestRunAnswersHelpAndBadFlags(t *testing.T) {
-	// -h is a request, not an error, so it exits 0; a command line the flag
+	// -h is a request, not an error, so it exits 0, and its usage counts the
+	// scrape budget in the round's own commands; a command line the flag
 	// package cannot parse exits 2, as Go programs conventionally do, and so
 	// does a stray argument, which would otherwise silently drop every flag
 	// after it. Each says what was wrong, then the usage under the name the
@@ -411,7 +415,7 @@ func TestRunAnswersHelpAndBadFlags(t *testing.T) {
 		want     int
 		wantSaid string
 	}{
-		{"help", []string{"-h"}, exitOK, "Usage of"},
+		{"help", []string{"-h"}, exitOK, fmt.Sprintf("budget %d of these", len(roundParts))},
 		{"unknown flag", []string{"--no-such-flag"}, exitUsage, "flag provided but not defined: -no-such-flag"},
 		{"stray argument", []string{"--log-level=debug", "stray", "--kea-user=exporter"}, exitUsage, `unexpected argument "stray"`},
 		{"a trailing stray argument", []string{"stray"}, exitUsage, `unexpected argument "stray"`},
@@ -580,33 +584,29 @@ func TestRunRefusesToStartWithoutWhatItNeeds(t *testing.T) {
 	}
 }
 
-func TestNewServiceServesOnTheListenerAndLogsToTheGivenLogger(t *testing.T) {
-	// The service serves on the listener it is given, and the server's own
+func TestTheServerForSettingsServesOnTheListenerAndLogsToTheGivenLogger(t *testing.T) {
+	// The exporter serves on the listener it is given, and the server's own
 	// errors (failed accepts, handler panics) and the shutdown messages must
 	// reach the logger that carries --log-level and --log-format; anywhere
-	// else they ignore both. Its slowest scrape is two commands of
-	// --kea-timeout=3s, so a shutdown waits that plus a second. The runtime
-	// collectors it is given are on /metrics.
+	// else they ignore both. The runtime collectors it is given are on
+	// /metrics.
 
 	// Arrange
-	logger, logs := capturingLogger(slog.LevelError)
+	logger, logs := scrapetest.CapturingLogger(slog.LevelError)
 	listener := newFakeListener()
-	settings := keaSettings{service: supportedService, timeout: 3 * time.Second}
-	const wantGrace = 7 * time.Second
+	settings := kea.Settings{Service: kea.SupportedService, Timeout: 3 * time.Second}
 
 	// Act
-	metricsService := newService(settings, listener, stubTransport{err: errNoKea}, testReport(logger), []prometheus.Collector{runtimeProbe()})
+	server := serverForSettings(settings, listener, keatest.StubTransport{Err: keatest.ErrNoKea},
+		logger, scrapetest.Report(scrapetest.QuietLogger), []prometheus.Collector{runtimeProbe()})
 
 	// Assert
-	served, ok := metricsService.server.(listeningServer)
+	served, ok := server.httpServer.(listeningServer)
 	if !ok || served.listener != listener {
-		t.Fatalf("the service serves %#v, want an http.Server on the given listener", metricsService.server)
+		t.Fatalf("the server serves %#v, want an http.Server on the given listener", server.httpServer)
 	}
-	if metricsService.log != logger {
-		t.Error("the service does not log to the given logger")
-	}
-	if metricsService.grace != wantGrace {
-		t.Errorf("grace = %v, want %v", metricsService.grace, wantGrace)
+	if server.log != logger {
+		t.Error("the server does not log to the given logger")
 	}
 	if metrics := serve(served.Handler, "/metrics").Body.String(); !strings.Contains(metrics, runtimeProbeSample) {
 		t.Errorf("/metrics = %q, want the runtime collectors' %s", metrics, runtimeProbeSample)
@@ -615,54 +615,58 @@ func TestNewServiceServesOnTheListenerAndLogsToTheGivenLogger(t *testing.T) {
 	assertServerErrorLogged(t, logs)
 }
 
-func TestNewRegistryRegistersKeaAndRuntimeCollectors(t *testing.T) {
+func TestTheShutdownGraceCoversEveryCommandAtItsTimeout(t *testing.T) {
+	// A shutdown waits for the slowest scrape the settings allow, every
+	// command of the round running to its timeout, plus a second to write it
+	// out. A timeout left at zero is the default one, not no time at all.
+	tests := []struct {
+		name    string
+		timeout time.Duration
+		each    time.Duration
+	}{
+		{"configured", 3 * time.Second, 3 * time.Second},
+		{"left at zero", 0, kea.DefaultTimeout},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			settings := kea.Settings{Service: kea.SupportedService, Timeout: testCase.timeout}
+			want := time.Duration(len(roundParts))*testCase.each + time.Second
+
+			// Act
+			server := serverForSettings(settings, newFakeListener(), keatest.StubTransport{Err: keatest.ErrNoKea},
+				scrapetest.QuietLogger, scrapetest.Report(scrapetest.QuietLogger), nil)
+
+			// Assert
+			if server.grace != want {
+				t.Errorf("grace = %v, want %v", server.grace, want)
+			}
+		})
+	}
+}
+
+func TestTheRegistryServesTheCollectorAndEachOneAlongside(t *testing.T) {
 	// The registry is everything /metrics shows. A collector left out of it
 	// is a whole family of metrics that silently stops existing. Registering
 	// a second copy of each is refused exactly when the first is there, and
 	// only describes the collectors, so nothing is collected.
 
 	// Arrange
+	report := scrapetest.Report(scrapetest.QuietLogger)
 	copies := []struct {
 		name      string
 		collector prometheus.Collector
 	}{
-		{"kea", newCollector(newFakeKea(nil, nil), testReport(quietLogger))},
+		{"kea", newCollector(&scrapetest.Kea{}, report)},
+		{"build info", buildInfoGauge(testBuild)},
 		{"runtime", runtimeProbe()},
 	}
 
 	// Act
-	reg := newRegistry(newFakeKea(nil, nil), testReport(quietLogger), []prometheus.Collector{runtimeProbe()})
+	reg := newRegistry(newCollector(&scrapetest.Kea{}, report), []prometheus.Collector{buildInfoGauge(testBuild), runtimeProbe()})
 
 	// Assert
 	for _, second := range copies {
 		assertAlreadyRegistered(t, reg, second.name, second.collector)
-	}
-}
-
-func TestNewRegistryLogsScrapeFailuresToTheGivenLogger(t *testing.T) {
-	// The logger carries --log-level and --log-format. A failed scrape logged
-	// anywhere else ignores both, or is never seen at all, and logged below
-	// error it vanishes under --log-level=error. Each command's line carries
-	// that command's own error, which is the only place the cause appears.
-
-	// Arrange
-	kea := newFakeKea(nil, nil)
-	logger, logs := capturingLogger(slog.LevelError)
-	var wantLines []string
-	for _, command := range scrapeCommands {
-		wantLines = append(wantLines, fmt.Sprintf(`level=ERROR msg="control command failed" command=%s err=%q`,
-			command, noReply(command).Error()))
-	}
-
-	// Act
-	if _, err := newRegistry(kea, testReport(logger), nil).Gather(); err != nil {
-		t.Fatalf("gather: %v", err)
-	}
-
-	// Assert
-	for _, line := range wantLines {
-		if !strings.Contains(logs.String(), line) {
-			t.Errorf("log = %q, want %s on the given logger", logs.String(), line)
-		}
 	}
 }

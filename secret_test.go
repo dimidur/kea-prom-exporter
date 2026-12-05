@@ -46,7 +46,7 @@ func TestSecretTrimsOnlyTrailingNewlines(t *testing.T) {
 	}
 }
 
-func TestLoadPassword(t *testing.T) {
+func TestThePasswordFileWinsAndAnUnreadableOneIsAnError(t *testing.T) {
 	// The file wins over the inline value when both are given, and a file that
 	// cannot be read is an error rather than an empty password, which Kea
 	// would answer with an authentication failure that names nothing. The

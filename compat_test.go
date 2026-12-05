@@ -14,11 +14,15 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/dimidur/kea-prom-exporter/internal/kea"
+	"github.com/dimidur/kea-prom-exporter/internal/scrape/scrapetest"
+	"github.com/dimidur/kea-prom-exporter/internal/stats/statstest"
 )
 
 // compatSettings are the settings for the Kea under test, from the
 // environment.
-func compatSettings(t *testing.T) keaSettings {
+func compatSettings(t *testing.T) kea.Settings {
 	t.Helper()
 	setting := func(name string) string {
 		value := os.Getenv(name)
@@ -27,12 +31,12 @@ func compatSettings(t *testing.T) keaSettings {
 		}
 		return value
 	}
-	return keaSettings{
-		url:      setting("KEA_COMPAT_URL"),
-		user:     setting("KEA_COMPAT_USER"),
-		password: setting("KEA_COMPAT_PASSWORD"),
-		service:  supportedService,
-		timeout:  5 * time.Second,
+	return kea.Settings{
+		URL:      setting("KEA_COMPAT_URL"),
+		User:     setting("KEA_COMPAT_USER"),
+		Password: setting("KEA_COMPAT_PASSWORD"),
+		Service:  kea.SupportedService,
+		Timeout:  5 * time.Second,
 	}
 }
 
@@ -42,15 +46,15 @@ func TestCompat(t *testing.T) {
 	// reports.
 
 	// Arrange
-	logger, logs := capturingLogger(slog.LevelDebug)
-	collector := newCollector(newKeaClient(compatSettings(t), http.DefaultTransport), testReport(logger))
+	logger, logs := scrapetest.CapturingLogger(slog.LevelDebug)
+	collector := newCollector(kea.NewClient(compatSettings(t), http.DefaultTransport), scrapetest.Report(logger))
 
 	// Act
-	families := gather(t, collector)
+	families := scrapetest.Gather(t, collector, buildInfoGauge(testBuild))
 
 	// Assert
 	t.Run("kea_up", func(t *testing.T) {
-		if got := sumOf(families, "kea_up"); got != 1 {
+		if got := scrapetest.SumOf(families, "kea_up"); got != 1 {
 			t.Errorf("kea_up = %v, want 1: a control command failed against this Kea", got)
 		}
 	})
@@ -58,8 +62,8 @@ func TestCompat(t *testing.T) {
 		assertExportsExactly(t, families, withoutRelationshipMetrics(metricContract))
 	})
 	t.Run("drop_reasons_sum_to_the_total", func(t *testing.T) {
-		total := sumOf(families, "kea_dhcp4_packets_dropped_total")
-		reasons := sumOf(families, "kea_dhcp4_packets_dropped_by_reason_total")
+		total := scrapetest.SumOf(families, "kea_dhcp4_packets_dropped_total")
+		reasons := scrapetest.SumOf(families, "kea_dhcp4_packets_dropped_by_reason_total")
 		if total == 0 {
 			t.Fatal("Kea reports no dropped packets, so this property was not exercised; did the malformed packet reach it?")
 		}
@@ -68,24 +72,24 @@ func TestCompat(t *testing.T) {
 		}
 	})
 	t.Run("every_statistic_is_known", func(t *testing.T) {
-		if sumOf(families, "kea_up") != 1 {
+		if scrapetest.SumOf(families, "kea_up") != 1 {
 			t.Fatal("a control command failed, so Kea's statistics may not have been read; this property was not exercised")
 		}
-		unhandled := loggedUnhandled(logs.String())
+		unhandled := statstest.LoggedUnhandled(logs.String())
 		var unknown []string
 		for _, key := range unhandled {
-			if !slices.Contains(unmappedStatistics, unmappedForm(key)) {
+			if !slices.Contains(statstest.UnmappedStatistics, statstest.UnmappedForm(key)) {
 				unknown = append(unknown, key)
 			}
 		}
 		slices.Sort(unknown)
 		if len(unknown) > 0 {
-			t.Errorf("statistics the exporter cannot export and does not list in unmappedStatistics: %v", unknown)
+			t.Errorf("statistics the exporter cannot export and does not list in statstest.UnmappedStatistics: %v", unknown)
 		}
 		// The check above reads the log, so it would pass with nothing logged.
 		// The gauge counts the same statistics; agreeing with it shows the log
 		// missed none.
-		if got := sumOf(families, "kea_exporter_unhandled_statistics"); got != float64(len(unhandled)) {
+		if got := scrapetest.SumOf(families, "kea_exporter_unhandled_statistics"); got != float64(len(unhandled)) {
 			t.Errorf("kea_exporter_unhandled_statistics = %v, but %d statistics were logged as unhandled", got, len(unhandled))
 		}
 	})

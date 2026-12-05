@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dimidur/kea-prom-exporter/internal/kea"
 )
 
 // Tests for config.go: the flag and environment surface.
@@ -25,13 +27,13 @@ func parse(t *testing.T, flags *flag.FlagSet, args ...string) {
 // parsedOptions is the production flag set with args parsed into it.
 func parsedOptions(t *testing.T, args ...string) (*flag.FlagSet, *options) {
 	t.Helper()
-	flags, opts := newFlagSet("test", io.Discard)
+	flags, opts := defineFlags("test", io.Discard, len(roundParts))
 	parse(t, flags, args...)
 	return flags, opts
 }
 
-// registeredFlag returns the flag newFlagSet registers under name, failing the
-// test if there is none.
+// registeredFlag returns the flag defineFlags registers under name, failing
+// the test if there is none.
 func registeredFlag(t *testing.T, name string) *flag.Flag {
 	t.Helper()
 	flags, _ := parsedOptions(t)
@@ -212,7 +214,7 @@ func TestEveryFlagHasAnEnvEquivalent(t *testing.T) {
 	// a container cannot reach.
 
 	// Arrange
-	// newFlagSet, not a hand-written FlagSet: walking a copy would assert a
+	// defineFlags, not a hand-written FlagSet: walking a copy would assert a
 	// property of the test's own fixture, and a flag added to config.go with
 	// no envForFlag row would leave it green, which is the one thing it exists
 	// to catch.
@@ -312,15 +314,15 @@ func TestEnvNamesAreTheDocumentedOnes(t *testing.T) {
 }
 
 func TestTimeoutFallbackIsTheDocumentedDefault(t *testing.T) {
-	// A zero or negative --kea-timeout falls back to defaultKeaTimeout, which
-	// docs/reference/configuration.md states is the same 5s as the flag's
-	// default.
+	// A zero or negative --kea-timeout falls back to kea.DefaultTimeout,
+	// which docs/reference/configuration.md states is the same 5s as the
+	// flag's default.
 
 	// Arrange
 	const documented = "5s"
 
 	// Act
-	fallback := defaultKeaTimeout.String()
+	fallback := kea.DefaultTimeout.String()
 
 	// Assert
 	if fallback != documented {
@@ -337,7 +339,7 @@ func TestKeaServiceDefaultPassesValidation(t *testing.T) {
 	defined := registeredFlag(t, "kea-service")
 
 	// Act
-	err := validateConfig(keaSettings{service: defined.DefValue})
+	err := validateConfig(kea.Settings{Service: defined.DefValue})
 
 	// Assert
 	if err != nil {
@@ -351,12 +353,12 @@ func TestKeaSettingsCarryWhatTheFlagsSay(t *testing.T) {
 
 	// Arrange
 	_, opts := parsedOptions(t, "--kea-url=http://kea.test:8001/", "--kea-user=exporter", "--kea-service=dhcp6", "--kea-timeout=3s")
-	want := keaSettings{
-		url:      "http://kea.test:8001/",
-		user:     "exporter",
-		password: "kea-password",
-		service:  "dhcp6",
-		timeout:  3 * time.Second,
+	want := kea.Settings{
+		URL:      "http://kea.test:8001/",
+		User:     "exporter",
+		Password: "kea-password",
+		Service:  "dhcp6",
+		Timeout:  3 * time.Second,
 	}
 
 	// Act
@@ -371,21 +373,22 @@ func TestKeaSettingsCarryWhatTheFlagsSay(t *testing.T) {
 func TestFlagHelpStatesWhatTheCodeUses(t *testing.T) {
 	// --help is where a deployment learns how many commands share the scrape
 	// budget and which service is implemented, so the help must follow the
-	// code.
+	// count it is given and the code.
+	const commands = 7
 	tests := []struct {
 		flag string
 		want string
 	}{
-		{"kea-timeout", fmt.Sprintf("budget %d of these", len(scrapeCommands))},
-		{"kea-service", "Only " + supportedService + " is implemented"},
+		{"kea-timeout", fmt.Sprintf("budget %d of these", commands)},
+		{"kea-service", "Only " + kea.SupportedService + " is implemented"},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.flag, func(t *testing.T) {
 			// Arrange
-			defined := registeredFlag(t, testCase.flag)
+			flags, _ := defineFlags("test", io.Discard, commands)
 
 			// Act
-			usage := defined.Usage
+			usage := flags.Lookup(testCase.flag).Usage
 
 			// Assert
 			if !strings.Contains(usage, testCase.want) {
@@ -406,16 +409,16 @@ func TestValidateConfigRefusesSettingsTheExporterCannotRunWith(t *testing.T) {
 		service  string
 		wantFlag string // empty when the settings are accepted
 	}{
-		{"no auth", "", "", supportedService, ""},
-		{"user and password", "exporter", "kea-password", supportedService, ""},
-		{"user without a password", "exporter", "", supportedService, "--kea-user"},
+		{"no auth", "", "", kea.SupportedService, ""},
+		{"user and password", "exporter", "kea-password", kea.SupportedService, ""},
+		{"user without a password", "exporter", "", kea.SupportedService, "--kea-user"},
 		{"dhcp6 service", "", "", "dhcp6", "--kea-service"},
 		{"empty service", "", "", "", "--kea-service"},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			settings := keaSettings{user: testCase.user, password: testCase.password, service: testCase.service}
+			settings := kea.Settings{User: testCase.user, Password: testCase.password, Service: testCase.service}
 
 			// Act
 			err := validateConfig(settings)
