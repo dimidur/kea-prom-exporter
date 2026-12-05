@@ -5,10 +5,11 @@
 package keatest
 
 // Replies captured from a live Kea 3.2.0 control socket, with hostnames
-// replaced by neutral peer names. Testing against captured output rather than
-// hand-written JSON is the point: it pins the exporter to the shape Kea
-// actually emits, including the per-pool statistic dimension that only
-// appears on 3.x.
+// replaced by neutral peer names, and one from the Kea 3.2.1 the
+// compatibility check runs, which has no HA hook. Testing against captured
+// output rather than hand-written JSON is the point: it pins the exporter to
+// the shape Kea actually emits, including the per-pool statistic dimension
+// that only appears on 3.x.
 //
 // One reason to change: a capture is added or retaken.
 
@@ -26,6 +27,7 @@ const (
 	StatisticGetAllWithFailures = "statistic-get-all-with-failures.json"
 	StatisticGetAllStandby      = "statistic-get-all-standby.json"
 	StatusGet                   = "status-get.json"
+	StatusGetNoHA               = "status-get-no-ha.json"
 	StatusGetPartnerDown        = "status-get-partner-down.json"
 	StatusGetStandby            = "status-get-standby.json"
 )

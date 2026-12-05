@@ -1,0 +1,132 @@
+package status_test
+
+import (
+	"maps"
+	"testing"
+
+	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
+	"github.com/dimidur/kea-prom-exporter/internal/scrape/scrapetest"
+)
+
+// Tests for service.go: whether the DHCP service is enabled, and what holds
+// it disabled.
+
+func TestHealthyCapturesReportAnEnabledService(t *testing.T) {
+	// A daemon serving normally is enabled, and every reason is present at 0,
+	// so a reason turning on is a series changing, not one appearing.
+	for _, name := range statusCaptures {
+		t.Run(name, func(t *testing.T) {
+			// Arrange
+			collector := scraping(keatest.Arguments(t, name))
+
+			// Act
+			families := scrapetest.Gather(t, collector)
+
+			// Assert
+			if got := scrapetest.SumOf(families, "kea_dhcp4_service_enabled"); got != 1 {
+				t.Errorf("service_enabled = %v, want 1", got)
+			}
+			want := map[string]float64{"user": 0, "local-command": 0, "remote-command": 0, "db-connection": 0}
+			if got := scrapetest.ValuesByLabel(families, "kea_dhcp4_service_disabled_by", "reason"); !maps.Equal(got, want) {
+				t.Errorf("service_disabled_by = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestEachDisableReasonIsReported(t *testing.T) {
+	// Whoever is paged for a disabled service needs to know what to undo: a
+	// user's command, an HA command from this server or its partner, or a
+	// lost database connection each have their own fix. Kea writes the
+	// origins in its lists as numbers: 1000 up for a local HA command, 2000
+	// up for a remote one, 3000 up for a database connection.
+	tests := []struct {
+		reason string
+		key    string
+		value  any
+	}{
+		{"user", "disabled-by-user", true},
+		{"local-command", "disabled-by-local-command", []any{1001}},
+		{"remote-command", "disabled-by-remote-command", []any{2001}},
+		{"db-connection", "disabled-by-db-connection", []any{3000}},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.reason, func(t *testing.T) {
+			// Arrange
+			collector := scraping(derived(t, func(arguments map[string]any) {
+				state := within(arguments, "dhcp-state")
+				state["globally-disabled"] = true
+				state[testCase.key] = testCase.value
+			}))
+
+			// Act
+			families := scrapetest.Gather(t, collector)
+
+			// Assert
+			if got := scrapetest.SumOf(families, "kea_dhcp4_service_enabled"); got != 0 {
+				t.Errorf("service_enabled = %v, want 0", got)
+			}
+			reasons := scrapetest.ValuesByLabel(families, "kea_dhcp4_service_disabled_by", "reason")
+			if reasons[testCase.reason] != 1 || scrapetest.SumOf(families, "kea_dhcp4_service_disabled_by") != 1 {
+				t.Errorf("service_disabled_by = %v, want only %s at 1", reasons, testCase.reason)
+			}
+		})
+	}
+}
+
+func TestAMalformedPartOfTheServiceStateCostsOnlyItsSeries(t *testing.T) {
+	// A part of dhcp-state of the wrong type is left out and counted; the
+	// rest of dhcp-state is still read.
+
+	// Arrange
+	collector := scraping(derived(t, func(arguments map[string]any) {
+		within(arguments, "dhcp-state")["disabled-by-user"] = "no"
+	}))
+
+	// Act
+	families := scrapetest.Gather(t, collector)
+
+	// Assert
+	want := map[string]float64{"local-command": 0, "remote-command": 0, "db-connection": 0}
+	if got := scrapetest.ValuesByLabel(families, "kea_dhcp4_service_disabled_by", "reason"); !maps.Equal(got, want) {
+		t.Errorf("service_disabled_by = %v, want %v", got, want)
+	}
+	if got := scrapetest.SumOf(families, "kea_dhcp4_service_enabled"); got != 1 {
+		t.Errorf("service_enabled = %v, want 1", got)
+	}
+	if got := scrapetest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
+		t.Errorf("unhandled_status_fields = %v, want 1", got)
+	}
+}
+
+func TestAServiceStateKeaDoesNotReportOrCannotBeReadExportsNothing(t *testing.T) {
+	// Absent is left out, not reported as enabled or disabled; a dhcp-state
+	// that is not an object is left out too, and counted.
+	tests := []struct {
+		name          string
+		edit          func(arguments map[string]any)
+		wantUnhandled float64
+	}{
+		{"absent", func(arguments map[string]any) { delete(arguments, "dhcp-state") }, 0},
+		{"not an object", func(arguments map[string]any) { arguments["dhcp-state"] = "x" }, 1},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			collector := scraping(derived(t, testCase.edit))
+
+			// Act
+			families := scrapetest.Gather(t, collector)
+
+			// Assert
+			enabled := scrapetest.FamilySize(families, "kea_dhcp4_service_enabled")
+			reasons := scrapetest.FamilySize(families, "kea_dhcp4_service_disabled_by")
+			if enabled != 0 || reasons != 0 {
+				t.Errorf("%d service_enabled and %d service_disabled_by series, want none", enabled, reasons)
+			}
+			if got := scrapetest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != testCase.wantUnhandled {
+				t.Errorf("unhandled_status_fields = %v, want %v", got, testCase.wantUnhandled)
+			}
+		})
+	}
+}

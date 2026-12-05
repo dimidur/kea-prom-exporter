@@ -120,6 +120,12 @@ Fields of one partner also have to agree: with the partner in touch,
 Shape a new HA payload on the hub-and-spoke example in the Kea Administrator
 Reference Manual (ARM) and satisfy yourself the daemon would accept it.
 
+The carve-out also covers `status-get` payloads for health states a healthy
+server never shows, such as sockets that failed or a service held disabled.
+Build each with `keatest.DerivedArguments`, from a live capture, editing only
+the field under test in place, and give it the shape Kea's own source writes
+for that field.
+
 ## Tests against a real Kea
 
 `compat_test.go` runs only with `-tags compat`, against a running Kea.

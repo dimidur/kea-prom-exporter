@@ -24,7 +24,9 @@ argument is refused with exit 2, as an unknown flag is.
 | `--version` | *(none)* | *(none)* | prints build identity and exits; deliberately has no env form |
 
 `--log-level=debug` additionally names each Kea statistic the exporter has no
-mapping for or whose value is not a number, and each mapped statistic left out
-of a scrape because its value was empty or null. The unhandled ones are always
-counted in `kea_exporter_unhandled_statistics`, so drift after a Kea upgrade is
+mapping for or whose value is not a number, each mapped statistic left out of
+a scrape because its value was empty or null, and each `status-get` field the
+exporter cannot read, or state it does not know, as `field=`. The unhandled
+ones are always counted, in `kea_exporter_unhandled_statistics` and
+`kea_exporter_unhandled_status_fields`, so drift after a Kea upgrade is
 visible without turning debug logging on.

@@ -93,4 +93,15 @@ func TestCompat(t *testing.T) {
 			t.Errorf("kea_exporter_unhandled_statistics = %v, but %d statistics were logged as unhandled", got, len(unhandled))
 		}
 	})
+	t.Run("every_status_field_is_known", func(t *testing.T) {
+		// Every status-get field the exporter reads has the shape it expects
+		// on this Kea, and every state it reports is one the exporter knows.
+		if scrapetest.SumOf(families, "kea_up") != 1 {
+			t.Fatal("a control command failed, so Kea's status may not have been read; this property was not exercised")
+		}
+		if got := scrapetest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 0 {
+			fields := scrapetest.LoggedKeys(logs.String(), "unhandled status field", "field")
+			t.Errorf("kea_exporter_unhandled_status_fields = %v; logged as unhandled: %v", got, fields)
+		}
+	})
 }

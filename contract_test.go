@@ -1,12 +1,12 @@
 package main
 
 import (
-	"encoding/json"
 	"maps"
 	"regexp"
 	"slices"
 	"testing"
 
+	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/scrape/scrapetest"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
@@ -43,8 +43,13 @@ var metricContract = map[string][]string{
 	"kea_dhcp4_packets_received_total":             {"type"},
 	"kea_dhcp4_packets_sent_total":                 {"type"},
 	"kea_dhcp4_reservation_conflicts_total":        {"subnet"},
+	"kea_dhcp4_service_disabled_by":                {"reason"},
+	"kea_dhcp4_service_enabled":                    {},
+	"kea_dhcp4_sockets_errors":                     {},
+	"kea_dhcp4_sockets_state":                      {"state"},
 	"kea_exporter_build_info":                      {"goversion", "revision", "version"},
 	"kea_exporter_unhandled_statistics":            {},
+	"kea_exporter_unhandled_status_fields":         {},
 	"kea_scrape_duration_seconds":                  {},
 	"kea_scrape_errors_total":                      {"command"},
 	"kea_up":                                       {},
@@ -113,12 +118,13 @@ func TestExportedMetricSetIsExactlyTheContract(t *testing.T) {
 func TestKeaWithoutHAExportsTheContractWithoutRelationshipMetrics(t *testing.T) {
 	// The compatibility check runs a Kea with no HA hook and expects exactly
 	// the contract without the families labelled by HA relationship. Pinned
-	// here against the live capture, so that expectation is checked on every
-	// pull request, and a helper that dropped too many families fails.
+	// here against that Kea's captured status-get, so that expectation is
+	// checked on every pull request, and a helper that dropped too many
+	// families fails.
 
 	// Arrange
 	kea := healthyKea(t)
-	kea.Replies["status-get"] = json.RawMessage(`{"pid":1,"uptime":10}`)
+	kea.Replies["status-get"] = keatest.Arguments(t, keatest.StatusGetNoHA)
 	collector := newCollector(kea, scrapetest.Report(scrapetest.QuietLogger))
 
 	// Act

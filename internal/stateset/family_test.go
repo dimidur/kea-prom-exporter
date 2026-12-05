@@ -1,0 +1,111 @@
+package stateset_test
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/dimidur/kea-prom-exporter/internal/scrape/scrapetest"
+	"github.com/dimidur/kea-prom-exporter/internal/stateset"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+)
+
+// Tests for family.go: exporting a changing state as one series per state.
+
+// family is a StateSet of two known states.
+var family = stateset.NewFamily("test_state", "Test state.", "test.state", []string{"up", "down"})
+
+// emitting is family emitted once for current, as a registry reads it.
+type emitting struct {
+	family  stateset.Family
+	current string
+	notes   *scrapetest.Notes
+}
+
+// Describe sends the family.
+func (e emitting) Describe(out chan<- *prometheus.Desc) { out <- e.family.Desc() }
+
+// Collect emits current.
+func (e emitting) Collect(out chan<- prometheus.Metric) { e.family.Emit(out, e.current, e.notes) }
+
+func TestEveryKnownStateHasASeriesAndOnlyTheCurrentOneIsOne(t *testing.T) {
+	// A state that changes is a series that turns to 1, not one that
+	// appears, so every known state is present on every scrape.
+
+	// Arrange
+	notes := &scrapetest.Notes{}
+	expected := `
+# HELP test_state Test state.
+# TYPE test_state gauge
+test_state{state="down"} 0
+test_state{state="up"} 1
+`
+
+	// Act + Assert
+	if err := testutil.CollectAndCompare(emitting{family, "up", notes}, strings.NewReader(expected)); err != nil {
+		t.Errorf("state set: %v", err)
+	}
+	if len(*notes) != 0 {
+		t.Errorf("noted %q for a known state, want nothing", *notes)
+	}
+}
+
+func TestAnUnknownStateIsOneMoreSeriesAndNoted(t *testing.T) {
+	// A state a later Kea adds shows up as its own series at 1, beside the
+	// known ones at 0, and is noted with the field it came in, so it is
+	// neither lost nor mistaken for a known one.
+
+	// Arrange
+	notes := &scrapetest.Notes{}
+	expected := `
+# HELP test_state Test state.
+# TYPE test_state gauge
+test_state{state="down"} 0
+test_state{state="draining"} 1
+test_state{state="up"} 0
+`
+
+	// Act + Assert
+	if err := testutil.CollectAndCompare(emitting{family, "draining", notes}, strings.NewReader(expected)); err != nil {
+		t.Errorf("state set: %v", err)
+	}
+	if want := (scrapetest.Notes{"test.state=draining"}); !slices.Equal(*notes, want) {
+		t.Errorf("noted %q, want %q", *notes, want)
+	}
+}
+
+func TestAnEmptyStateSendsNothing(t *testing.T) {
+	// Kea reports an empty state for one it cannot name; a series set of all
+	// zeroes would claim it is in none of the known states.
+
+	// Arrange
+	notes := &scrapetest.Notes{}
+
+	// Act
+	metrics := scrapetest.CollectAll(emitting{family, "", notes})
+
+	// Assert
+	if len(metrics) != 0 || len(*notes) != 0 {
+		t.Errorf("sent %d metrics and noted %q for an empty state, want nothing", len(metrics), *notes)
+	}
+}
+
+func TestAFamilyKeepsTheStatesItWasMadeWith(t *testing.T) {
+	// The known states are part of the family's description, so a caller
+	// reusing its slice afterwards must not change what the family exports.
+
+	// Arrange
+	states := []string{"up", "down"}
+	kept := stateset.NewFamily("test_state", "Test state.", "test.state", states)
+	states[0] = "changed"
+	notes := &scrapetest.Notes{}
+
+	// Act
+	metrics := scrapetest.CollectAll(emitting{kept, "up", notes})
+
+	// Assert
+	if len(metrics) != 2 || len(*notes) != 0 {
+		t.Errorf("sent %d series and noted %q for a known state, want its 2 series and nothing", len(metrics), *notes)
+	}
+}

@@ -118,6 +118,49 @@ that scrape and not counted: its mapping is complete. Kea itself does not send
 either: a statistic with no samples makes Kea fail the whole
 `statistic-get-all` command instead, which shows as `kea_up 0`.
 
+## Status fields the exporter cannot read
+
+`status-get` is read field by field. A health field whose value has the wrong
+type is left out of that scrape and counted in
+`kea_exporter_unhandled_status_fields`, as is a state the exporter does not
+know; the rest of the reply is still read, so a field a later Kea changes costs
+only the metrics it feeds, never `kea_up`. A field Kea leaves out, or sends as
+null, is left out and not counted: that is how Kea reports a value it does not
+have. The sockets' error list is the one field whose absence is a value: Kea
+lists errors only when the sockets are not ready, so no list, or a null one, is
+0 errors. The HA list is the exception the other way: one that does not decode
+fails the command, since an HA metric read from half a list would misreport a
+pair.
+
+The count has its own family rather than joining
+`kea_exporter_unhandled_statistics`, whose name and baseline are about
+statistic keys.
+
+## Changing states are StateSets
+
+A state that changes at runtime, such as the state Kea reports for all of the
+daemon's sockets together, is a StateSet: one series per known state, all
+present on every scrape, 1 for the current state and 0 for the others. A
+change is then a series turning to 1, which an alert and a graph both see,
+rather than a series appearing, which a query over a range can miss. An info
+metric with the state as a label would start a new series on every change.
+
+A state Kea adds later is one more series at 1, beside the known ones at 0, and
+is counted as an unhandled status field, so it shows up instead of vanishing.
+An empty state, Kea's word for one it cannot name, sends no series at all,
+since all zeroes would claim it is in none of the known states.
+
+## Socket and service health
+
+Socket errors are counted, not labelled: their text is free-form and
+unbounded, and stays in Kea's log. Kea collects them from every interface into
+one list for all of the daemon's sockets, which is why both socket families
+are named for the sockets together.
+
+`kea_dhcp4_service_enabled` follows Kea's own `globally-disabled`, so a disable
+the exporter has no reason for still shows; the reasons are separate gauges,
+since several can hold at once.
+
 ## HA relationship labels
 
 Kea reports each HA relationship without a name, so the exporter derives both

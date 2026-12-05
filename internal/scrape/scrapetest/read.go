@@ -69,6 +69,16 @@ func SumOf(families []*dto.MetricFamily, name string) float64 {
 	return total
 }
 
+// FamilySize is the number of series in the family called name: 0 when the
+// family is absent, since a gathered family always has a series.
+func FamilySize(families []*dto.MetricFamily, name string) int {
+	size := 0
+	for range FamilyMetrics(families, name) {
+		size++
+	}
+	return size
+}
+
 // FamilyMetrics yields every series of the family called name.
 func FamilyMetrics(families []*dto.MetricFamily, name string) iter.Seq[*dto.Metric] {
 	return func(yield func(*dto.Metric) bool) {

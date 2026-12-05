@@ -86,3 +86,28 @@ subnets:
 ```promql
 kea_dhcp4_lease_reuses_total and on (instance, subnet) kea_dhcp4_addresses_capacity
 ```
+
+## Whether a server is serving
+
+A state such as the sockets' is one series per state, 1 for the current one
+([why](../explanation/metrics.md#changing-states-are-statesets)), so compare
+the state you want with 1 rather than matching on a label alone:
+
+```promql
+# The sockets are not ready: the server cannot answer on every interface.
+kea_dhcp4_sockets_state{state="ready"} != 1
+
+# The DHCP service is disabled, and the reasons holding it off.
+kea_dhcp4_service_enabled == 0
+kea_dhcp4_service_disabled_by == 1
+```
+
+A server whose service is off during an HA sync is working as intended, so
+alert on how long it stays off rather than on its being off:
+
+```promql
+max_over_time(kea_dhcp4_service_enabled[10m]) == 0
+```
+
+These series come from a successful `status-get`, so a failed scrape leaves
+them absent and each query above silent. Alert on `kea_up == 0` beside them.

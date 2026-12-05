@@ -44,8 +44,8 @@ func byType() fixedCollector {
 }
 
 func TestReadersSeeEverySeriesOfAFamily(t *testing.T) {
-	// A test reads a family as its total, as its series by label, or as the
-	// metrics one collection sent.
+	// A test reads a family as its total, its number of series, its series
+	// by label, or the metrics one collection sent.
 
 	// Arrange
 	source := byType()
@@ -62,6 +62,9 @@ func TestReadersSeeEverySeriesOfAFamily(t *testing.T) {
 	}
 	if got := SumOf(families, "absent_total"); got != 0 {
 		t.Errorf("SumOf an absent family = %v, want 0", got)
+	}
+	if size, absent := FamilySize(families, "test_total"), FamilySize(families, "absent_total"); size != 2 || absent != 0 {
+		t.Errorf("FamilySize = %d, and %d for an absent family, want 2 and 0", size, absent)
 	}
 	collected := CollectAll(source)
 	var last dto.Metric

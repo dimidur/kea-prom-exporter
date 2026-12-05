@@ -78,6 +78,7 @@
     "shellcheck",
     "signingkey",
     "slurpfile",
+    "stateset",
     "staticcheck",
     "statstest",
     "stripspace",

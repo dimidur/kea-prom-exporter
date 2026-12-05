@@ -193,14 +193,8 @@ func TestPerPoolStatisticsAreNotDoubleCounted(t *testing.T) {
 	families := scrapetest.Gather(t, collector)
 
 	// Assert
-	series := -1
-	for _, family := range families {
-		if family.GetName() == "kea_dhcp4_addresses_assigned" {
-			series = len(family.GetMetric())
-		}
-	}
-	if series != wantSeries {
-		t.Errorf("kea_dhcp4_addresses_assigned has %d series (-1: absent), want %d, one per subnet with per-pool keys excluded",
+	if series := scrapetest.FamilySize(families, "kea_dhcp4_addresses_assigned"); series != wantSeries {
+		t.Errorf("kea_dhcp4_addresses_assigned has %d series, want %d, one per subnet with per-pool keys excluded",
 			series, wantSeries)
 	}
 }
@@ -231,13 +225,9 @@ func TestAMappedStatisticWithNoValueIsLeftOutNotUnhandled(t *testing.T) {
 			families := scrapetest.Gather(t, collector)
 
 			// Assert
-			series := map[string]int{}
-			for _, family := range families {
-				series[family.GetName()] = len(family.GetMetric())
-			}
 			for name, want := range wantSeries {
-				if series[name] != want {
-					t.Errorf("%s has %d series, want %d", name, series[name], want)
+				if got := scrapetest.FamilySize(families, name); got != want {
+					t.Errorf("%s has %d series, want %d", name, got, want)
 				}
 			}
 			if got := scrapetest.SumOf(families, "kea_exporter_unhandled_statistics"); got != 0 {

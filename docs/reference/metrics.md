@@ -26,6 +26,10 @@ query them without double-counting is in
 | `kea_dhcp4_declined_reclaimed_by_subnet_total` | `subnet` | the same returned addresses, by subnet; reset by a configuration change |
 | `kea_dhcp4_lease_reuses_total` | `subnet` | requests and offers answered from the client's existing lease without writing it (lease caching) |
 | `kea_dhcp4_reservation_conflicts_total` | `subnet` | times a client's reserved address was held by another client's lease, by the subnet of that lease |
+| `kea_dhcp4_sockets_state` | `state` | state of the DHCP sockets, all of them together, `ready`, `retrying` or `failed`: 1 for the current one, 0 for the others; a state Kea adds later is one more series; **absent when Kea leaves it out** |
+| `kea_dhcp4_sockets_errors` | *(none)* | errors Kea reports across the DHCP sockets; 0 when they are ready; **absent when Kea leaves the sockets out** |
+| `kea_dhcp4_service_enabled` | *(none)* | 1 when the DHCP service is enabled, 0 when Kea holds it disabled; **absent when Kea leaves it out** |
+| `kea_dhcp4_service_disabled_by` | `reason` | 1 for each reason holding the service disabled, else 0: `user`, `local-command`, `remote-command`, `db-connection`; **absent when Kea leaves it out** |
 | `kea_dhcp4_ha_enabled` | *(none)* | 1 when Kea reports an HA relationship, 0 when the hook is not loaded |
 | `kea_dhcp4_ha_local_state_info` | `relationship`, `peer`, `state`, `role`, `mode` | HA state of this peer |
 | `kea_dhcp4_ha_partner_state_info` | `relationship`, `peer`, `state`, `role` | HA state of the partner; **absent until in touch** |
@@ -37,6 +41,7 @@ query them without double-counting is in
 | `kea_scrape_errors_total` | `command` | cumulative failures, per command |
 | `kea_scrape_duration_seconds` | *(none)* | time spent collecting from Kea, emitted even when the scrape failed |
 | `kea_exporter_unhandled_statistics` | *(none)* | count of Kea statistics with no mapping here, or whose value is not a number |
+| `kea_exporter_unhandled_status_fields` | *(none)* | count of `status-get` fields, or states in them, this exporter cannot read: a state it does not know, or a value of the wrong type |
 | `kea_exporter_build_info` | `version`, `revision`, `goversion` | build identity (value always 1) |
 
 ## HA

@@ -1,0 +1,74 @@
+package status
+
+// Whether the DHCP service is enabled, and what holds it disabled, from
+// status-get's dhcp-state field.
+//
+// One reason to change: how Kea reports the service's state, or what the
+// exporter makes of it.
+
+import (
+	"encoding/json"
+
+	"github.com/dimidur/kea-prom-exporter/internal/field"
+	"github.com/dimidur/kea-prom-exporter/internal/scrape"
+	"github.com/prometheus/client_golang/prometheus"
+)
+
+// disableReason is one reason Kea can hold the service disabled for: the
+// label it is exported under, the dhcp-state key it is read from, and how
+// that key's value says it holds.
+type disableReason struct {
+	reason, key string
+	holds       func(raw json.RawMessage, name string, unhandled *scrape.UnhandledKeys) (holding, read bool)
+}
+
+// disableReasons are the reasons dhcp-state reports, in the order they are
+// sent. A user's command is a flag; HA commands and a lost database
+// connection are lists of the origins holding the service off, which hold
+// while not empty.
+var disableReasons = []disableReason{
+	{"user", disabledByUserKey, flag},
+	{"local-command", disabledByLocalKey, origins},
+	{"remote-command", disabledByRemoteKey, origins},
+	{"db-connection", disabledByDBKey, origins},
+}
+
+// flag reads a reason Kea reports as a boolean.
+func flag(raw json.RawMessage, name string, unhandled *scrape.UnhandledKeys) (holding, read bool) {
+	return field.Read[bool](raw, name, unhandled)
+}
+
+// origins reads a reason Kea reports as a list of origins, which holds while
+// the list is not empty.
+func origins(raw json.RawMessage, name string, unhandled *scrape.UnhandledKeys) (holding, read bool) {
+	list, read := field.Read[[]json.RawMessage](raw, name, unhandled)
+	return len(list) > 0, read
+}
+
+// emitService sends whether the service is enabled, and each reason it is
+// held disabled by, from the dhcp-state field of arguments. Enabled follows
+// Kea's own globally-disabled, so a disable the exporter cannot explain still
+// shows. Absent dhcp-state sends nothing.
+func emitService(out chan<- prometheus.Metric, arguments map[string]json.RawMessage, unhandled *scrape.UnhandledKeys) {
+	state, ok := field.Read[map[string]json.RawMessage](arguments[serviceField], serviceField, unhandled)
+	if !ok {
+		return
+	}
+	disabled, ok := field.Read[bool](state[globallyDisabledKey], path(serviceField, globallyDisabledKey), unhandled)
+	if ok {
+		out <- prometheus.MustNewConstMetric(serviceEnabled, prometheus.GaugeValue, oneIf(!disabled))
+	}
+	for _, reason := range disableReasons {
+		if holding, ok := reason.holds(state[reason.key], path(serviceField, reason.key), unhandled); ok {
+			out <- prometheus.MustNewConstMetric(serviceDisabledBy, prometheus.GaugeValue, oneIf(holding), reason.reason)
+		}
+	}
+}
+
+// oneIf is 1 when value holds and 0 when it does not.
+func oneIf(value bool) float64 {
+	if value {
+		return 1
+	}
+	return 0
+}

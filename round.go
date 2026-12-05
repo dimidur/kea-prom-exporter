@@ -19,7 +19,7 @@ import (
 // counted in.
 var roundParts = []func(log *slog.Logger) scrape.Part{
 	stats.NewPart,
-	func(*slog.Logger) scrape.Part { return status.NewPart() },
+	status.NewPart,
 }
 
 // newCollector returns the collector that scrapes caller with every part of

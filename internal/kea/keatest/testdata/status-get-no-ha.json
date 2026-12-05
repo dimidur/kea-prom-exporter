@@ -1,0 +1,28 @@
+[
+  {
+    "arguments": {
+      "dhcp-state": {
+        "disabled-by-db-connection": [],
+        "disabled-by-local-command": [],
+        "disabled-by-remote-command": [],
+        "disabled-by-user": false,
+        "globally-disabled": false
+      },
+      "multi-threading-enabled": true,
+      "packet-queue-size": 64,
+      "packet-queue-statistics": [
+        0.0951626,
+        0.00995017,
+        0.0009995
+      ],
+      "pid": 1,
+      "reload": 0,
+      "sockets": {
+        "status": "ready"
+      },
+      "thread-pool-size": 4,
+      "uptime": 0
+    },
+    "result": 0
+  }
+]
