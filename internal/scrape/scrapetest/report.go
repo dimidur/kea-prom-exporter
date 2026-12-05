@@ -22,6 +22,9 @@ func Report(logger *slog.Logger) scrape.SelfReport {
 // Clock is a clock that moves only when told to.
 type Clock struct{ current time.Time }
 
+// ClockAt is a clock that reads at until it is told to move.
+func ClockAt(at time.Time) *Clock { return &Clock{current: at} }
+
 // Now is the clock's current time.
 func (c *Clock) Now() time.Time { return c.current }
 

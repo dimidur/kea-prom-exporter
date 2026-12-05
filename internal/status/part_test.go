@@ -1,11 +1,13 @@
 package status_test
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/scrape/scrapetest"
@@ -14,6 +16,53 @@ import (
 
 // Tests for part.go: sending status-get and handing its reply to what reads
 // it.
+
+// slowReply is an answered command that answers only once the clock has moved
+// on by delay, as a Kea that takes its time does.
+type slowReply struct {
+	scrapetest.AnsweredCommand
+	clock *scrapetest.Clock
+	delay time.Duration
+}
+
+// Send moves the clock on by delay, then answers.
+func (r slowReply) Send(ctx context.Context) (json.RawMessage, error) {
+	r.clock.Advance(r.delay)
+	return r.AnsweredCommand.Send(ctx)
+}
+
+func TestTheClockIsReadOnceAfterTheReplyArrives(t *testing.T) {
+	// Kea's times are as of its reply, so the exporter's time is read when
+	// the reply arrives, not when the command was sent: a slow reply would
+	// otherwise shift both timestamps by its delay. One read keeps the two
+	// timestamps consistent with each other.
+
+	// Arrange
+	clock := scrapetest.ClockAt(scrapedAt)
+	reads := 0
+	now := func() time.Time {
+		reads++
+		return clock.Now()
+	}
+	const delay = 3 * time.Second
+	part := status.NewPart(scrapetest.QuietLogger, now)
+	answered := scrapetest.AnsweredCommand{Command: part.Command(), Arguments: capture(t)}
+	collector := &scrapetest.PartCollector{
+		Part:    part,
+		Command: slowReply{AnsweredCommand: answered, clock: clock, delay: delay},
+	}
+
+	// Act
+	families := scrapetest.Gather(t, collector)
+
+	// Assert
+	if reads != 1 {
+		t.Errorf("the clock was read %d times in one scrape, want once", reads)
+	}
+	if got, want := scrapetest.SumOf(families, "kea_dhcp4_start_time_seconds"), float64(scrapedAt.Add(delay).Unix()-captureUptime); got != want {
+		t.Errorf("start_time_seconds = %v, want %v, from the time the reply arrived", got, want)
+	}
+}
 
 func TestThePartSendsStatusGetAndReportsItsHAList(t *testing.T) {
 	// One status-get per scrape, whose HA list reaches the HA reading: the
@@ -101,7 +150,7 @@ func TestAnUnhandledFieldIsCountedAndLoggedOnce(t *testing.T) {
 	// Arrange
 	logger, logs := scrapetest.CapturingLogger(slog.LevelDebug)
 	arguments := derived(t, func(arguments map[string]any) { arguments["dhcp-state"] = "x" })
-	collector := scrapetest.Answering(status.NewPart(logger), arguments)
+	collector := scrapingWith(logger, arguments)
 
 	// Act
 	scrapetest.CollectAll(collector)

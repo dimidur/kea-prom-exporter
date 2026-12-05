@@ -111,3 +111,18 @@ max_over_time(kea_dhcp4_service_enabled[10m]) == 0
 
 These series come from a successful `status-get`, so a failed scrape leaves
 them absent and each query above silent. Alert on `kea_up == 0` beside them.
+
+## When a server restarted
+
+The start and load times are timestamps, so ask how long ago they were:
+
+```promql
+# Restarted in the last five minutes.
+time() - kea_dhcp4_start_time_seconds < 300
+
+# Loaded a new configuration in the last five minutes.
+time() - kea_dhcp4_config_load_time_seconds < 300
+```
+
+Do not count `changes()` of them
+([why](../explanation/metrics.md#times-are-timestamps)).

@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/ha"
 	"github.com/dimidur/kea-prom-exporter/internal/scrape"
@@ -26,17 +27,22 @@ type part struct {
 	// unhandled counts the daemon's fields of the reply the part cannot
 	// read.
 	unhandled *scrape.UnhandledKeys
+	// now reads the time Kea's times are reported relative to.
+	now func() time.Time
 }
 
 // NewPart returns the status-get part of a scrape, logging each field it
-// cannot read to log, once.
-func NewPart(log *slog.Logger) scrape.Part {
-	return part{unhandled: &scrape.UnhandledKeys{
-		Gauge:     unhandledFields,
-		Log:       log,
-		Message:   "unhandled status field; extend the status-get reading to handle it",
-		Attribute: "field",
-	}}
+// cannot read to log, once, and reading the time from now.
+func NewPart(log *slog.Logger, now func() time.Time) scrape.Part {
+	return part{
+		unhandled: &scrape.UnhandledKeys{
+			Gauge:     unhandledFields,
+			Log:       log,
+			Message:   "unhandled status field; extend the status-get reading to handle it",
+			Attribute: "field",
+		},
+		now: now,
+	}
 }
 
 // Command is the control command this part sends.
@@ -59,10 +65,14 @@ func (p part) Scrape(ctx context.Context, statusGet scrape.BoundCommand, out cha
 	if err != nil {
 		return err
 	}
+	// Kea's times are as of its reply, which has just arrived.
+	now := p.now()
 	if err := ha.Emit(out, arguments); err != nil {
 		return fmt.Errorf("decode %s arguments: %w", cmdStatusGet, err)
 	}
 	emitSockets(out, arguments, p.unhandled)
 	emitService(out, arguments, p.unhandled)
+	emitTimes(out, arguments, now, p.unhandled)
+	emitThreading(out, arguments, p.unhandled)
 	return nil
 }

@@ -30,6 +30,12 @@ query them without double-counting is in
 | `kea_dhcp4_sockets_errors` | *(none)* | errors Kea reports across the DHCP sockets; 0 when they are ready; **absent when Kea leaves the sockets out** |
 | `kea_dhcp4_service_enabled` | *(none)* | 1 when the DHCP service is enabled, 0 when Kea holds it disabled; **absent when Kea leaves it out** |
 | `kea_dhcp4_service_disabled_by` | `reason` | 1 for each reason holding the service disabled, else 0: `user`, `local-command`, `remote-command`, `db-connection`; **absent when Kea leaves it out** |
+| `kea_dhcp4_start_time_seconds` | *(none)* | when the daemon started, as a Unix timestamp; **absent until Kea knows it** |
+| `kea_dhcp4_config_load_time_seconds` | *(none)* | when the daemon last committed a configuration, as a Unix timestamp; **absent until Kea knows it** |
+| `kea_dhcp4_multi_threading_enabled` | *(none)* | 1 when the daemon runs multi-threaded, else 0; **absent when Kea leaves it out** |
+| `kea_dhcp4_thread_pool_size` | *(none)* | threads in the packet-processing pool; **absent when single-threaded** |
+| `kea_dhcp4_packet_queue_capacity` | *(none)* | packets the queue holds before it drops the oldest, `0` meaning unlimited; **absent when single-threaded** |
+| `kea_dhcp4_packet_queue_length_average` | `window` | a decaying average of the queue's length over roughly the last `10`, `100` or `1000` packets; **absent when single-threaded** |
 | `kea_dhcp4_ha_enabled` | *(none)* | 1 when Kea reports an HA relationship, 0 when the hook is not loaded |
 | `kea_dhcp4_ha_local_state_info` | `relationship`, `peer`, `state`, `role`, `mode` | HA state of this peer |
 | `kea_dhcp4_ha_partner_state_info` | `relationship`, `peer`, `state`, `role` | HA state of the partner; **absent until in touch** |
@@ -41,7 +47,7 @@ query them without double-counting is in
 | `kea_scrape_errors_total` | `command` | cumulative failures, per command |
 | `kea_scrape_duration_seconds` | *(none)* | time spent collecting from Kea, emitted even when the scrape failed |
 | `kea_exporter_unhandled_statistics` | *(none)* | count of Kea statistics with no mapping here, or whose value is not a number |
-| `kea_exporter_unhandled_status_fields` | *(none)* | count of `status-get` fields, or states in them, this exporter cannot read: a state it does not know, or a value of the wrong type |
+| `kea_exporter_unhandled_status_fields` | *(none)* | count of `status-get` fields, or states in them, this exporter cannot read: a state it does not know, or a value of the wrong type or shape |
 | `kea_exporter_build_info` | `version`, `revision`, `goversion` | build identity (value always 1) |
 
 ## HA

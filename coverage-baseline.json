@@ -92,7 +92,13 @@
     "internal/stats/statstest/unmapped.go": {
       "statements": 95
     },
+    "internal/status/boolean.go": {
+      "statements": 95
+    },
     "internal/status/metrics.go": {
+      "statements": 95
+    },
+    "internal/status/number.go": {
       "statements": 95
     },
     "internal/status/part.go": {
@@ -102,6 +108,12 @@
       "statements": 95
     },
     "internal/status/sockets.go": {
+      "statements": 95
+    },
+    "internal/status/threading.go": {
+      "statements": 95
+    },
+    "internal/status/times.go": {
       "statements": 95
     },
     "internal/tbtest/recording.go": {

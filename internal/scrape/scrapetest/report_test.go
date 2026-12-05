@@ -26,3 +26,19 @@ func TestReportTimesNothingAndTheClockMovesOnlyWhenTold(t *testing.T) {
 		t.Errorf("clock reads %v, want one second on", clock.Now())
 	}
 }
+
+func TestAClockCanStartAtAnyTime(t *testing.T) {
+	// A test of a timestamp needs a clock at a real date, which Advance
+	// cannot reach from the zero time: a Duration spans about 292 years.
+
+	// Arrange
+	at := time.Unix(1_800_000_000, 0)
+
+	// Act
+	clock := ClockAt(at)
+
+	// Assert
+	if !clock.Now().Equal(at) {
+		t.Errorf("clock reads %v, want %v", clock.Now(), at)
+	}
+}

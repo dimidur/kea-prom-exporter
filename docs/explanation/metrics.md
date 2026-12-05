@@ -121,7 +121,7 @@ either: a statistic with no samples makes Kea fail the whole
 ## Status fields the exporter cannot read
 
 `status-get` is read field by field. A health field whose value has the wrong
-type is left out of that scrape and counted in
+type or shape is left out of that scrape and counted in
 `kea_exporter_unhandled_status_fields`, as is a state the exporter does not
 know; the rest of the reply is still read, so a field a later Kea changes costs
 only the metrics it feeds, never `kea_up`. A field Kea leaves out, or sends as
@@ -160,6 +160,21 @@ are named for the sockets together.
 `kea_dhcp4_service_enabled` follows Kea's own `globally-disabled`, so a disable
 the exporter has no reason for still shows; the reasons are separate gauges,
 since several can hold at once.
+
+## Times are timestamps
+
+Kea reports how many seconds ago the daemon started and last committed a
+configuration. Exported as they are, both would change on every scrape. The
+exporter subtracts them from its own scrape time instead, so
+`kea_dhcp4_start_time_seconds` and `kea_dhcp4_config_load_time_seconds` change
+only on a restart or a reload, which is the event a reader wants to see.
+
+Kea counts whole seconds by its own clock, and the exporter subtracts them from
+its own, so a timestamp can move by up to a second between scrapes without
+anything having happened. The exporter keeps no state to smooth that: a query
+reads the age of a timestamp rather than whether it changed, since `changes()`
+would count each such move as a restart
+([Querying the metrics](../how-to/query.md#when-a-server-restarted)).
 
 ## HA relationship labels
 

@@ -2,7 +2,9 @@ package status_test
 
 import (
 	"encoding/json"
+	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/scrape/scrapetest"
@@ -12,10 +14,27 @@ import (
 // The status-get part as the tests scrape it, and the payloads they scrape it
 // with.
 
-// scraping is the part on its own, logging nowhere, with Kea answering
-// status-get with arguments.
+// scrapedAt is when every test's scrape happens, by its own clock: late in a
+// second, as a real scrape can be, so a time that kept the fraction or
+// rounded it to the nearest second would show.
+var scrapedAt = time.Unix(1_800_000_000, 900_000_000)
+
+// The uptime and reload, in seconds, of the primary's status-get capture
+// (keatest.StatusGet).
+const (
+	captureUptime = 858102
+	captureReload = 690861
+)
+
+// scraping is the part on its own, logging nowhere, scraping at scrapedAt,
+// with Kea answering status-get with arguments.
 func scraping(arguments json.RawMessage) *scrapetest.PartCollector {
-	return scrapetest.Answering(status.NewPart(scrapetest.QuietLogger), arguments)
+	return scrapingWith(scrapetest.QuietLogger, arguments)
+}
+
+// scrapingWith is scraping, logging to logger.
+func scrapingWith(logger *slog.Logger, arguments json.RawMessage) *scrapetest.PartCollector {
+	return scrapetest.Answering(status.NewPart(logger, scrapetest.ClockAt(scrapedAt).Now), arguments)
 }
 
 // statusCaptures are the status-get captures, all of a healthy daemon: the

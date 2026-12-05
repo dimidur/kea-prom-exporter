@@ -64,11 +64,3 @@ func emitService(out chan<- prometheus.Metric, arguments map[string]json.RawMess
 		}
 	}
 }
-
-// oneIf is 1 when value holds and 0 when it does not.
-func oneIf(value bool) float64 {
-	if value {
-		return 1
-	}
-	return 0
-}
