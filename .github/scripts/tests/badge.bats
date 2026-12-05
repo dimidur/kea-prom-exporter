@@ -121,10 +121,10 @@ skipped_case() {
 }
 
 @test "badge coverage: commits that start no run of their own are not newer" {
-	# Raising the floors is itself a commit on main, made after the figure
+	# Updating the floors is itself a commit on main, made after the figure
 	# was measured, with a skip marker so it starts no run; counting it, or
 	# any commit GitHub starts no workflow for, would leave no run to publish.
-	skipped_case "ci: raise the coverage floors [skip ci]"
+	skipped_case "ci: update the coverage floors [skip ci]"
 	skipped_case "docs: typo [ci skip]" "chore: x [no ci]"
 	skipped_case "[skip actions] y" "z [actions skip]"
 }
@@ -152,7 +152,7 @@ stale_case() {
 	# newer one's figure, and must not fail the run either. Only GitHub's own
 	# bracketed markers skip a run.
 	stale_case "fix: a merge"
-	stale_case "ci: raise the coverage floors [skip ci]" "fix: a merge"
+	stale_case "ci: update the coverage floors [skip ci]" "fix: a merge"
 	stale_case "mentions skip ci without brackets"
 	stale_case "[skip-ci] is not a marker"
 }

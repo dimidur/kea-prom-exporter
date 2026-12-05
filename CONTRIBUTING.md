@@ -45,8 +45,17 @@ Their versions are pinned under `.github/`; when reproducing a CI failure
 locally, run the pinned version rather than `@latest`.
 
 A change that drops statement coverage below a floor in
-`coverage-baseline.json` fails; add tests rather than lower a floor.
-`.github/scripts/coverage-ratchet.sh` runs the same check locally.
+`coverage-baseline.json`, or any Go file with statements or the total below
+the baseline's `minimum`, fails; add tests rather than lower a floor.
+`.github/scripts/coverage-ratchet.sh` runs the same check locally. A change
+that adds, removes or moves a Go file with statements also fails it until the
+baseline matches: run `.github/scripts/coverage-ratchet.sh sync` and commit
+what it writes with the change.
+
+`main.go` is the application root and is exempt from the per-file floors, so
+it holds wiring only: logic belongs in `run.go` or a package under
+`internal/`, where its tests can reach it. Production code never carries
+anything that exists only for a test, such as a variable a test swaps.
 
 Logic that decides what CI commits or publishes lives in `.github/scripts/`,
 not in a workflow, so that it can be tested; a workflow only chooses, by event,

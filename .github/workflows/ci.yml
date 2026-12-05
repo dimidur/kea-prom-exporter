@@ -104,9 +104,9 @@ jobs:
             exit 1
           fi
 
-      # Last, so only a green job on main raises the floors. The changed
+      # Last, so only a green job on main updates the floors. The changed
       # baseline goes to raise-floors, which commits it.
-      - name: raise the coverage floors
+      - name: update the coverage floors
         id: raise
         if: env.MAIN_PUSH == 'true'
         run: .github/scripts/coverage-ratchet.sh bump --reuse >> "${GITHUB_OUTPUT}"
@@ -125,7 +125,7 @@ jobs:
           coverage=$(.github/scripts/coverage-ratchet.sh total --reuse)
           echo "coverage=${coverage}" >> "${GITHUB_OUTPUT}"
 
-  # The coverage bot commits the raised floors to main. Why it does so from a
+  # The coverage bot commits the updated floors to main. Why it does so from a
   # job of its own: docs/explanation/project.md, "Coverage is held to a
   # ratchet".
   raise-floors:
@@ -154,7 +154,7 @@ jobs:
           client-id: ${{ secrets.COVERAGE_BOT_CLIENT_ID }}
           private-key: ${{ secrets.COVERAGE_BOT_PRIVATE_KEY }}
           permission-contents: write
-      - name: commit the raised floors
+      - name: commit the updated floors
         env:
           GH_TOKEN: ${{ steps.coverage-bot.outputs.token }}
         run: >-
