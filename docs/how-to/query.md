@@ -109,6 +109,22 @@ alert on how long it stays off rather than on its being off:
 max_over_time(kea_dhcp4_service_enabled[10m]) == 0
 ```
 
+An HA peer's state reads the same way, and its role is joined in from the
+relationship's info metric:
+
+```promql
+# This peer has taken over from its partner.
+kea_dhcp4_ha_local_state{state="partner-down"} == 1
+
+# The same, with this peer's role.
+(kea_dhcp4_ha_local_state{state="partner-down"} == 1)
+  * on (job, instance, relationship, peer) group_left (role)
+    kea_dhcp4_ha_relationship_info
+
+# The partner, as this peer last recorded it, is unavailable.
+kea_dhcp4_ha_partner_state{state="unavailable"} == 1
+```
+
 These series come from a successful `status-get`, so a failed scrape leaves
 them absent and each query above silent. Alert on `kea_up == 0` beside them.
 

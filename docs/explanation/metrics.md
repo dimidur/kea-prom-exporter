@@ -139,16 +139,19 @@ statistic keys.
 ## Changing states are StateSets
 
 A state that changes at runtime, such as the state Kea reports for all of the
-daemon's sockets together, is a StateSet: one series per known state, all
-present on every scrape, 1 for the current state and 0 for the others. A
-change is then a series turning to 1, which an alert and a graph both see,
-rather than a series appearing, which a query over a range can miss. An info
-metric with the state as a label would start a new series on every change.
+daemon's sockets together or an HA peer's state, is a StateSet: one series per
+known state, all present on every scrape, 1 for the current state and 0 for
+the others. A change is then a series turning to 1, which an alert and a graph
+both see, rather than a series appearing, which a query over a range can miss.
+An info metric with the state as a label would start a new series on every
+change.
 
 A state Kea adds later is one more series at 1, beside the known ones at 0, and
 is counted as an unhandled status field, so it shows up instead of vanishing.
-An empty state, Kea's word for one it cannot name, sends no series at all,
-since all zeroes would claim it is in none of the known states.
+An empty state sends no series at all, since all zeroes would claim it is in
+none of the known states. Kea reports one when it cannot name a state, and for
+the HA partner until it has a state for it
+([below](#partner-metrics-before-kea-has-a-partner-state)).
 
 ## Socket and service health
 
@@ -204,6 +207,12 @@ the other member's point of view is the far server. Alerting is unaffected,
 since you almost always want to know *which* node lost contact, and that is
 per-`instance` anyway.
 
+A relationship's mode and the two roles are fixed by its configuration, so they
+sit on `kea_dhcp4_ha_relationship_info`, apart from the state series: as a
+label there, a role changed on a reload would end every state series and start
+new ones. A query that needs both joins them
+([Querying the metrics](../how-to/query.md#whether-a-server-is-serving)).
+
 `mode` is exported as Kea reports it, and Kea reports the first relationship's
 mode for every relationship. That is harmless while Kea allows several
 relationships only when all are hot-standby, and wrong only if Kea lifts that
@@ -233,8 +242,9 @@ defends where a bad field would cost more than itself:
   label values panics, and the panic fails every scrape that reaches the
   statistic.
 
-Where a bad field costs only itself, it is documented rather than defended: a
-partner state Kea should not report costs one series.
+Where a bad field costs only itself, it is documented rather than defended: an
+HA state the exporter does not know adds one series, and is counted
+([Changing states are StateSets](#changing-states-are-statesets)).
 
 ## Where the numbers come from
 

@@ -24,8 +24,8 @@ const cmdStatusGet = "status-get"
 
 // part is the status-get part of a scrape.
 type part struct {
-	// unhandled counts the daemon's fields of the reply the part cannot
-	// read.
+	// unhandled counts the fields of the reply the part cannot read, and the
+	// states it does not know, the HA reading's included.
 	unhandled *scrape.UnhandledKeys
 	// now reads the time Kea's times are reported relative to.
 	now func() time.Time
@@ -59,7 +59,7 @@ func (p part) Scrape(ctx context.Context, statusGet scrape.BoundCommand, out cha
 	}
 	// Kea's times are as of its reply, which has just arrived.
 	now := p.now()
-	if err := ha.Emit(out, arguments); err != nil {
+	if err := ha.Emit(out, arguments, p.unhandled); err != nil {
 		return fmt.Errorf("decode %s arguments: %w", cmdStatusGet, err)
 	}
 	emitSockets(out, arguments, p.unhandled)

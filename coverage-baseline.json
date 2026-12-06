@@ -23,6 +23,9 @@
     "internal/ha/metrics.go": {
       "statements": 95
     },
+    "internal/ha/payload.go": {
+      "statements": 95
+    },
     "internal/ha/reading.go": {
       "statements": 95
     },
@@ -39,6 +42,9 @@
       "statements": 95
     },
     "internal/kea/keatest/drift.go": {
+      "statements": 95
+    },
+    "internal/kea/keatest/ha.go": {
       "statements": 95
     },
     "internal/kea/keatest/transport.go": {

@@ -12,8 +12,18 @@ package ha
 
 import (
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
+	"github.com/dimidur/kea-prom-exporter/internal/stateset"
 	"github.com/prometheus/client_golang/prometheus"
 )
+
+// states are the HA states Kea knows, in the order Kea lists them
+// (ha_service_states.cc).
+var states = []string{
+	"backup", "communication-recovery", "hot-standby", "load-balancing",
+	"in-maintenance", "partner-down", "partner-in-maintenance",
+	"passive-backup", "ready", "syncing", "terminated", "waiting",
+	"unavailable",
+}
 
 // relationshipLabels prefixes a relationship-scoped HA metric's labels with
 // the pair identifying which relationship a sample belongs to. ha_enabled is
@@ -32,11 +42,15 @@ var (
 	// metric.
 	enabled = prometheus.NewDesc(kea.ServiceNamespace+"_ha_enabled",
 		"1 when Kea reports an HA relationship, 0 when the HA hook is not loaded.", nil, nil)
-	localState = prometheus.NewDesc(kea.ServiceNamespace+"_ha_local_state_info",
-		"HA state of this peer (info-metric; value always 1; state in label).", relationshipLabels("state", "role", "mode"), nil)
-	partnerState = prometheus.NewDesc(kea.ServiceNamespace+"_ha_partner_state_info",
-		"HA state of the partner as this peer last recorded it (info-metric; value always 1). Absent until Kea has a state for the partner, because it reports an empty state until then.",
-		relationshipLabels("state", "role"), nil)
+	localState = stateset.NewFamily(kea.ServiceNamespace+"_ha_local_state",
+		"HA state of this peer: 1 for the current state, 0 for the others. Absent while Kea reports an empty state, one it cannot name.",
+		localStateField, states, relationshipLabels()...)
+	partnerState = stateset.NewFamily(kea.ServiceNamespace+"_ha_partner_state",
+		"HA state of the partner as this peer last recorded it: 1 for the current state, 0 for the others. Absent until Kea has a state for the partner, because it reports an empty state until then.",
+		partnerStateField, states, relationshipLabels()...)
+	relationshipInfo = prometheus.NewDesc(kea.ServiceNamespace+"_ha_relationship_info",
+		"An HA relationship as this peer sees it: its mode, this peer's role and the partner's, empty without a partner (info-metric; value always 1).",
+		relationshipLabels("mode", "role", "partner_role"), nil)
 	partnerLastContact = prometheus.NewDesc(kea.ServiceNamespace+"_ha_partner_last_contact_seconds",
 		"Seconds since this peer's last successful heartbeat to the HA partner, or since the HA service started if none has succeeded. Absent until Kea has a state for the partner.",
 		relationshipLabels(), nil)
@@ -48,5 +62,6 @@ var (
 
 // families is every HA metric family, in the order they are described.
 var families = []*prometheus.Desc{
-	enabled, localState, partnerState, partnerLastContact, partnerInTouch, communicationInterrupted,
+	enabled, localState.Desc(), partnerState.Desc(), relationshipInfo,
+	partnerLastContact, partnerInTouch, communicationInterrupted,
 }

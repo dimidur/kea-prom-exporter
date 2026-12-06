@@ -7,24 +7,27 @@ package scrapetest
 
 import (
 	"iter"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
+	"github.com/prometheus/common/expfmt"
 )
 
 // Gather registers sources on a pedantic registry, which also checks their
 // descriptors, and returns what one scrape of them yields.
 func Gather(t testing.TB, sources ...prometheus.Collector) []*dto.MetricFamily {
 	t.Helper()
-	reg := prometheus.NewPedanticRegistry()
+	registry := prometheus.NewPedanticRegistry()
 	for _, source := range sources {
-		if err := reg.Register(source); err != nil {
+		if err := registry.Register(source); err != nil {
 			t.Fatalf("register: %v", err)
 			return nil
 		}
 	}
-	families, err := reg.Gather()
+	families, err := registry.Gather()
 	if err != nil {
 		t.Fatalf("gather: %v", err)
 		return nil
@@ -100,13 +103,45 @@ func FamilyMetrics(families []*dto.MetricFamily, name string) iter.Seq[*dto.Metr
 func ValuesByLabel(families []*dto.MetricFamily, name, labelName string) map[string]float64 {
 	values := map[string]float64{}
 	for metric := range FamilyMetrics(families, name) {
-		for _, label := range metric.GetLabel() {
-			if label.GetName() == labelName {
-				values[label.GetValue()] = SampleValue(metric)
-			}
+		if value, ok := Labels(metric)[labelName]; ok {
+			values[value] = SampleValue(metric)
 		}
 	}
 	return values
+}
+
+// Series is the series of the families called names, one line each in the
+// text format, name{labels} value, each ending in a newline, in the order of
+// families and without HELP or TYPE lines. A name families lacks gives no
+// line.
+func Series(t testing.TB, families []*dto.MetricFamily, names ...string) string {
+	t.Helper()
+	var series strings.Builder
+	for _, family := range families {
+		if !slices.Contains(names, family.GetName()) {
+			continue
+		}
+		var text strings.Builder
+		if _, err := expfmt.MetricFamilyToText(&text, family); err != nil {
+			t.Fatalf("write %s as text: %v", family.GetName(), err)
+			return ""
+		}
+		for line := range strings.Lines(text.String()) {
+			if !strings.HasPrefix(line, "#") {
+				series.WriteString(line)
+			}
+		}
+	}
+	return series.String()
+}
+
+// Labels is the labels of a series, by name.
+func Labels(metric *dto.Metric) map[string]string {
+	labels := map[string]string{}
+	for _, label := range metric.GetLabel() {
+		labels[label.GetName()] = label.GetValue()
+	}
+	return labels
 }
 
 // SampleValue is the value of a counter or gauge series.

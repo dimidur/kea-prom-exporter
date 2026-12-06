@@ -2,11 +2,9 @@ package ha
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 
 	"github.com/dimidur/kea-prom-exporter/internal/scrape/scrapetest"
-	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 // Tests for identity.go: the labels that identify a relationship's series.
@@ -70,8 +68,8 @@ func TestCollidingIdentitiesStayDistinct(t *testing.T) {
 		name   string
 		status string
 		// The expected kea_dhcp4_ha_partner_last_contact_seconds series, and
-		// the expected kea_dhcp4_ha_local_state_info series.
-		want, wantLocal string
+		// the expected kea_dhcp4_ha_relationship_info series.
+		want, wantInfo string
 	}{
 		{
 			// Both unnamed everywhere.
@@ -93,9 +91,9 @@ kea_dhcp4_ha_partner_last_contact_seconds{peer="",relationship="#1"} 2`,
 			  {"ha-mode":"passive-backup","ha-servers":{"local":{"role":"backup","state":"backup","server-name":"hub"}}},
 			  {"ha-mode":"passive-backup","ha-servers":{"local":{"role":"backup","state":"backup","server-name":"hub"}}}]}`,
 			// No partner half, so no partner_last_contact series exists to
-			// compare; the local-state metric carries the disambiguation.
-			wantLocal: `kea_dhcp4_ha_local_state_info{mode="passive-backup",peer="hub",relationship="hub",role="backup",state="backup"} 1
-kea_dhcp4_ha_local_state_info{mode="passive-backup",peer="hub",relationship="hub#1",role="backup",state="backup"} 1`,
+			// compare; the relationship info carries the disambiguation.
+			wantInfo: `kea_dhcp4_ha_relationship_info{mode="passive-backup",partner_role="",peer="hub",relationship="hub",role="backup"} 1
+kea_dhcp4_ha_relationship_info{mode="passive-backup",partner_role="",peer="hub",relationship="hub#1",role="backup"} 1`,
 		},
 		{
 			// A suffixed identity that collides in turn, which is the only
@@ -135,25 +133,20 @@ kea_dhcp4_ha_partner_last_contact_seconds{peer="0",relationship="0"} 2`,
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
 			collector := emitting(json.RawMessage(testCase.status))
-			partner := "\n# HELP kea_dhcp4_ha_partner_last_contact_seconds Seconds since this peer's last successful heartbeat to the HA partner, or since the HA service started if none has succeeded. Absent until Kea has a state for the partner.\n" +
-				"# TYPE kea_dhcp4_ha_partner_last_contact_seconds gauge\n" + testCase.want + "\n"
-			local := "\n# HELP kea_dhcp4_ha_local_state_info HA state of this peer (info-metric; value always 1; state in label).\n" +
-				"# TYPE kea_dhcp4_ha_local_state_info gauge\n" + testCase.wantLocal + "\n"
 
-			// Act + Assert: the whole set gathers, which a duplicate series
-			// fails, whichever HA metric it is in...
-			scrapetest.Gather(t, collector)
-			// ...and the series land where the comments say they do.
+			// Act: the whole set gathers, the StateSets' series included,
+			// which a duplicate series fails, whichever HA metric it is in...
+			families := scrapetest.Gather(t, collector)
+
+			// Assert: ...and the series land where the comments say they do.
 			if testCase.want != "" {
-				if err := testutil.CollectAndCompare(collector, strings.NewReader(partner),
-					"kea_dhcp4_ha_partner_last_contact_seconds"); err != nil {
-					t.Errorf("colliding identities: %v", err)
+				if got := scrapetest.Series(t, families, "kea_dhcp4_ha_partner_last_contact_seconds"); got != testCase.want+"\n" {
+					t.Errorf("colliding identities:\n%s\nwant:\n%s", got, testCase.want)
 				}
 			}
-			if testCase.wantLocal != "" {
-				if err := testutil.CollectAndCompare(collector, strings.NewReader(local),
-					"kea_dhcp4_ha_local_state_info"); err != nil {
-					t.Errorf("colliding identities (local state): %v", err)
+			if testCase.wantInfo != "" {
+				if got := scrapetest.Series(t, families, "kea_dhcp4_ha_relationship_info"); got != testCase.wantInfo+"\n" {
+					t.Errorf("colliding identities (relationship info):\n%s\nwant:\n%s", got, testCase.wantInfo)
 				}
 			}
 		})

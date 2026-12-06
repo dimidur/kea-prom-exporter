@@ -2,6 +2,8 @@ package scrapetest
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/dimidur/kea-prom-exporter/internal/tbtest"
@@ -73,6 +75,46 @@ func TestReadersSeeEverySeriesOfAFamily(t *testing.T) {
 	}
 }
 
+func TestLabelsAreThoseOfTheSeries(t *testing.T) {
+	// A test reads the labels of a series by name, to check several on one
+	// series.
+
+	// Arrange
+	families := Gather(t, byType())
+
+	// Act
+	var got []map[string]string
+	for metric := range FamilyMetrics(families, "test_total") {
+		got = append(got, Labels(metric))
+	}
+
+	// Assert
+	want := []map[string]string{{"type": "a"}, {"type": "b"}}
+	if !slices.EqualFunc(got, want, maps.Equal) {
+		t.Errorf("Labels = %v, want %v", got, want)
+	}
+}
+
+func TestSeriesAreTheNamedFamiliesWithoutHelpOrType(t *testing.T) {
+	// A test compares the series a scrape sent, as text, without restating
+	// each family's help and type; a family the scrape did not send gives no
+	// line, so the comparison fails on it.
+
+	// Arrange
+	families := Gather(t, byType())
+
+	// Act
+	named, absent := Series(t, families, "test_total"), Series(t, families, "absent_total")
+
+	// Assert
+	if want := "test_total{type=\"a\"} 2\ntest_total{type=\"b\"} 3\n"; named != want {
+		t.Errorf("Series = %q, want %q", named, want)
+	}
+	if absent != "" {
+		t.Errorf("Series of an absent family = %q, want nothing", absent)
+	}
+}
+
 func TestFamilyMetricsStopsWhenTheReaderDoes(t *testing.T) {
 	// A range loop that breaks early must not be fed another series.
 
@@ -93,14 +135,20 @@ func TestFamilyMetricsStopsWhenTheReaderDoes(t *testing.T) {
 }
 
 func TestReadersFailTheTestOnWhatTheyCannotRead(t *testing.T) {
-	// A source a registry refuses, or a scrape that fails, is a failed test,
-	// not an empty result.
+	// A source a registry refuses, a scrape that fails, or a family the text
+	// format cannot write is a failed test, not an empty result.
 	desc := prometheus.NewDesc("test_total", "Test series.", nil, nil)
 	invalid := prometheus.NewInvalidMetric(desc, errors.New("broken"))
+	unwritableName := "broken_total"
+	// A counter family whose series carries no counter value.
+	unwritable := &dto.MetricFamily{Name: &unwritableName, Metric: []*dto.Metric{{}}}
 	readers := map[string]func(testing.TB){
 		"a source registered twice": func(tb testing.TB) { Gather(tb, byType(), byType()) },
 		"a failing scrape": func(tb testing.TB) {
 			Gather(tb, fixedCollector{families: []*prometheus.Desc{desc}, metrics: []prometheus.Metric{invalid}})
+		},
+		"a family the text format cannot write": func(tb testing.TB) {
+			Series(tb, []*dto.MetricFamily{unwritable}, unwritableName)
 		},
 	}
 	for name, read := range readers {

@@ -8,16 +8,22 @@ reports into Prometheus metrics, with HA state as the part that matters most.
 Include:
 
 - your **Kea version** (`kea-dhcp4 -V`, or `version-get` against the control socket)
-- whether the **HA hook** is loaded: HA metrics are skipped entirely when it
-  isn't, which looks identical to "the metrics are missing"
-- the exporter's log output; unmapped statistics are logged once each and are
-  usually the explanation for a metric you expected but didn't get
+- whether the **HA hook** is loaded: without it `kea_dhcp4_ha_enabled` is 0
+  and every other HA metric is absent, which can look like "the metrics are
+  missing"
+- the exporter's log output at `--log-level=debug`, which names, once each,
+  every statistic or `status-get` field the exporter cannot read
+  ([configuration](docs/reference/configuration.md)); that is usually the
+  explanation for a metric you expected but didn't get
 
 `kea_up 0` means at least one control command failed;
 `kea_command_up{command="..."}` says which, and
 `kea_scrape_errors_total{command="..."}` counts them. If the exporter is up but
-a *specific* metric is absent, that's the unmapped-statistic path instead, and
-the log will say so.
+a *specific* metric is absent, either Kea left the value out, which the
+[metrics reference](docs/reference/metrics.md) marks as **absent**, or the
+exporter could not read it: `kea_exporter_unhandled_statistics` or
+`kea_exporter_unhandled_status_fields` always counts that, and the debug log
+says which.
 
 ## Development
 
@@ -198,10 +204,12 @@ have a name ending in `test`: CI refuses a binary that imports one.
 
 ## Things worth knowing before changing the collector
 
-- **A new metric starts with a row** in one of the tables in
-  [`internal/stats/mapping.go`](internal/stats/mapping.go), whose comments
-  list the code it also needs. It also needs an entry in `metricContract` and a
-  row in [docs/reference/metrics.md](docs/reference/metrics.md).
+- **A new metric starts where its value is read:** a statistic with a row in
+  one of the tables in [`internal/stats/mapping.go`](internal/stats/mapping.go),
+  whose comments list the code it also needs; a `status-get` field in
+  [`internal/status`](internal/status), or in [`internal/ha`](internal/ha) for
+  the HA list. Either way it also needs an entry in `metricContract`, with its
+  type, and a row in [docs/reference/metrics.md](docs/reference/metrics.md).
 - **`Collect` can run concurrently.** The Prometheus collector contract allows
   it, even though the server here makes overlapping scrapes share one call.
   Per-collector state must be safe under that: the scrape error counter is

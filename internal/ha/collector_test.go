@@ -3,23 +3,24 @@ package ha
 import (
 	"encoding/json"
 
+	"github.com/dimidur/kea-prom-exporter/internal/scrape/scrapetest"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// The HA reading as a collector, so its tests read it the way a registry
-// does.
+// The HA reading as a prometheus.Collector.
 
-// emitter is the HA reading on its own as a prometheus.Collector, so it is
-// read the way a registry reads it: it describes the HA families and, on
-// every collection, emits what the status-get arguments it holds report. Err
-// is what the last Emit returned.
+// emitter is the HA reading on its own as a prometheus.Collector: it
+// describes the HA families and, on every collection, emits what the
+// status-get arguments it holds report. Err is what the last Emit returned,
+// and Notes what every Emit noted.
 type emitter struct {
 	arguments json.RawMessage
 	Err       error
+	Notes     scrapetest.Notes
 }
 
 // emitting is the HA reading of arguments, the arguments of a status-get
-// reply, which the tests give as a JSON object.
+// reply as a JSON object.
 func emitting(arguments json.RawMessage) *emitter { return &emitter{arguments: arguments} }
 
 // Describe sends the HA families.
@@ -31,5 +32,5 @@ func (e *emitter) Collect(out chan<- prometheus.Metric) {
 	if e.Err = json.Unmarshal(e.arguments, &fields); e.Err != nil {
 		return
 	}
-	e.Err = Emit(out, fields)
+	e.Err = Emit(out, fields, &e.Notes)
 }

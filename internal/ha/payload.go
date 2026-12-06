@@ -5,6 +5,13 @@ package ha
 // One reason to change: the HA hook's response shape, which Kea versions
 // separately from the core statistics.
 
+// The paths of the fields each half's state is read from, without the list's
+// index: one path for the field, whichever relationship it is in.
+const (
+	localStateField   = listKey + ".ha-servers.local.state"
+	partnerStateField = listKey + ".ha-servers.remote.last-state"
+)
+
 // localServer is the local half of a relationship. Kea sets server-name even
 // in the modes where it omits the remote half, which is what makes it a
 // usable fallback.
@@ -36,4 +43,12 @@ type relationship struct {
 		Local  localServer    `json:"local"`
 		Remote *partnerServer `json:"remote"`
 	} `json:"ha-servers"`
+}
+
+// partnerRole is the partner's role, empty when Kea reports no remote half.
+func (r relationship) partnerRole() string {
+	if r.HAServers.Remote == nil {
+		return ""
+	}
+	return r.HAServers.Remote.Role
 }

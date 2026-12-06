@@ -3,6 +3,8 @@ package status_test
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -137,6 +139,30 @@ func TestUnhandledStatusFieldsIsZeroOnTheCaptures(t *testing.T) {
 				t.Errorf("unhandled_status_fields = %v, want 0", got)
 			}
 		})
+	}
+}
+
+func TestAnHAStateTheExporterDoesNotKnowIsCountedWithTheFields(t *testing.T) {
+	// The HA reading notes a state it does not know to the part's count, so
+	// one alert on the count covers the whole of status-get.
+
+	// Arrange
+	logger, logs := scrapetest.CapturingLogger(slog.LevelDebug)
+	arguments := derived(t, func(arguments map[string]any) {
+		keatest.HAServer(t, arguments, "local")["state"] = "future-state"
+	})
+	collector := scrapingWith(logger, arguments)
+
+	// Act
+	families := scrapetest.Gather(t, collector)
+
+	// Assert
+	if got := scrapetest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
+		t.Errorf("unhandled_status_fields = %v, want 1", got)
+	}
+	logged := scrapetest.LoggedKeys(logs.String(), "unhandled status field", "field")
+	if want := []string{"high-availability.ha-servers.local.state=future-state"}; !slices.Equal(logged, want) {
+		t.Errorf("logged %q, want %q", logged, want)
 	}
 }
 

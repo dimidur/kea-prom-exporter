@@ -16,84 +16,101 @@ import (
 // exports. The unit tests and the compatibility check in compat_test.go both
 // hold the exporter to it.
 
-// metricContract is every metric family the exporter exports, with its label
-// names sorted: the exporter's public API.
-var metricContract = map[string][]string{
-	"kea_command_up":                               {"command"},
-	"kea_dhcp4_addresses_assigned":                 {"subnet"},
-	"kea_dhcp4_addresses_capacity":                 {"subnet"},
-	"kea_dhcp4_addresses_declined":                 {"subnet"},
-	"kea_dhcp4_allocation_failures_by_cause_total": {"cause"},
-	"kea_dhcp4_allocation_failures_by_scope_total": {"scope"},
-	"kea_dhcp4_assignments_by_subnet_total":        {"subnet"},
-	"kea_dhcp4_assignments_total":                  {},
-	"kea_dhcp4_config_load_time_seconds":           {},
-	"kea_dhcp4_declined_reclaimed_by_subnet_total": {"subnet"},
-	"kea_dhcp4_declined_reclaimed_total":           {},
-	"kea_dhcp4_ha_communication_interrupted":       {"peer", "relationship"},
-	"kea_dhcp4_ha_enabled":                         {},
-	"kea_dhcp4_ha_local_state_info":                {"mode", "peer", "relationship", "role", "state"},
-	"kea_dhcp4_ha_partner_in_touch":                {"peer", "relationship"},
-	"kea_dhcp4_ha_partner_last_contact_seconds":    {"peer", "relationship"},
-	"kea_dhcp4_ha_partner_state_info":              {"peer", "relationship", "role", "state"},
-	"kea_dhcp4_lease_reuses_total":                 {"subnet"},
-	"kea_dhcp4_leases_reclaimed_by_subnet_total":   {"subnet"},
-	"kea_dhcp4_leases_reclaimed_total":             {},
-	"kea_dhcp4_multi_threading_enabled":            {},
-	"kea_dhcp4_packet_queue_capacity":              {},
-	"kea_dhcp4_packet_queue_length_average":        {"window"},
-	"kea_dhcp4_packets_dropped_by_reason_total":    {"reason"},
-	"kea_dhcp4_packets_dropped_total":              {},
-	"kea_dhcp4_packets_received_total":             {"type"},
-	"kea_dhcp4_packets_sent_total":                 {"type"},
-	"kea_dhcp4_reservation_conflicts_total":        {"subnet"},
-	"kea_dhcp4_service_disabled_by":                {"reason"},
-	"kea_dhcp4_service_enabled":                    {},
-	"kea_dhcp4_sockets_errors":                     {},
-	"kea_dhcp4_sockets_state":                      {"state"},
-	"kea_dhcp4_start_time_seconds":                 {},
-	"kea_dhcp4_thread_pool_size":                   {},
-	"kea_exporter_build_info":                      {"goversion", "revision", "version"},
-	"kea_exporter_unhandled_statistics":            {},
-	"kea_exporter_unhandled_status_fields":         {},
-	"kea_scrape_duration_seconds":                  {},
-	"kea_scrape_errors_total":                      {"command"},
-	"kea_up":                                       {},
+// family is what the contract fixes of a metric family: its type, and its
+// label names, sorted.
+type family struct {
+	kind   dto.MetricType
+	labels []string
+}
+
+// gauge is a gauge family with labels.
+func gauge(labels ...string) family { return family{dto.MetricType_GAUGE, labels} }
+
+// counter is a counter family with labels.
+func counter(labels ...string) family { return family{dto.MetricType_COUNTER, labels} }
+
+// metricContract is every metric family the exporter exports, with its type
+// and label names: the exporter's public API.
+var metricContract = map[string]family{
+	"kea_command_up":                               gauge("command"),
+	"kea_dhcp4_addresses_assigned":                 gauge("subnet"),
+	"kea_dhcp4_addresses_capacity":                 gauge("subnet"),
+	"kea_dhcp4_addresses_declined":                 gauge("subnet"),
+	"kea_dhcp4_allocation_failures_by_cause_total": counter("cause"),
+	"kea_dhcp4_allocation_failures_by_scope_total": counter("scope"),
+	"kea_dhcp4_assignments_by_subnet_total":        counter("subnet"),
+	"kea_dhcp4_assignments_total":                  counter(),
+	"kea_dhcp4_config_load_time_seconds":           gauge(),
+	"kea_dhcp4_declined_reclaimed_by_subnet_total": counter("subnet"),
+	"kea_dhcp4_declined_reclaimed_total":           counter(),
+	"kea_dhcp4_ha_communication_interrupted":       gauge("peer", "relationship"),
+	"kea_dhcp4_ha_enabled":                         gauge(),
+	"kea_dhcp4_ha_local_state":                     gauge("peer", "relationship", "state"),
+	"kea_dhcp4_ha_partner_in_touch":                gauge("peer", "relationship"),
+	"kea_dhcp4_ha_partner_last_contact_seconds":    gauge("peer", "relationship"),
+	"kea_dhcp4_ha_partner_state":                   gauge("peer", "relationship", "state"),
+	"kea_dhcp4_ha_relationship_info":               gauge("mode", "partner_role", "peer", "relationship", "role"),
+	"kea_dhcp4_lease_reuses_total":                 counter("subnet"),
+	"kea_dhcp4_leases_reclaimed_by_subnet_total":   counter("subnet"),
+	"kea_dhcp4_leases_reclaimed_total":             counter(),
+	"kea_dhcp4_multi_threading_enabled":            gauge(),
+	"kea_dhcp4_packet_queue_capacity":              gauge(),
+	"kea_dhcp4_packet_queue_length_average":        gauge("window"),
+	"kea_dhcp4_packets_dropped_by_reason_total":    counter("reason"),
+	"kea_dhcp4_packets_dropped_total":              counter(),
+	"kea_dhcp4_packets_received_total":             counter("type"),
+	"kea_dhcp4_packets_sent_total":                 counter("type"),
+	"kea_dhcp4_reservation_conflicts_total":        counter("subnet"),
+	"kea_dhcp4_service_disabled_by":                gauge("reason"),
+	"kea_dhcp4_service_enabled":                    gauge(),
+	"kea_dhcp4_sockets_errors":                     gauge(),
+	"kea_dhcp4_sockets_state":                      gauge("state"),
+	"kea_dhcp4_start_time_seconds":                 gauge(),
+	"kea_dhcp4_thread_pool_size":                   gauge(),
+	"kea_exporter_build_info":                      gauge("goversion", "revision", "version"),
+	"kea_exporter_unhandled_statistics":            gauge(),
+	"kea_exporter_unhandled_status_fields":         gauge(),
+	"kea_scrape_duration_seconds":                  gauge(),
+	"kea_scrape_errors_total":                      counter("command"),
+	"kea_up":                                       gauge(),
 }
 
 // withoutRelationshipMetrics is contract without the families labelled by HA
 // relationship, which a Kea with no HA hook does not report.
-func withoutRelationshipMetrics(contract map[string][]string) map[string][]string {
+func withoutRelationshipMetrics(contract map[string]family) map[string]family {
 	kept := maps.Clone(contract)
-	maps.DeleteFunc(kept, func(_ string, labels []string) bool {
-		return slices.Contains(labels, "relationship")
+	maps.DeleteFunc(kept, func(_ string, wanted family) bool {
+		return slices.Contains(wanted.labels, "relationship")
 	})
 	return kept
 }
 
 // assertExportsExactly fails the test unless families are exactly the
-// families in want, each with exactly its label names.
-func assertExportsExactly(t *testing.T, families []*dto.MetricFamily, want map[string][]string) {
+// families in want, each of its type and with exactly its label names.
+func assertExportsExactly(t *testing.T, families []*dto.MetricFamily, want map[string]family) {
 	t.Helper()
-	exported := map[string][]string{}
-	for _, family := range families {
+	exported := map[string]family{}
+	for _, gathered := range families {
 		labels := []string{}
-		if len(family.GetMetric()) > 0 {
-			for _, label := range family.GetMetric()[0].GetLabel() {
+		if len(gathered.GetMetric()) > 0 {
+			for _, label := range gathered.GetMetric()[0].GetLabel() {
 				labels = append(labels, label.GetName())
 			}
 		}
 		slices.Sort(labels)
-		exported[family.GetName()] = labels
+		exported[gathered.GetName()] = family{gathered.GetType(), labels}
 	}
-	for name, wantLabels := range want {
+	for name, wanted := range want {
 		got, ok := exported[name]
 		if !ok {
 			t.Errorf("%s was expected but not exported", name)
 			continue
 		}
-		if !slices.Equal(got, wantLabels) {
-			t.Errorf("%s exports labels %v, want %v", name, got, wantLabels)
+		if got.kind != wanted.kind {
+			t.Errorf("%s is a %s, want a %s", name, got.kind, wanted.kind)
+		}
+		if !slices.Equal(got.labels, wanted.labels) {
+			t.Errorf("%s exports labels %v, want %v", name, got.labels, wanted.labels)
 		}
 	}
 	for name := range exported {
@@ -104,12 +121,12 @@ func assertExportsExactly(t *testing.T, families []*dto.MetricFamily, want map[s
 }
 
 func TestExportedMetricSetIsExactlyTheContract(t *testing.T) {
-	// Metric names and label sets are this exporter's public API: renaming or
-	// dropping one breaks dashboards and alerts downstream. The per-family
-	// CollectAndCompare tests each name the families they check, so a metric
-	// added or removed elsewhere fails none of them. This pins the whole set,
-	// so a change to it has to be a deliberate edit here rather than a side
-	// effect noticed after release.
+	// Metric names, types and label sets are this exporter's public API:
+	// renaming or dropping one, or turning a counter into a gauge, breaks
+	// dashboards and alerts downstream. The per-family tests each name the
+	// families they check, so a metric added or removed elsewhere fails none
+	// of them. This pins the whole set, so a change to it has to be a
+	// deliberate edit here rather than a side effect noticed after release.
 
 	// Arrange
 	collector := newCollector(healthyKea(t), scrapetest.Report(scrapetest.QuietLogger))

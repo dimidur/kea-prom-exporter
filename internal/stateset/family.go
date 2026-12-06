@@ -26,10 +26,10 @@ type Family struct {
 }
 
 // NewFamily returns the StateSet family called name, with help, for the
-// state read from field. Its one label is "state".
-func NewFamily(name, help, field string, states []string) Family {
+// state read from field. Its labels are labelNames, then "state".
+func NewFamily(name, help, field string, states []string, labelNames ...string) Family {
 	return Family{
-		desc:   prometheus.NewDesc(name, help, []string{"state"}, nil),
+		desc:   prometheus.NewDesc(name, help, append(slices.Clone(labelNames), "state"), nil),
 		states: slices.Clone(states),
 		field:  field,
 	}
@@ -38,26 +38,26 @@ func NewFamily(name, help, field string, states []string) Family {
 // Desc is the family's descriptor.
 func (f Family) Desc() *prometheus.Desc { return f.desc }
 
-// Emit sends one series per known state, 1 for current and 0 for the rest. A
-// current state the family does not know is one more series at 1, and is
-// noted to unhandled as field=current. An empty current state, Kea's word for
-// one it cannot name, sends nothing.
-func (f Family) Emit(out chan<- prometheus.Metric, current string, unhandled Noter) {
+// Emit sends one series per known state, labelled with labelValues, 1 for
+// current and 0 for the rest. A current state the family does not know is
+// one more series at 1, and is noted to unhandled as field=current. An empty
+// current state sends nothing.
+func (f Family) Emit(out chan<- prometheus.Metric, current string, unhandled Noter, labelValues ...string) {
 	if current == "" {
 		return
 	}
 	if !slices.Contains(f.states, current) {
 		unhandled.Note(f.field + "=" + current)
-		f.send(out, current, 1)
+		f.send(out, current, 1, labelValues)
 	}
 	for _, state := range f.states {
-		f.send(out, state, boolToFloat64(state == current))
+		f.send(out, state, boolToFloat64(state == current), labelValues)
 	}
 }
 
-// send sends the series for state at value.
-func (f Family) send(out chan<- prometheus.Metric, state string, value float64) {
-	out <- prometheus.MustNewConstMetric(f.desc, prometheus.GaugeValue, value, state)
+// send sends the series for state, labelled with labelValues, at value.
+func (f Family) send(out chan<- prometheus.Metric, state string, value float64, labelValues []string) {
+	out <- prometheus.MustNewConstMetric(f.desc, prometheus.GaugeValue, value, slices.Concat(labelValues, []string{state})...)
 }
 
 // boolToFloat64 is 1 when value holds and 0 when it does not.

@@ -1,64 +1,65 @@
 # Metrics
 
-Every metric the exporter exports, with its labels and what it means. How to
-query them without double-counting is in
+Every metric the exporter exports, with its type, its labels and what it
+means. How to query them without double-counting is in
 [Querying the metrics](../how-to/query.md); why they are shaped this way, in
 [the metrics explanation](../explanation/metrics.md).
 
 ## Metric table
 
-| metric | labels | meaning |
-| --- | --- | --- |
-| `kea_dhcp4_addresses_assigned` | `subnet` | leases currently issued; configured subnets only |
-| `kea_dhcp4_addresses_capacity` | `subnet` | pool size |
-| `kea_dhcp4_addresses_declined` | `subnet` | addresses currently declined |
-| `kea_dhcp4_packets_received_total` | `type` | DHCPv4 packets in, by op |
-| `kea_dhcp4_packets_sent_total` | `type` | DHCPv4 packets out, by op |
-| `kea_dhcp4_packets_dropped_total` | *(none)* | inbound packets dropped, **total** |
-| `kea_dhcp4_packets_dropped_by_reason_total` | `reason` | the same drops, by reason; see [Querying the metrics](../how-to/query.md) |
-| `kea_dhcp4_allocation_failures_by_scope_total` | `scope` | server-wide allocation failures, partitioned by lookup scope |
-| `kea_dhcp4_allocation_failures_by_cause_total` | `cause` | the **same** failures, partitioned by cause |
-| `kea_dhcp4_assignments_total` | *(none)* | addresses assigned since Kea started or the statistic was reset: new leases and expired ones taken up again, not renewals; **total** |
-| `kea_dhcp4_assignments_by_subnet_total` | `subnet` | the same assignments, by subnet; reset by a configuration change |
-| `kea_dhcp4_leases_reclaimed_total` | *(none)* | expired leases reclaimed since Kea started or the statistic was reset; **total** |
-| `kea_dhcp4_leases_reclaimed_by_subnet_total` | `subnet` | the same reclaimed leases, by subnet; reset by a configuration change |
-| `kea_dhcp4_declined_reclaimed_total` | *(none)* | declined addresses returned to the pool after probation, each also counted in `kea_dhcp4_leases_reclaimed_total`; **total** |
-| `kea_dhcp4_declined_reclaimed_by_subnet_total` | `subnet` | the same returned addresses, by subnet; reset by a configuration change |
-| `kea_dhcp4_lease_reuses_total` | `subnet` | requests and offers answered from the client's existing lease without writing it (lease caching) |
-| `kea_dhcp4_reservation_conflicts_total` | `subnet` | times a client's reserved address was held by another client's lease, by the subnet of that lease |
-| `kea_dhcp4_sockets_state` | `state` | state of the DHCP sockets, all of them together, `ready`, `retrying` or `failed`: 1 for the current one, 0 for the others; a state Kea adds later is one more series; **absent when Kea leaves it out** |
-| `kea_dhcp4_sockets_errors` | *(none)* | errors Kea reports across the DHCP sockets; 0 when they are ready; **absent when Kea leaves the sockets out** |
-| `kea_dhcp4_service_enabled` | *(none)* | 1 when the DHCP service is enabled, 0 when Kea holds it disabled; **absent when Kea leaves it out** |
-| `kea_dhcp4_service_disabled_by` | `reason` | 1 for each reason holding the service disabled, else 0: `user`, `local-command`, `remote-command`, `db-connection`; **absent when Kea leaves it out** |
-| `kea_dhcp4_start_time_seconds` | *(none)* | when the daemon started, as a Unix timestamp; **absent until Kea knows it** |
-| `kea_dhcp4_config_load_time_seconds` | *(none)* | when the daemon last committed a configuration, as a Unix timestamp; **absent until Kea knows it** |
-| `kea_dhcp4_multi_threading_enabled` | *(none)* | 1 when the daemon runs multi-threaded, else 0; **absent when Kea leaves it out** |
-| `kea_dhcp4_thread_pool_size` | *(none)* | threads in the packet-processing pool; **absent when single-threaded** |
-| `kea_dhcp4_packet_queue_capacity` | *(none)* | packets the queue holds before it drops the oldest, `0` meaning unlimited; **absent when single-threaded** |
-| `kea_dhcp4_packet_queue_length_average` | `window` | a decaying average of the queue's length over roughly the last `10`, `100` or `1000` packets; **absent when single-threaded** |
-| `kea_dhcp4_ha_enabled` | *(none)* | 1 when Kea reports an HA relationship, 0 when the hook is not loaded |
-| `kea_dhcp4_ha_local_state_info` | `relationship`, `peer`, `state`, `role`, `mode` | HA state of this peer |
-| `kea_dhcp4_ha_partner_state_info` | `relationship`, `peer`, `state`, `role` | HA state of the partner; **absent until in touch** |
-| `kea_dhcp4_ha_partner_in_touch` | `relationship`, `peer` | 1 once Kea has a state for the partner, including `unavailable` |
-| `kea_dhcp4_ha_partner_last_contact_seconds` | `relationship`, `peer` | seconds since the last successful heartbeat to the partner; **absent until in touch** |
-| `kea_dhcp4_ha_communication_interrupted` | `relationship`, `peer` | 1 when HA communication is broken |
-| `kea_up` | *(none)* | 1 only when **every** control command succeeded |
-| `kea_command_up` | `command` | 1 when that specific command succeeded |
-| `kea_scrape_errors_total` | `command` | cumulative failures, per command |
-| `kea_scrape_duration_seconds` | *(none)* | time spent collecting from Kea, emitted even when the scrape failed |
-| `kea_exporter_unhandled_statistics` | *(none)* | count of Kea statistics with no mapping here, or whose value is not a number |
-| `kea_exporter_unhandled_status_fields` | *(none)* | count of `status-get` fields, or states in them, this exporter cannot read: a state it does not know, or a value of the wrong type or shape |
-| `kea_exporter_build_info` | `version`, `revision`, `goversion` | build identity (value always 1) |
+| metric | type | labels | meaning |
+| --- | --- | --- | --- |
+| `kea_dhcp4_addresses_assigned` | gauge | `subnet` | leases currently issued; configured subnets only |
+| `kea_dhcp4_addresses_capacity` | gauge | `subnet` | pool size |
+| `kea_dhcp4_addresses_declined` | gauge | `subnet` | addresses currently declined |
+| `kea_dhcp4_packets_received_total` | counter | `type` | DHCPv4 packets in, by op |
+| `kea_dhcp4_packets_sent_total` | counter | `type` | DHCPv4 packets out, by op |
+| `kea_dhcp4_packets_dropped_total` | counter | *(none)* | inbound packets dropped, **total** |
+| `kea_dhcp4_packets_dropped_by_reason_total` | counter | `reason` | the same drops, by reason; see [Querying the metrics](../how-to/query.md) |
+| `kea_dhcp4_allocation_failures_by_scope_total` | counter | `scope` | server-wide allocation failures, partitioned by lookup scope |
+| `kea_dhcp4_allocation_failures_by_cause_total` | counter | `cause` | the **same** failures, partitioned by cause |
+| `kea_dhcp4_assignments_total` | counter | *(none)* | addresses assigned since Kea started or the statistic was reset: new leases and expired ones taken up again, not renewals; **total** |
+| `kea_dhcp4_assignments_by_subnet_total` | counter | `subnet` | the same assignments, by subnet; reset by a configuration change |
+| `kea_dhcp4_leases_reclaimed_total` | counter | *(none)* | expired leases reclaimed since Kea started or the statistic was reset; **total** |
+| `kea_dhcp4_leases_reclaimed_by_subnet_total` | counter | `subnet` | the same reclaimed leases, by subnet; reset by a configuration change |
+| `kea_dhcp4_declined_reclaimed_total` | counter | *(none)* | declined addresses returned to the pool after probation, each also counted in `kea_dhcp4_leases_reclaimed_total`; **total** |
+| `kea_dhcp4_declined_reclaimed_by_subnet_total` | counter | `subnet` | the same returned addresses, by subnet; reset by a configuration change |
+| `kea_dhcp4_lease_reuses_total` | counter | `subnet` | requests and offers answered from the client's existing lease without writing it (lease caching) |
+| `kea_dhcp4_reservation_conflicts_total` | counter | `subnet` | times a client's reserved address was held by another client's lease, by the subnet of that lease |
+| `kea_dhcp4_sockets_state` | gauge | `state` | state of the DHCP sockets, all of them together, `ready`, `retrying` or `failed`: 1 for the current one, 0 for the others; a state Kea adds later is one more series; **absent when Kea leaves it out** |
+| `kea_dhcp4_sockets_errors` | gauge | *(none)* | errors Kea reports across the DHCP sockets; 0 when they are ready; **absent when Kea leaves the sockets out** |
+| `kea_dhcp4_service_enabled` | gauge | *(none)* | 1 when the DHCP service is enabled, 0 when Kea holds it disabled; **absent when Kea leaves it out** |
+| `kea_dhcp4_service_disabled_by` | gauge | `reason` | 1 for each reason holding the service disabled, else 0: `user`, `local-command`, `remote-command`, `db-connection`; **absent when Kea leaves it out** |
+| `kea_dhcp4_start_time_seconds` | gauge | *(none)* | when the daemon started, as a Unix timestamp; **absent until Kea knows it** |
+| `kea_dhcp4_config_load_time_seconds` | gauge | *(none)* | when the daemon last committed a configuration, as a Unix timestamp; **absent until Kea knows it** |
+| `kea_dhcp4_multi_threading_enabled` | gauge | *(none)* | 1 when the daemon runs multi-threaded, else 0; **absent when Kea leaves it out** |
+| `kea_dhcp4_thread_pool_size` | gauge | *(none)* | threads in the packet-processing pool; **absent when single-threaded** |
+| `kea_dhcp4_packet_queue_capacity` | gauge | *(none)* | packets the queue holds before it drops the oldest, `0` meaning unlimited; **absent when single-threaded** |
+| `kea_dhcp4_packet_queue_length_average` | gauge | `window` | a decaying average of the queue's length over roughly the last `10`, `100` or `1000` packets; **absent when single-threaded** |
+| `kea_dhcp4_ha_enabled` | gauge | *(none)* | 1 when Kea reports an HA relationship, 0 when the hook is not loaded |
+| `kea_dhcp4_ha_local_state` | gauge | `relationship`, `peer`, `state` | HA state of this peer: 1 for the current one, 0 for the others; a state Kea adds later is one more series; **absent when Kea reports an empty state** |
+| `kea_dhcp4_ha_partner_state` | gauge | `relationship`, `peer`, `state` | HA state of the partner as this peer last recorded it, the same way; **absent until in touch** |
+| `kea_dhcp4_ha_relationship_info` | gauge | `relationship`, `peer`, `mode`, `role`, `partner_role` | the relationship's mode, this peer's role and the partner's, `partner_role` empty without a partner (value always 1) |
+| `kea_dhcp4_ha_partner_in_touch` | gauge | `relationship`, `peer` | 1 once Kea has a state for the partner, including `unavailable` |
+| `kea_dhcp4_ha_partner_last_contact_seconds` | gauge | `relationship`, `peer` | seconds since the last successful heartbeat to the partner; **absent until in touch** |
+| `kea_dhcp4_ha_communication_interrupted` | gauge | `relationship`, `peer` | 1 when HA communication is broken |
+| `kea_up` | gauge | *(none)* | 1 only when **every** control command succeeded |
+| `kea_command_up` | gauge | `command` | 1 when that specific command succeeded |
+| `kea_scrape_errors_total` | counter | `command` | cumulative failures, per command |
+| `kea_scrape_duration_seconds` | gauge | *(none)* | time spent collecting from Kea, emitted even when the scrape failed |
+| `kea_exporter_unhandled_statistics` | gauge | *(none)* | count of Kea statistics with no mapping here, or whose value is not a number |
+| `kea_exporter_unhandled_status_fields` | gauge | *(none)* | count of `status-get` fields, or states in them, this exporter cannot read: a state it does not know, or a value of the wrong type or shape |
+| `kea_exporter_build_info` | gauge | `version`, `revision`, `goversion` | build identity (value always 1) |
 
 ## HA
 
 Every HA metric except `kea_dhcp4_ha_enabled` carries the labels
-`relationship` and `peer`, and a daemon with several relationships emits one
-series per relationship. `kea_dhcp4_ha_enabled` stays unlabelled: it describes
-the daemon, not a relationship.
+`relationship` and `peer`, and a daemon with several relationships emits each
+relationship's series under its own labels. `kea_dhcp4_ha_enabled` stays
+unlabelled: it describes the daemon, not a relationship.
 
 `kea_dhcp4_ha_partner_last_contact_seconds` and
-`kea_dhcp4_ha_partner_state_info` are deliberately **absent** until Kea has a
+`kea_dhcp4_ha_partner_state` are deliberately **absent** until Kea has a
 state for the partner, rather than 0 and an empty state. Pair them with
 `kea_dhcp4_ha_partner_in_touch`, which is 1 from then on, until Kea's HA
 service restarts.
