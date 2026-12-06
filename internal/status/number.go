@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 
 	"github.com/dimidur/kea-prom-exporter/internal/field"
-	"github.com/dimidur/kea-prom-exporter/internal/scrape"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -25,7 +24,7 @@ func asReported(number float64) float64 { return number }
 
 // emitNumber sends the number in source's field of arguments as source's
 // family. A number Kea leaves out sends nothing.
-func emitNumber(out chan<- prometheus.Metric, arguments map[string]json.RawMessage, source numberField, unhandled *scrape.UnhandledKeys) {
+func emitNumber(out chan<- prometheus.Metric, arguments map[string]json.RawMessage, source numberField, unhandled noter) {
 	if number, ok := field.Read[float64](arguments[source.name], source.name, unhandled); ok {
 		out <- prometheus.MustNewConstMetric(source.family, prometheus.GaugeValue, source.value(number))
 	}

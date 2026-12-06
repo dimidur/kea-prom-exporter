@@ -34,15 +34,7 @@ type part struct {
 // NewPart returns the status-get part of a scrape, logging each field it
 // cannot read to log, once, and reading the time from now.
 func NewPart(log *slog.Logger, now func() time.Time) scrape.Part {
-	return part{
-		unhandled: &scrape.UnhandledKeys{
-			Gauge:     unhandledFields,
-			Log:       log,
-			Message:   "unhandled status field; extend the status-get reading to handle it",
-			Attribute: "field",
-		},
-		now: now,
-	}
+	return part{unhandled: newUnhandled(log), now: now}
 }
 
 // Command is the control command this part sends.

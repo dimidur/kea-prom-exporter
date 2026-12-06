@@ -86,14 +86,14 @@ func (c *Collector) Collect(out chan<- prometheus.Metric) {
 	// kea_up is 0 if ANY command failed. Reporting 1 while part of the metric
 	// set is silently missing is worse than reporting down: an alert on
 	// kea_up == 0 would never see a partly broken scrape.
-	upValue := 1.0
+	allUp := true
 	for i, health := range c.parts {
 		if errs[i] != nil {
 			c.report.Log.Error("control command failed", "command", health.part.Command(), "err", errs[i])
-			upValue = 0
+			allUp = false
 		}
 	}
-	out <- prometheus.MustNewConstMetric(up, prometheus.GaugeValue, upValue)
+	out <- prometheus.MustNewConstMetric(up, prometheus.GaugeValue, boolToFloat64(allUp))
 
 	// Per-command health and error counters, so which command failed is
 	// visible without reading logs.
@@ -110,13 +110,19 @@ func (c *Collector) Collect(out chan<- prometheus.Metric) {
 // emitCommandHealth sends kea_command_up and kea_scrape_errors_total for the
 // command of health's part, counting err, if any, as one more failure.
 func emitCommandHealth(out chan<- prometheus.Metric, health *partHealth, err error) {
-	value := 1.0
 	count := health.failures.Load()
 	if err != nil {
-		value = 0
 		count = health.failures.Add(1)
 	}
 	name := health.part.Command()
-	out <- prometheus.MustNewConstMetric(commandUp, prometheus.GaugeValue, value, name)
+	out <- prometheus.MustNewConstMetric(commandUp, prometheus.GaugeValue, boolToFloat64(err == nil), name)
 	out <- prometheus.MustNewConstMetric(scrapeErrors, prometheus.CounterValue, float64(count), name)
+}
+
+// boolToFloat64 is 1 when value holds and 0 when it does not.
+func boolToFloat64(value bool) float64 {
+	if value {
+		return 1
+	}
+	return 0
 }

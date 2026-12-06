@@ -12,11 +12,7 @@ import "github.com/prometheus/client_golang/prometheus"
 func emitReported(out chan<- prometheus.Metric, relationships []relationship) {
 	// An absent HA hook and a failed status-get would both show up as missing
 	// HA metrics. An explicit 0 distinguishes them without reading logs.
-	if len(relationships) == 0 {
-		out <- prometheus.MustNewConstMetric(enabled, prometheus.GaugeValue, 0)
-		return
-	}
-	out <- prometheus.MustNewConstMetric(enabled, prometheus.GaugeValue, 1)
+	out <- prometheus.MustNewConstMetric(enabled, prometheus.GaugeValue, boolToFloat64(len(relationships) > 0))
 
 	ids := identities(relationships)
 	for i, entry := range relationships {
@@ -47,14 +43,12 @@ func emitPartner(out chan<- prometheus.Metric, partner *partnerServer, id identi
 	// The age is emitted only once the partner is in touch, alongside an
 	// explicit in-touch signal (docs/explanation/metrics.md, "Partner metrics
 	// before Kea has a partner state").
-	inTouch := 0.0
 	if partner.InTouch {
-		inTouch = 1
 		out <- prometheus.MustNewConstMetric(
 			partnerLastContact, prometheus.GaugeValue, partner.Age, id.relationship, id.peer)
 	}
 	out <- prometheus.MustNewConstMetric(
-		partnerInTouch, prometheus.GaugeValue, inTouch, id.relationship, id.peer)
+		partnerInTouch, prometheus.GaugeValue, boolToFloat64(partner.InTouch), id.relationship, id.peer)
 
 	// The state is emitted only once it is not empty; this gate and the one
 	// on in-touch above are the same condition (docs/explanation/metrics.md,
@@ -65,10 +59,14 @@ func emitPartner(out chan<- prometheus.Metric, partner *partnerServer, id identi
 			id.relationship, id.peer, partner.LastState, partner.Role)
 	}
 
-	interrupted := 0.0
-	if partner.CommunicationInterrupted {
-		interrupted = 1
+	out <- prometheus.MustNewConstMetric(communicationInterrupted, prometheus.GaugeValue,
+		boolToFloat64(partner.CommunicationInterrupted), id.relationship, id.peer)
+}
+
+// boolToFloat64 is 1 when value holds and 0 when it does not.
+func boolToFloat64(value bool) float64 {
+	if value {
+		return 1
 	}
-	out <- prometheus.MustNewConstMetric(
-		communicationInterrupted, prometheus.GaugeValue, interrupted, id.relationship, id.peer)
+	return 0
 }

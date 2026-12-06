@@ -1,7 +1,9 @@
 package status_test
 
 import (
+	"log/slog"
 	"maps"
+	"slices"
 	"testing"
 
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
@@ -75,11 +77,14 @@ func TestEachDisableReasonIsReported(t *testing.T) {
 }
 
 func TestAMalformedPartOfTheServiceStateCostsOnlyItsSeries(t *testing.T) {
-	// A part of dhcp-state of the wrong type is left out and counted; the
-	// rest of dhcp-state is still read.
+	// A part of dhcp-state of the wrong type is left out and counted, under
+	// its path within dhcp-state; the rest of dhcp-state is still read. A Kea
+	// that changes one key then costs only that key's series, and the log
+	// names the key itself rather than all of dhcp-state.
 
 	// Arrange
-	collector := scraping(derived(t, func(arguments map[string]any) {
+	logger, logs := scrapetest.CapturingLogger(slog.LevelDebug)
+	collector := scrapingWith(logger, derived(t, func(arguments map[string]any) {
 		within(arguments, "dhcp-state")["disabled-by-user"] = "no"
 	}))
 
@@ -97,11 +102,17 @@ func TestAMalformedPartOfTheServiceStateCostsOnlyItsSeries(t *testing.T) {
 	if got := scrapetest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
 		t.Errorf("unhandled_status_fields = %v, want 1", got)
 	}
+	logged := scrapetest.LoggedKeys(logs.String(), "unhandled status field", "field")
+	if want := []string{"dhcp-state.disabled-by-user"}; !slices.Equal(logged, want) {
+		t.Errorf("logged %q, want %q", logged, want)
+	}
 }
 
 func TestAServiceStateKeaDoesNotReportOrCannotBeReadExportsNothing(t *testing.T) {
 	// Absent is left out, not reported as enabled or disabled; a dhcp-state
-	// that is not an object is left out too, and counted.
+	// that is not an object is left out too, and counted. Either guess would
+	// tell whoever is paged that the service is up or down when Kea said
+	// neither.
 	tests := []struct {
 		name          string
 		edit          func(arguments map[string]any)

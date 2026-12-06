@@ -51,15 +51,19 @@ func (f Family) Emit(out chan<- prometheus.Metric, current string, unhandled Not
 		f.send(out, current, 1)
 	}
 	for _, state := range f.states {
-		value := 0.0
-		if state == current {
-			value = 1
-		}
-		f.send(out, state, value)
+		f.send(out, state, boolToFloat64(state == current))
 	}
 }
 
 // send sends the series for state at value.
 func (f Family) send(out chan<- prometheus.Metric, state string, value float64) {
 	out <- prometheus.MustNewConstMetric(f.desc, prometheus.GaugeValue, value, state)
+}
+
+// boolToFloat64 is 1 when value holds and 0 when it does not.
+func boolToFloat64(value bool) float64 {
+	if value {
+		return 1
+	}
+	return 0
 }

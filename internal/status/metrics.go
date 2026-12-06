@@ -1,10 +1,10 @@
 package status
 
-// The metric families status-get's own fields are exported as, the fields of
-// the reply each is read from, and the count of fields the part cannot read.
+// The metric families status-get's own fields are exported as, and the count
+// of fields the part cannot read.
 //
 // One reason to change: what the exporter calls the daemon's health metrics,
-// how it describes them, or which field of Kea's reply feeds them.
+// or how it describes them.
 
 import (
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
@@ -13,37 +13,10 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// The fields of status-get the daemon's health is read from. A field the part
-// cannot read is noted under its path (path).
-const (
-	socketsField        = "sockets"
-	socketsStatusKey    = "status"
-	socketsErrorsKey    = "errors"
-	serviceField        = "dhcp-state"
-	globallyDisabledKey = "globally-disabled"
-	disabledByUserKey   = "disabled-by-user"
-	disabledByLocalKey  = "disabled-by-local-command"
-	disabledByRemoteKey = "disabled-by-remote-command"
-	disabledByDBKey     = "disabled-by-db-connection"
-	uptimeField         = "uptime"
-	reloadField         = "reload"
-	multiThreadingField = "multi-threading-enabled"
-	threadPoolField     = "thread-pool-size"
-	queueSizeField      = "packet-queue-size"
-	queueStatsField     = "packet-queue-statistics"
-)
-
-// path is the name a key of field is noted under.
-func path(field, key string) string { return field + "." + key }
-
-// socketStates are the states Kea reports for the daemon's DHCP sockets, all
-// of them together.
-var socketStates = []string{"ready", "retrying", "failed"}
-
 var (
 	socketsState = stateset.NewFamily(kea.ServiceNamespace+"_sockets_state",
 		"State of the daemon's DHCP sockets, all of them together: 1 for the current state, 0 for the others.",
-		path(socketsField, socketsStatusKey), socketStates)
+		path(socketsField, socketsStatusKey), knownSocketStates)
 	socketsErrors = prometheus.NewDesc(kea.ServiceNamespace+"_sockets_errors",
 		"Number of errors Kea reports across the daemon's DHCP sockets; 0 when they are ready.", nil, nil)
 	serviceEnabled = prometheus.NewDesc(kea.ServiceNamespace+"_service_enabled",

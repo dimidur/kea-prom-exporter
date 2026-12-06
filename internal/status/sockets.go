@@ -9,9 +9,19 @@ import (
 	"encoding/json"
 
 	"github.com/dimidur/kea-prom-exporter/internal/field"
-	"github.com/dimidur/kea-prom-exporter/internal/scrape"
 	"github.com/prometheus/client_golang/prometheus"
 )
+
+// The sockets field, and the keys of it the sockets are read from.
+const (
+	socketsField     = "sockets"
+	socketsStatusKey = "status"
+	socketsErrorsKey = "errors"
+)
+
+// knownSocketStates are the states Kea reports for the daemon's DHCP
+// sockets, all of them together.
+var knownSocketStates = []string{"ready", "retrying", "failed"}
 
 // emitSockets sends the sockets' state and error count from the sockets field
 // of arguments: one status for all of the daemon's sockets, and the errors
@@ -20,7 +30,7 @@ import (
 // Absent sockets send nothing. The error count is the number of errors, not
 // their text, which is free-form and stays in Kea's log
 // (docs/explanation/metrics.md, "Socket and service health").
-func emitSockets(out chan<- prometheus.Metric, arguments map[string]json.RawMessage, unhandled *scrape.UnhandledKeys) {
+func emitSockets(out chan<- prometheus.Metric, arguments map[string]json.RawMessage, unhandled noter) {
 	sockets, ok := field.Read[map[string]json.RawMessage](arguments[socketsField], socketsField, unhandled)
 	if !ok {
 		return
