@@ -22,8 +22,9 @@ script="${BATS_TEST_DIRNAME:?}/../create-release.sh"
 	assert_logged release-calls "release view v0.5.0 --repo owner/repo"
 }
 
-# One classification and the release gh is asked to create for it.
-create_case() {
+# Checks that a release classified stable=$1 highest=$2 is created with the
+# flags $3.
+assert_release_created() {
 	echo "# create-release stable=$1 highest=$2"
 	# Arrange
 	fresh
@@ -40,13 +41,13 @@ create_case() {
 	# Latest is stated either way, since gh would otherwise choose by date
 	# and could pick a patch to an older line; a prerelease is marked so it
 	# never takes Latest; --verify-tag stops gh creating a missing tag.
-	create_case true true --latest=true
-	create_case true false --latest=false
-	create_case false false "--latest=false --prerelease"
+	assert_release_created true true --latest=true
+	assert_release_created true false --latest=false
+	assert_release_created false false "--latest=false --prerelease"
 }
 
-# One malformed call.
-create_usage_case() {
+# Checks that a call with these malformed arguments is a usage error.
+assert_create_usage_error() {
 	echo "# create-release [$*]"
 	# Arrange
 	fresh
@@ -62,10 +63,10 @@ create_usage_case() {
 @test "create-release: usage errors" {
 	# The flags are built from the two answers, so anything but true or false
 	# would reach gh as a malformed --latest.
-	create_usage_case v0.5.0 true
-	create_usage_case v0.5.0 yes true
-	create_usage_case v0.5.0 true 1
-	create_usage_case v0.5.0 true true extra
+	assert_create_usage_error v0.5.0 true
+	assert_create_usage_error v0.5.0 yes true
+	assert_create_usage_error v0.5.0 true 1
+	assert_create_usage_error v0.5.0 true true extra
 }
 
 @test "create-release: fails without GITHUB_REPOSITORY" {

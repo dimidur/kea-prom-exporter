@@ -75,7 +75,8 @@ func shutdownGrace(slowestScrape time.Duration) time.Duration {
 	return slowestScrape + time.Second
 }
 
-// httpServer is what serveUntilSignal needs from the server.
+// httpServer serves until shut down, and shuts down within a context's
+// deadline.
 type httpServer interface {
 	Serve() error
 	Shutdown(ctx context.Context) error

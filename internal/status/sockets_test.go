@@ -4,8 +4,8 @@ import (
 	"maps"
 	"testing"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
-	"github.com/dimidur/kea-prom-exporter/internal/scrape/scrapetest"
 )
 
 // Tests for sockets.go: the state of the daemon's DHCP sockets.
@@ -16,20 +16,20 @@ func TestHealthyCapturesReportReadySockets(t *testing.T) {
 	for _, name := range statusCaptures {
 		t.Run(name, func(t *testing.T) {
 			// Arrange
-			collector := scraping(keatest.Arguments(t, name))
+			collector := collectorOf(keatest.Arguments(t, name))
 
 			// Act
-			families := scrapetest.Gather(t, collector)
+			families := collecttest.Gather(t, collector)
 
 			// Assert
 			want := map[string]float64{"ready": 1, "retrying": 0, "failed": 0}
-			if got := scrapetest.ValuesByLabel(families, "kea_dhcp4_sockets_state", "state"); !maps.Equal(got, want) {
+			if got := collecttest.ValuesByLabel(families, "kea_dhcp4_sockets_state", "state"); !maps.Equal(got, want) {
 				t.Errorf("sockets_state = %v, want %v", got, want)
 			}
-			if got := scrapetest.FamilySize(families, "kea_dhcp4_sockets_errors"); got != 1 {
+			if got := collecttest.FamilySize(families, "kea_dhcp4_sockets_errors"); got != 1 {
 				t.Errorf("%d sockets_errors series, want 1", got)
 			}
-			if got := scrapetest.SumOf(families, "kea_dhcp4_sockets_errors"); got != 0 {
+			if got := collecttest.SumOf(families, "kea_dhcp4_sockets_errors"); got != 0 {
 				t.Errorf("sockets_errors = %v, want 0", got)
 			}
 		})
@@ -50,21 +50,21 @@ func TestSocketStateAndErrorsAreReported(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.state, func(t *testing.T) {
 			// Arrange
-			collector := scraping(derived(t, func(arguments map[string]any) {
-				sockets := within(arguments, "sockets")
+			collector := collectorOf(derived(t, func(arguments map[string]any) {
+				sockets := objectAt(arguments, "sockets")
 				sockets["status"] = testCase.state
 				sockets["errors"] = testCase.errors
 			}))
 
 			// Act
-			families := scrapetest.Gather(t, collector)
+			families := collecttest.Gather(t, collector)
 
 			// Assert
-			states := scrapetest.ValuesByLabel(families, "kea_dhcp4_sockets_state", "state")
-			if states[testCase.state] != 1 || scrapetest.SumOf(families, "kea_dhcp4_sockets_state") != 1 {
+			states := collecttest.ValuesByLabel(families, "kea_dhcp4_sockets_state", "state")
+			if states[testCase.state] != 1 || collecttest.SumOf(families, "kea_dhcp4_sockets_state") != 1 {
 				t.Errorf("sockets_state = %v, want only %s at 1", states, testCase.state)
 			}
-			if got := scrapetest.SumOf(families, "kea_dhcp4_sockets_errors"); got != testCase.wantErrors {
+			if got := collecttest.SumOf(families, "kea_dhcp4_sockets_errors"); got != testCase.wantErrors {
 				t.Errorf("sockets_errors = %v, want %v", got, testCase.wantErrors)
 			}
 		})
@@ -76,19 +76,19 @@ func TestAnUnknownSocketStateIsAnExtraSeries(t *testing.T) {
 	// counted as unhandled, so it shows up rather than vanishing.
 
 	// Arrange
-	collector := scraping(derived(t, func(arguments map[string]any) {
-		within(arguments, "sockets")["status"] = "draining"
+	collector := collectorOf(derived(t, func(arguments map[string]any) {
+		objectAt(arguments, "sockets")["status"] = "draining"
 	}))
 
 	// Act
-	families := scrapetest.Gather(t, collector)
+	families := collecttest.Gather(t, collector)
 
 	// Assert
 	want := map[string]float64{"ready": 0, "retrying": 0, "failed": 0, "draining": 1}
-	if got := scrapetest.ValuesByLabel(families, "kea_dhcp4_sockets_state", "state"); !maps.Equal(got, want) {
+	if got := collecttest.ValuesByLabel(families, "kea_dhcp4_sockets_state", "state"); !maps.Equal(got, want) {
 		t.Errorf("sockets_state = %v, want %v", got, want)
 	}
-	if got := scrapetest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
+	if got := collecttest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
 		t.Errorf("unhandled_status_fields = %v, want 1", got)
 	}
 }
@@ -108,33 +108,33 @@ func TestUnreadableSocketsCostOnlyTheSeriesTheyFeed(t *testing.T) {
 		{"absent", func(arguments map[string]any) { delete(arguments, "sockets") }, 0, 0, 0},
 		{"not an object", func(arguments map[string]any) { arguments["sockets"] = "x" }, 0, 0, 1},
 		{"a status of the wrong type", func(arguments map[string]any) {
-			within(arguments, "sockets")["status"] = 1
+			objectAt(arguments, "sockets")["status"] = 1
 		}, 0, 1, 1},
 		{"errors of the wrong type", func(arguments map[string]any) {
-			sockets := within(arguments, "sockets")
+			sockets := objectAt(arguments, "sockets")
 			sockets["status"] = "failed"
 			sockets["errors"] = "x"
 		}, 3, 0, 1},
 		{"null errors", func(arguments map[string]any) {
-			within(arguments, "sockets")["errors"] = nil
+			objectAt(arguments, "sockets")["errors"] = nil
 		}, 3, 1, 0},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			collector := scraping(derived(t, testCase.edit))
+			collector := collectorOf(derived(t, testCase.edit))
 
 			// Act
-			families := scrapetest.Gather(t, collector)
+			families := collecttest.Gather(t, collector)
 
 			// Assert
-			if got := scrapetest.FamilySize(families, "kea_dhcp4_sockets_state"); got != testCase.wantStates {
+			if got := collecttest.FamilySize(families, "kea_dhcp4_sockets_state"); got != testCase.wantStates {
 				t.Errorf("%d sockets_state series, want %d", got, testCase.wantStates)
 			}
-			if got := scrapetest.FamilySize(families, "kea_dhcp4_sockets_errors"); got != testCase.wantErrors {
+			if got := collecttest.FamilySize(families, "kea_dhcp4_sockets_errors"); got != testCase.wantErrors {
 				t.Errorf("%d sockets_errors series, want %d", got, testCase.wantErrors)
 			}
-			if got := scrapetest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != testCase.wantUnhandled {
+			if got := collecttest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != testCase.wantUnhandled {
 				t.Errorf("unhandled_status_fields = %v, want %v", got, testCase.wantUnhandled)
 			}
 		})

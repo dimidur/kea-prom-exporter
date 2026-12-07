@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
-	"github.com/dimidur/kea-prom-exporter/internal/scrape/scrapetest"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 )
@@ -129,10 +129,10 @@ func TestExportedMetricSetIsExactlyTheContract(t *testing.T) {
 	// deliberate edit here rather than a side effect noticed after release.
 
 	// Arrange
-	collector := newCollector(healthyKea(t), scrapetest.Report(scrapetest.QuietLogger))
+	collector := newCollector(healthyKea(t), collecttest.QuietLogger, collecttest.Stopped)
 
 	// Act
-	families := scrapetest.Gather(t, collector, buildInfoGauge(testBuild))
+	families := collecttest.Gather(t, collector, buildInfoGauge(testBuild))
 
 	// Assert
 	assertExportsExactly(t, families, metricContract)
@@ -148,24 +148,24 @@ func TestKeaWithoutHAExportsTheContractWithoutRelationshipMetrics(t *testing.T) 
 	// Arrange
 	kea := healthyKea(t)
 	kea.Replies["status-get"] = keatest.Arguments(t, keatest.StatusGetNoHA)
-	collector := newCollector(kea, scrapetest.Report(scrapetest.QuietLogger))
+	collector := newCollector(kea, collecttest.QuietLogger, collecttest.Stopped)
 
 	// Act
-	families := scrapetest.Gather(t, collector, buildInfoGauge(testBuild))
+	families := collecttest.Gather(t, collector, buildInfoGauge(testBuild))
 
 	// Assert
 	assertExportsExactly(t, families, withoutRelationshipMetrics(metricContract))
 }
 
 func TestDescribeSendsEveryFamilyOfTheContractOnce(t *testing.T) {
-	// A family is described by the part or the collector that exports it, so
+	// A family is described by the scraper or collector that exports it, so
 	// one left out would be emitted but never described, and one described by
 	// two would fail registration. The pedantic registry that Gather uses
 	// rejects a family emitted without being described; this pins the other
-	// direction, against the contract rather than against each part.
+	// direction, against the contract rather than against each scraper.
 
 	// Arrange
-	sources := []prometheus.Collector{newCollector(nil, scrapetest.Report(scrapetest.QuietLogger)), buildInfoGauge(testBuild)}
+	sources := []prometheus.Collector{newCollector(nil, collecttest.QuietLogger, collecttest.Stopped), buildInfoGauge(testBuild)}
 	fqName := regexp.MustCompile(`fqName: "([^"]+)"`)
 
 	// Act

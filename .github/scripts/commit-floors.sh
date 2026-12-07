@@ -16,8 +16,8 @@
 # measured-commit  the commit the floors were measured on
 # floors           the updated coverage-baseline.json
 # baseline         coverage-baseline.json in a checkout of that commit; a
-#                  file whose floors are added or dropped is looked for
-#                  beside it
+#                  file whose floors are added or dropped is looked for in
+#                  that checkout
 #
 # Needs GH_TOKEN and GITHUB_REPOSITORY. Exit status: 1 when the floors break
 # the ratchet's rule, main refuses the commit without having moved on or
@@ -44,12 +44,12 @@ if ! jq -e -s -L "$(dirname "$0")" --slurpfile old "${baseline}" \
 	echo "::error::the updated floors do not keep the ratchet's rule; nothing committed"
 	exit 1
 fi
-beside="$(dirname "${baseline}")"
+checkout="$(dirname "${baseline}")"
 # shellcheck disable=SC2016 # $new is jq's, not the shell's
 dropped="$(jq -r --slurpfile new "${floors}" \
 	'(.files // {} | keys) - ($new[0].files | keys) | .[]' "${baseline}")"
 while IFS= read -r path; do
-	if [[ -n "${path}" && -e "${beside}/${path}" ]]; then
+	if [[ -n "${path}" && -e "${checkout}/${path}" ]]; then
 		echo "::error::the updated floors drop ${path}, which still exists; nothing committed"
 		exit 1
 	fi
@@ -58,7 +58,7 @@ done <<<"${dropped}"
 added="$(jq -r --slurpfile old "${baseline}" \
 	'(.files | keys) - ($old[0].files // {} | keys) | .[]' "${floors}")"
 while IFS= read -r path; do
-	if [[ -n "${path}" && ! -e "${beside}/${path}" ]]; then
+	if [[ -n "${path}" && ! -e "${checkout}/${path}" ]]; then
 		echo "::error::the updated floors add ${path}, which does not exist; nothing committed"
 		exit 1
 	fi

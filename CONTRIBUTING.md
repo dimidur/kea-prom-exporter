@@ -179,10 +179,10 @@ func TestSomething(t *testing.T) {
     // Why this matters, in one or two lines.
 
     // Arrange
-    collector := partAnswering(keatest.Arguments(t, keatest.StatisticGetAll), scrapetest.QuietLogger)
+    collector := collectorOf(keatest.Arguments(t, keatest.StatisticGetAll))
 
     // Act
-    families := scrapetest.Gather(t, collector)
+    families := collecttest.Gather(t, collector)
 
     // Assert
     if len(families) == 0 { ... }
@@ -204,8 +204,8 @@ have a name ending in `test`: CI refuses a binary that imports one.
 
 ## Things worth knowing before changing the collector
 
-- **A new metric starts where its value is read:** a statistic with a row in
-  one of the tables in [`internal/stats/mapping.go`](internal/stats/mapping.go),
+- **A new metric starts where its value is read:** a statistic with an entry
+  in one of the tables in [`internal/stats/mapping.go`](internal/stats/mapping.go),
   whose comments list the code it also needs; a `status-get` field in
   [`internal/status`](internal/status), or in [`internal/ha`](internal/ha) for
   the HA list. Either way it also needs an entry in `metricContract`, with its
@@ -221,7 +221,7 @@ have a name ending in `test`: CI refuses a binary that imports one.
 - **Unknown statistics must never fail a scrape.** They are logged once and
   skipped. A Kea release that adds statistics should cost you *missing* metrics,
   never *no* metrics.
-- **Per-pool statistics stay ignored.** A test guards this against a fixture
+- **Per-pool statistics are not exported.** A test guards this against a fixture
   that really does contain them. Why they are a breakdown of the per-subnet
   ones is in
   [docs/explanation/metrics.md](docs/explanation/metrics.md#totals-of-other-series-are-not-exported).

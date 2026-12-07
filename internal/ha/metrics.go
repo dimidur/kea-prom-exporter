@@ -25,14 +25,12 @@ var states = []string{
 	"unavailable",
 }
 
-// relationshipLabels prefixes a relationship-scoped HA metric's labels with
-// the pair identifying which relationship a sample belongs to. ha_enabled is
-// the one HA metric that does not use it, describing the daemon rather than a
-// relationship.
-func relationshipLabels(extra ...string) []string {
-	out := make([]string, 0, 2+len(extra))
+// relationshipLabels is the label names relationship and peer, the pair that
+// identifies a relationship, followed by labelNames.
+func relationshipLabels(labelNames ...string) []string {
+	out := make([]string, 0, 2+len(labelNames))
 	out = append(out, "relationship", "peer")
-	return append(out, extra...)
+	return append(out, labelNames...)
 }
 
 var (
@@ -60,7 +58,7 @@ var (
 		"1 if HA communication with the partner is interrupted, else 0.", relationshipLabels(), nil)
 )
 
-// families is every HA metric family, in the order they are described.
+// families is every HA metric family, in a fixed order.
 var families = []*prometheus.Desc{
 	enabled, localState.Desc(), partnerState.Desc(), relationshipInfo,
 	partnerLastContact, partnerInTouch, communicationInterrupted,

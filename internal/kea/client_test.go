@@ -167,7 +167,7 @@ func TestCallersCancellationReachesTheRequest(t *testing.T) {
 }
 
 func TestTransportFailureNamesTheCommand(t *testing.T) {
-	// A refused connection or a timeout never reaches interpretResponse, so
+	// A refused connection or a timeout never reaches decodeReply, so
 	// Call itself must say which command failed and why; it is all the log
 	// shows for a Kea that is down.
 
@@ -214,7 +214,7 @@ func TestCallDrainsAndClosesTheReply(t *testing.T) {
 
 func TestARefusedCallCarriesKeasStatusAndExplanation(t *testing.T) {
 	// Call only sends and receives; what the reply means is
-	// interpretResponse's decision, so the status and body Kea answered with
+	// decodeReply's decision, so the status and body Kea answered with
 	// must reach it unchanged.
 
 	// Arrange

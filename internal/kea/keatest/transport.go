@@ -2,7 +2,7 @@ package keatest
 
 // A transport that answers in place of the network under an http.Client.
 //
-// One reason to change: what a test needs the network to do.
+// One reason to change: how the stub transport answers a round trip.
 
 import (
 	"errors"
@@ -10,8 +10,7 @@ import (
 	"net/http"
 )
 
-// ErrNoKea is what a StubTransport set up to fail fails with in a test that
-// has no Kea at all.
+// ErrNoKea is the error of a Kea that cannot be reached.
 var ErrNoKea = errors.New("no Kea in this test")
 
 // StubTransport stands in for the network under an http.Client. A round trip

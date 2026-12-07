@@ -28,12 +28,12 @@ image="$1"
 tag="$2"
 version="${tag#v}"
 
-answer="$("$(dirname "$0")/classify-release.sh" "${tag}")"
+classification="$("$(dirname "$0")/classify-release.sh" "${tag}")"
 targets=()
-if grep -qx 'highest=true' <<<"${answer}"; then
+if grep -qx 'highest=true' <<<"${classification}"; then
 	targets+=(-t "${image}:latest")
 fi
-if grep -qx 'line-highest=true' <<<"${answer}"; then
+if grep -qx 'line-highest=true' <<<"${classification}"; then
 	targets+=(-t "${image}:${version%.*}")
 fi
 if ((${#targets[@]} == 0)); then

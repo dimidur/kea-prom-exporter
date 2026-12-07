@@ -19,7 +19,7 @@ func TestHTTPErrorBodyIsReportedAndBounded(t *testing.T) {
 	long := strings.Repeat("x", errBodyLimit*4)
 
 	// Act
-	_, err := interpretResponse("status-get", http.StatusUnauthorized, strings.NewReader(long))
+	_, err := decodeReply("status-get", http.StatusUnauthorized, strings.NewReader(long))
 
 	// Assert
 	if err == nil {
@@ -54,7 +54,7 @@ func TestUnreadableReplyIsAnErrorThatSaysWhy(t *testing.T) {
 			body := strings.NewReader(testCase.body)
 
 			// Act
-			_, err := interpretResponse("status-get", testCase.status, body)
+			_, err := decodeReply("status-get", testCase.status, body)
 
 			// Assert
 			if err == nil {
@@ -92,7 +92,7 @@ func TestOnlyA2xxStatusIsReadAsKeasReply(t *testing.T) {
 			reply := strings.NewReader(`[{"result":0,"arguments":{}}]`)
 
 			// Act
-			_, err := interpretResponse("status-get", testCase.status, reply)
+			_, err := decodeReply("status-get", testCase.status, reply)
 
 			// Assert
 			switch {
@@ -124,7 +124,7 @@ func TestKeaResultErrorIsSurfaced(t *testing.T) {
 			reply := fmt.Sprintf(`[{"result":%d,"text":%q}]`, testCase.result, testCase.text)
 
 			// Act
-			_, err := interpretResponse("status-get", http.StatusOK, strings.NewReader(reply))
+			_, err := decodeReply("status-get", http.StatusOK, strings.NewReader(reply))
 
 			// Assert
 			if err == nil {
@@ -146,7 +146,7 @@ func TestEmptyResponseArrayIsAnError(t *testing.T) {
 	const reply = `[]`
 
 	// Act
-	_, err := interpretResponse("status-get", http.StatusOK, strings.NewReader(reply))
+	_, err := decodeReply("status-get", http.StatusOK, strings.NewReader(reply))
 
 	// Assert
 	if err == nil {
@@ -165,11 +165,11 @@ func TestFirstResponseInTheArrayIsTheReply(t *testing.T) {
 	const reply = `[{"result":0,"text":"first"},{"result":1,"text":"second"}]`
 
 	// Act
-	got, err := interpretResponse("status-get", http.StatusOK, strings.NewReader(reply))
+	got, err := decodeReply("status-get", http.StatusOK, strings.NewReader(reply))
 
 	// Assert
 	if err != nil {
-		t.Fatalf("interpretResponse: %v, want the first entry's success", err)
+		t.Fatalf("decodeReply: %v, want the first entry's success", err)
 	}
 	if got.Text != "first" {
 		t.Errorf("reply text = %q, want the first entry's", got.Text)

@@ -26,10 +26,10 @@ type response struct {
 // useful possible message for the most common misconfiguration.
 const errBodyLimit = 512
 
-// interpretResponse reads Kea's reply to command: the HTTP status and body it
+// decodeReply reads Kea's reply to command: the HTTP status and body it
 // answered with. It returns the reply's first response, or an error saying
 // why there is no usable one.
-func interpretResponse(command string, status int, body io.Reader) (*response, error) {
+func decodeReply(command string, status int, body io.Reader) (*response, error) {
 	if status < 200 || status > 299 {
 		detail, _ := io.ReadAll(io.LimitReader(body, errBodyLimit))
 		if explanation := strings.TrimSpace(string(detail)); explanation != "" {

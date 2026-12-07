@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
-	"github.com/dimidur/kea-prom-exporter/internal/scrape/scrapetest"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
@@ -56,7 +56,7 @@ func TestEveryHARelationshipIsExported(t *testing.T) {
 	// one is exported, told apart by its labels.
 
 	// Arrange
-	collector := emitting(json.RawMessage(hub))
+	collector := collectorOf(json.RawMessage(hub))
 	expected := `kea_dhcp4_ha_communication_interrupted{peer="server1",relationship="server1"} 0
 kea_dhcp4_ha_communication_interrupted{peer="server3",relationship="server3"} 1
 kea_dhcp4_ha_partner_last_contact_seconds{peer="server1",relationship="server1"} 2
@@ -64,10 +64,10 @@ kea_dhcp4_ha_partner_last_contact_seconds{peer="server3",relationship="server3"}
 `
 
 	// Act
-	families := scrapetest.Gather(t, collector)
+	families := collecttest.Gather(t, collector)
 
 	// Assert
-	if got := scrapetest.Series(t, families, "kea_dhcp4_ha_communication_interrupted",
+	if got := collecttest.Series(t, families, "kea_dhcp4_ha_communication_interrupted",
 		"kea_dhcp4_ha_partner_last_contact_seconds"); got != expected {
 		t.Errorf("multi-relationship series:\n%s\nwant:\n%s", got, expected)
 	}
@@ -78,18 +78,18 @@ func TestEachRelationshipHasAStateSetOfItsOwn(t *testing.T) {
 	// relationship's state never reads as another's.
 
 	// Arrange
-	collector := emitting(json.RawMessage(hub))
+	collector := collectorOf(json.RawMessage(hub))
 
 	// Act
-	families := scrapetest.Gather(t, collector)
+	families := collecttest.Gather(t, collector)
 
 	// Assert
 	sizes := map[string]int{}
 	current := map[string]string{}
-	for metric := range scrapetest.FamilyMetrics(families, "kea_dhcp4_ha_local_state") {
-		labels := scrapetest.Labels(metric)
+	for metric := range collecttest.FamilyMetrics(families, "kea_dhcp4_ha_local_state") {
+		labels := collecttest.Labels(metric)
 		sizes[labels["relationship"]]++
-		if scrapetest.SampleValue(metric) == 1 {
+		if collecttest.SampleValue(metric) == 1 {
 			current[labels["relationship"]] = labels["state"]
 		}
 	}
@@ -119,17 +119,17 @@ func TestRelationshipLabelIsIdenticalFromBothPeers(t *testing.T) {
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			collector := emitting(keatest.Arguments(t, testCase.status))
+			collector := collectorOf(keatest.Arguments(t, testCase.status))
 
 			// The relationship label is the same string in both subtests;
 			// only peer flips. That is the property being pinned.
 			expected := `kea_dhcp4_ha_partner_in_touch{peer="` + testCase.wantPeer + `",relationship="kea-primary"} 1` + "\n"
 
 			// Act
-			families := scrapetest.Gather(t, collector)
+			families := collecttest.Gather(t, collector)
 
 			// Assert
-			if got := scrapetest.Series(t, families, "kea_dhcp4_ha_partner_in_touch"); got != expected {
+			if got := collecttest.Series(t, families, "kea_dhcp4_ha_partner_in_touch"); got != expected {
 				t.Errorf("%s:\n%s\nwant:\n%s", testCase.name, got, expected)
 			}
 		})
@@ -144,18 +144,18 @@ func TestHAStatesAreStateSets(t *testing.T) {
 	// and peer differ, so labels swapped between them show.
 
 	// Arrange
-	collector := emitting(keatest.Arguments(t, keatest.StatusGet))
+	collector := collectorOf(keatest.Arguments(t, keatest.StatusGet))
 
 	// Act
-	families := scrapetest.Gather(t, collector)
+	families := collecttest.Gather(t, collector)
 
 	// Assert
 	for _, family := range []string{"kea_dhcp4_ha_local_state", "kea_dhcp4_ha_partner_state"} {
-		if got := scrapetest.ValuesByLabel(families, family, "state"); !maps.Equal(got, onlyState("hot-standby")) {
+		if got := collecttest.ValuesByLabel(families, family, "state"); !maps.Equal(got, onlyState("hot-standby")) {
 			t.Errorf("%s = %v, want every known state with only hot-standby at 1", family, got)
 		}
-		for metric := range scrapetest.FamilyMetrics(families, family) {
-			if labels := scrapetest.Labels(metric); labels["relationship"] != "kea-primary" || labels["peer"] != "kea-standby" {
+		for metric := range collecttest.FamilyMetrics(families, family) {
+			if labels := collecttest.Labels(metric); labels["relationship"] != "kea-primary" || labels["peer"] != "kea-standby" {
 				t.Errorf("%s series labelled %v, want relationship kea-primary and peer kea-standby", family, labels)
 			}
 		}
@@ -178,18 +178,18 @@ func TestEveryStateKeaNamesIsAKnownState(t *testing.T) {
 	for _, state := range keaStates {
 		t.Run(state, func(t *testing.T) {
 			// Arrange
-			collector := emitting(keatest.DerivedArguments(t, keatest.StatusGet, func(arguments map[string]any) {
+			collector := collectorOf(keatest.DerivedArguments(t, keatest.StatusGet, func(arguments map[string]any) {
 				keatest.HAServer(t, arguments, "local")["state"] = state
 			}))
 
 			// Act
-			families := scrapetest.Gather(t, collector)
+			families := collecttest.Gather(t, collector)
 
 			// Assert
-			if got := scrapetest.FamilySize(families, "kea_dhcp4_ha_local_state"); got != len(keaStates) {
+			if got := collecttest.FamilySize(families, "kea_dhcp4_ha_local_state"); got != len(keaStates) {
 				t.Errorf("%d local_state series, want one per Kea state, %d", got, len(keaStates))
 			}
-			if got := scrapetest.ValuesByLabel(families, "kea_dhcp4_ha_local_state", "state")[state]; got != 1 {
+			if got := collecttest.ValuesByLabel(families, "kea_dhcp4_ha_local_state", "state")[state]; got != 1 {
 				t.Errorf("local_state{state=%q} = %v, want 1", state, got)
 			}
 			if len(collector.Notes) != 0 {
@@ -212,18 +212,18 @@ func TestAnUnknownHAStateIsAnExtraSeries(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.half, func(t *testing.T) {
 			// Arrange
-			collector := emitting(keatest.DerivedArguments(t, keatest.StatusGet, func(arguments map[string]any) {
+			collector := collectorOf(keatest.DerivedArguments(t, keatest.StatusGet, func(arguments map[string]any) {
 				keatest.HAServer(t, arguments, testCase.half)[testCase.key] = "future-state"
 			}))
 
 			// Act
-			families := scrapetest.Gather(t, collector)
+			families := collecttest.Gather(t, collector)
 
 			// Assert
-			if got := scrapetest.ValuesByLabel(families, testCase.family, "state"); !maps.Equal(got, onlyState("future-state")) {
+			if got := collecttest.ValuesByLabel(families, testCase.family, "state"); !maps.Equal(got, onlyState("future-state")) {
 				t.Errorf("%s = %v, want the known states at 0 and future-state at 1", testCase.family, got)
 			}
-			if want := (scrapetest.Notes{testCase.noted}); !slices.Equal(collector.Notes, want) {
+			if want := (collecttest.Notes{testCase.noted}); !slices.Equal(collector.Notes, want) {
 				t.Errorf("noted %q, want %q", collector.Notes, want)
 			}
 		})
@@ -236,18 +236,18 @@ func TestAnEmptyLocalStateKeepsTheRelationshipInfo(t *testing.T) {
 	// states, but the relationship itself is still there to see.
 
 	// Arrange
-	collector := emitting(keatest.DerivedArguments(t, keatest.StatusGet, func(arguments map[string]any) {
+	collector := collectorOf(keatest.DerivedArguments(t, keatest.StatusGet, func(arguments map[string]any) {
 		keatest.HAServer(t, arguments, "local")["state"] = ""
 	}))
 
 	// Act
-	families := scrapetest.Gather(t, collector)
+	families := collecttest.Gather(t, collector)
 
 	// Assert
-	if got := scrapetest.FamilySize(families, "kea_dhcp4_ha_local_state"); got != 0 {
+	if got := collecttest.FamilySize(families, "kea_dhcp4_ha_local_state"); got != 0 {
 		t.Errorf("%d local_state series for an empty state, want none", got)
 	}
-	if got := scrapetest.FamilySize(families, "kea_dhcp4_ha_relationship_info"); got != 1 {
+	if got := collecttest.FamilySize(families, "kea_dhcp4_ha_relationship_info"); got != 1 {
 		t.Errorf("%d relationship_info series, want 1", got)
 	}
 }
@@ -270,13 +270,13 @@ func TestRoleAndModeAreInTheRelationshipInfo(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			collector := emitting(testCase.status)
+			collector := collectorOf(testCase.status)
 
 			// Act
-			families := scrapetest.Gather(t, collector)
+			families := collecttest.Gather(t, collector)
 
 			// Assert
-			if got := scrapetest.Series(t, families, "kea_dhcp4_ha_relationship_info"); got != testCase.expected {
+			if got := collecttest.Series(t, families, "kea_dhcp4_ha_relationship_info"); got != testCase.expected {
 				t.Errorf("relationship info:\n%s\nwant:\n%s", got, testCase.expected)
 			}
 		})
@@ -290,7 +290,7 @@ func TestPartnerStateIsOmittedWhenKeaReportsItEmpty(t *testing.T) {
 	// known states, so the family is withheld instead.
 
 	// Arrange
-	collector := emitting(json.RawMessage(`{"high-availability":[{"ha-mode":"hot-standby",
+	collector := collectorOf(json.RawMessage(`{"high-availability":[{"ha-mode":"hot-standby",
 	  "ha-servers":{"local":{"role":"primary","state":"waiting","server-name":"a"},
 	  "remote":{"age":0,"communication-interrupted":true,"in-touch":false,
 	            "last-state":"","role":"standby","server-name":"b"}}}]}`))
@@ -314,13 +314,13 @@ func TestUnavailablePartnerStateIsStillExported(t *testing.T) {
 
 	// Arrange: the partner-down capture, of the situation that produces this
 	// state.
-	collector := emitting(keatest.Arguments(t, keatest.StatusGetPartnerDown))
+	collector := collectorOf(keatest.Arguments(t, keatest.StatusGetPartnerDown))
 
 	// Act
-	families := scrapetest.Gather(t, collector)
+	families := collecttest.Gather(t, collector)
 
 	// Assert
-	if got := scrapetest.ValuesByLabel(families, "kea_dhcp4_ha_partner_state", "state"); !maps.Equal(got, onlyState("unavailable")) {
+	if got := collecttest.ValuesByLabel(families, "kea_dhcp4_ha_partner_state", "state"); !maps.Equal(got, onlyState("unavailable")) {
 		t.Errorf("partner_state = %v, want only unavailable at 1", got)
 	}
 }
@@ -334,7 +334,7 @@ func TestBackupServerHasNoPartnerMetrics(t *testing.T) {
 	// Local state is still exported, labelled with the only name Kea gave.
 
 	// Arrange
-	collector := emitting(json.RawMessage(backupServer))
+	collector := collectorOf(json.RawMessage(backupServer))
 	partnerMetrics := []string{
 		"kea_dhcp4_ha_partner_in_touch",
 		"kea_dhcp4_ha_partner_state",
@@ -343,20 +343,20 @@ func TestBackupServerHasNoPartnerMetrics(t *testing.T) {
 	}
 
 	// Act
-	families := scrapetest.Gather(t, collector)
+	families := collecttest.Gather(t, collector)
 
 	// Assert: local state present and labelled by the local name...
-	for metric := range scrapetest.FamilyMetrics(families, "kea_dhcp4_ha_local_state") {
-		if labels := scrapetest.Labels(metric); labels["relationship"] != "archive" || labels["peer"] != "archive" {
+	for metric := range collecttest.FamilyMetrics(families, "kea_dhcp4_ha_local_state") {
+		if labels := collecttest.Labels(metric); labels["relationship"] != "archive" || labels["peer"] != "archive" {
 			t.Errorf("local_state series labelled %v, want relationship and peer archive", labels)
 		}
 	}
-	if got := scrapetest.ValuesByLabel(families, "kea_dhcp4_ha_local_state", "state"); !maps.Equal(got, onlyState("backup")) {
+	if got := collecttest.ValuesByLabel(families, "kea_dhcp4_ha_local_state", "state"); !maps.Equal(got, onlyState("backup")) {
 		t.Errorf("local_state = %v, want only backup at 1", got)
 	}
 	// ...and every partner metric absent rather than zero.
 	for _, name := range partnerMetrics {
-		if got := scrapetest.FamilySize(families, name); got != 0 {
+		if got := collecttest.FamilySize(families, name); got != 0 {
 			t.Errorf("%s emitted %d series with no partner configured, want none", name, got)
 		}
 	}
@@ -371,21 +371,21 @@ func TestPartnerDownIsReported(t *testing.T) {
 	// capture carve-out in CONTRIBUTING.
 
 	// Arrange
-	collector := emitting(keatest.Arguments(t, keatest.StatusGetPartnerDown))
+	collector := collectorOf(keatest.Arguments(t, keatest.StatusGetPartnerDown))
 	partner := map[string]float64{"kea-primary": 1}
 	age := map[string]float64{"kea-primary": 73}
 
 	// Act
-	families := scrapetest.Gather(t, collector)
+	families := collecttest.Gather(t, collector)
 
 	// Assert
-	if got := scrapetest.ValuesByLabel(families, "kea_dhcp4_ha_communication_interrupted", "peer"); !maps.Equal(got, partner) {
+	if got := collecttest.ValuesByLabel(families, "kea_dhcp4_ha_communication_interrupted", "peer"); !maps.Equal(got, partner) {
 		t.Errorf("communication_interrupted by peer = %v, want %v", got, partner)
 	}
-	if got := scrapetest.ValuesByLabel(families, "kea_dhcp4_ha_partner_last_contact_seconds", "peer"); !maps.Equal(got, age) {
+	if got := collecttest.ValuesByLabel(families, "kea_dhcp4_ha_partner_last_contact_seconds", "peer"); !maps.Equal(got, age) {
 		t.Errorf("partner_last_contact_seconds by peer = %v, want %v", got, age)
 	}
-	if got := scrapetest.ValuesByLabel(families, "kea_dhcp4_ha_local_state", "state"); !maps.Equal(got, onlyState("partner-down")) {
+	if got := collecttest.ValuesByLabel(families, "kea_dhcp4_ha_local_state", "state"); !maps.Equal(got, onlyState("partner-down")) {
 		t.Errorf("local_state = %v, want only partner-down at 1", got)
 	}
 	// Losing the partner is not a failed reading: the exporter is fine and the
@@ -401,16 +401,16 @@ func TestPartnerAgeIsAbsentUntilInTouch(t *testing.T) {
 	// state").
 
 	// Arrange
-	collector := emitting(json.RawMessage(`{"high-availability":[{"ha-mode":"hot-standby",
+	collector := collectorOf(json.RawMessage(`{"high-availability":[{"ha-mode":"hot-standby",
 	  "ha-servers":{"local":{"role":"primary","state":"waiting","server-name":"a"},
 	  "remote":{"age":0,"communication-interrupted":true,"in-touch":false,"server-name":"b"}}}]}`))
 	expected := `kea_dhcp4_ha_partner_in_touch{peer="b",relationship="a"} 0` + "\n"
 
 	// Act
-	families := scrapetest.Gather(t, collector)
+	families := collecttest.Gather(t, collector)
 
 	// Assert
-	if got := scrapetest.Series(t, families, "kea_dhcp4_ha_partner_in_touch",
+	if got := collecttest.Series(t, families, "kea_dhcp4_ha_partner_in_touch",
 		"kea_dhcp4_ha_partner_last_contact_seconds"); got != expected {
 		t.Errorf("partner contact series:\n%s\nwant:\n%s", got, expected)
 	}

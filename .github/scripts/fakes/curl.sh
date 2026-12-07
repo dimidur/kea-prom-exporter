@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fake curl for .github/scripts/test-scripts.sh, keeping its state in ${FAKE}.
+# A fake curl, keeping its state in ${FAKE}.
 #
 # Writes an SVG titled `label=... message=... color=...` to its -o file,
 # from its --data-urlencode values, and logs those values to curl-calls, its

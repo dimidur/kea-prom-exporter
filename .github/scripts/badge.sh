@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Draws one README badge and commits it to the badges branch, from which the
-# README links it. Why it decides at run time whether, and for the version
-# what, to publish, and fetches the SVG rather than drawing it:
-# docs/explanation/project.md, "The badges are committed by CI".
+# Publishes one README badge: fetches its SVG from shields.io and commits it
+# to the badges branch, from which the README links it. Why it decides at run
+# time whether, and for the version what, to publish, and fetches the SVG
+# rather than drawing it: docs/explanation/project.md, "The badges are
+# committed by CI".
 #
 # Usage:
 #   .github/scripts/badge.sh coverage <commit> <percent>
@@ -94,33 +95,33 @@ read_badge() {
 	fi
 }
 
-# Fetches the badge into ${svg} and sets drawn to its blob. The SVG is not
-# pinned, so it is committed only if it is small, has an SVG root and holds
-# nothing that could run or link: no script, foreignObject, href or event
-# handler.
-draw() {
+# Fetches the badge into ${svg} and sets fetched_blob to its blob. The SVG is
+# not pinned, so it is committed only if it is small, has an SVG root and
+# holds nothing that could run or link: no script, foreignObject, href or
+# event handler.
+fetch_badge() {
 	local start size
 	if ! curl -fsS --retry 3 --max-time 30 --max-filesize "${max_size}" -o "${svg}" \
 		--get --data-urlencode "label=${label}" --data-urlencode "message=${message}" \
 		--data-urlencode "color=${colour}" https://img.shields.io/static/v1; then
-		echo "cannot draw ${path}: shields.io did not answer" >&2
+		echo "cannot fetch ${path}: shields.io did not answer" >&2
 		exit 1
 	fi
 	size="$(wc -c <"${svg}")"
 	if ((size > max_size)); then
-		echo "cannot draw ${path}: shields.io's answer is over ${max_size} bytes" >&2
+		echo "cannot fetch ${path}: shields.io's answer is over ${max_size} bytes" >&2
 		exit 1
 	fi
 	start="$(head -c "${#root}" "${svg}")"
 	if [[ "${start}" != "${root}" ]]; then
-		echo "cannot draw ${path}: shields.io answered with something other than an SVG" >&2
+		echo "cannot fetch ${path}: shields.io answered with something other than an SVG" >&2
 		exit 1
 	fi
 	if grep -Eiq '<script|<foreignobject|href=|[[:space:]]on[a-z]+[[:space:]]*=' "${svg}"; then
-		echo "cannot draw ${path}: shields.io's SVG holds script, a link or an event handler" >&2
+		echo "cannot fetch ${path}: shields.io's SVG holds script, a link or an event handler" >&2
 		exit 1
 	fi
-	drawn="$(git hash-object "${svg}")"
+	fetched_blob="$(git hash-object "${svg}")"
 }
 
 for ((attempt = 1; attempt <= attempts; attempt++)); do
@@ -129,14 +130,14 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
 		exit 1
 	fi
 	read_badge "$@"
-	draw
+	fetch_badge
 	if ! tree="$(gh api "repos/${repo}/git/trees/${tip}")"; then
 		echo "cannot read the files on the badges branch" >&2
 		exit 1
 	fi
 	committed="$(jq -r --arg path "${path}" '.tree[] | select(.path == $path) | .sha' \
 		<<<"${tree}")"
-	if [[ "${committed}" == "${drawn}" ]]; then
+	if [[ "${committed}" == "${fetched_blob}" ]]; then
 		echo "${path} is unchanged"
 		exit 0
 	fi

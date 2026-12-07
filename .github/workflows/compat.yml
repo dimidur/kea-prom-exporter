@@ -14,9 +14,10 @@ name: compat
       - contract_test.go
       - fake_kea_test.go
       - fake_process_test.go
+      - internal/collect/collecttest/**
       - internal/kea/keatest/**
-      - internal/scrape/scrapetest/**
       - internal/stats/statstest/**
+      - internal/status/statustest/**
       - .github/compat/**
       - .github/workflows/compat.yml
 

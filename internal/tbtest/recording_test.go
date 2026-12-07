@@ -5,8 +5,7 @@ import "testing"
 // Tests for recording.go: the TB that records a failure.
 
 func TestRecordingKeepsEachFailureAndCarriesOn(t *testing.T) {
-	// A helper's failure path runs to its end under a Recording, so the test
-	// sees every failure it reported, formatted as the helper wrote it.
+	// Fatalf returns, so every failure is kept, in order and formatted.
 
 	// Arrange
 	recording := &Recording{TB: t}

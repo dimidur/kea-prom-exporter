@@ -61,8 +61,9 @@ new='{"cap":90,"buffer":2,"files":{"a.go":{"statements":73}},"totals":{"statemen
 	assert_requests 1
 }
 
-# One set of floors that breaks the ratchet's rule.
-broken_case() {
+# Checks that floors $1, which break the ratchet's rule, are refused, not
+# committed.
+assert_floors_refused() {
 	echo "# updated [$1]"
 	# Arrange
 	fresh
@@ -82,36 +83,36 @@ broken_case() {
 	# They come from a job that runs the tests' dependencies, which could
 	# write anything there; main must never get lower, malformed or
 	# reconfigured floors from it.
-	broken_case '{"cap":90,"buffer":2,"files":{"a.go":{"statements":0}},"totals":{"statements":73}}'
-	broken_case '{"cap":90,"buffer":2,"files":{"a.go":{"statements":73}},"totals":{"statements":69}}'
-	broken_case '{"cap":100,"buffer":2,"files":{"a.go":{"statements":73}},"totals":{"statements":73}}'
-	broken_case '{"cap":90,"buffer":5,"files":{"a.go":{"statements":73}},"totals":{"statements":73}}'
-	broken_case '{"cap":90,"buffer":2,"minimum":50,"files":{"a.go":{"statements":73}},"totals":{"statements":73}}'
-	broken_case '{"cap":90,"buffer":2,"tolerance":50,"files":{"a.go":{"statements":73}},"totals":{"statements":73}}'
-	broken_case '{"cap":90,"buffer":2,"exempt":["a.go"],"files":{},"totals":{"statements":73}}'
-	broken_case '{"cap":90,"buffer":2,"files":{"a.go":{"statements":73}},"totals":{}}'
-	broken_case '{"cap":90,"buffer":2,"files":{"a.go":{"statements":101}},"totals":{"statements":73}}'
-	broken_case '{"cap":90,"buffer":2,"files":{"a.go":{"statements":73}},"totals":{"statements":101}}'
-	broken_case '{"cap":90,"buffer":2,"files":{"a.go":{"statements":null}},"totals":{"statements":73}}'
-	broken_case '{"cap":90,"buffer":2,"files":{"b.go":{"statements":-1}},"totals":{"statements":73}}'
-	broken_case '{"cap":90,"buffer":2,"files":{"a.go":{"statements":"73"}},"totals":{"statements":73}}'
-	broken_case '{"cap":90,"buffer":2,"files":{"a.go":73},"totals":{"statements":73}}'
-	broken_case '{"cap":90,"buffer":2,"files":[],"totals":{"statements":73}}'
-	broken_case '{"cap":90,"buffer":2,"files":{"a.go":{"statements":73}},"totals":[]}'
-	broken_case '[]'
-	broken_case 'not json'
+	assert_floors_refused '{"cap":90,"buffer":2,"files":{"a.go":{"statements":0}},"totals":{"statements":73}}'
+	assert_floors_refused '{"cap":90,"buffer":2,"files":{"a.go":{"statements":73}},"totals":{"statements":69}}'
+	assert_floors_refused '{"cap":100,"buffer":2,"files":{"a.go":{"statements":73}},"totals":{"statements":73}}'
+	assert_floors_refused '{"cap":90,"buffer":5,"files":{"a.go":{"statements":73}},"totals":{"statements":73}}'
+	assert_floors_refused '{"cap":90,"buffer":2,"minimum":50,"files":{"a.go":{"statements":73}},"totals":{"statements":73}}'
+	assert_floors_refused '{"cap":90,"buffer":2,"tolerance":50,"files":{"a.go":{"statements":73}},"totals":{"statements":73}}'
+	assert_floors_refused '{"cap":90,"buffer":2,"exempt":["a.go"],"files":{},"totals":{"statements":73}}'
+	assert_floors_refused '{"cap":90,"buffer":2,"files":{"a.go":{"statements":73}},"totals":{}}'
+	assert_floors_refused '{"cap":90,"buffer":2,"files":{"a.go":{"statements":101}},"totals":{"statements":73}}'
+	assert_floors_refused '{"cap":90,"buffer":2,"files":{"a.go":{"statements":73}},"totals":{"statements":101}}'
+	assert_floors_refused '{"cap":90,"buffer":2,"files":{"a.go":{"statements":null}},"totals":{"statements":73}}'
+	assert_floors_refused '{"cap":90,"buffer":2,"files":{"b.go":{"statements":-1}},"totals":{"statements":73}}'
+	assert_floors_refused '{"cap":90,"buffer":2,"files":{"a.go":{"statements":"73"}},"totals":{"statements":73}}'
+	assert_floors_refused '{"cap":90,"buffer":2,"files":{"a.go":73},"totals":{"statements":73}}'
+	assert_floors_refused '{"cap":90,"buffer":2,"files":[],"totals":{"statements":73}}'
+	assert_floors_refused '{"cap":90,"buffer":2,"files":{"a.go":{"statements":73}},"totals":[]}'
+	assert_floors_refused '[]'
+	assert_floors_refused 'not json'
 }
 
 @test "commit-floors: floors the ratchet would never write are not committed" {
 	# The bot holds the job's floors to the ratchet's own rule, so floors the
 	# ratchet could not have written are refused, even where each number
 	# looks harmless. A file of several documents is judged as a whole.
-	broken_case '{"cap":90,"buffer":2,"files":{"a.go":{}},"totals":{"statements":73}}'
-	broken_case '{"cap":90,"buffer":2,"files":{"a.go":{"branches":73}},"totals":{"statements":73}}'
-	broken_case '{"cap":90,"buffer":2,"files":{"a.go":{"statements":91}},"totals":{"statements":73}}'
-	broken_case '{"cap":90,"buffer":2,"files":{"a.go":{"statements":73},"b.go":{"statements":79}},"totals":{"statements":73}}'
-	broken_case '{"cap":90,"buffer":2,"files":{"a.go":{"statements":70}},"totals":{"statements":70}}'
-	broken_case '{"cap":90,"buffer":2,"files":{"a.go":{"statements":0}},"totals":{"statements":0}}
+	assert_floors_refused '{"cap":90,"buffer":2,"files":{"a.go":{}},"totals":{"statements":73}}'
+	assert_floors_refused '{"cap":90,"buffer":2,"files":{"a.go":{"branches":73}},"totals":{"statements":73}}'
+	assert_floors_refused '{"cap":90,"buffer":2,"files":{"a.go":{"statements":91}},"totals":{"statements":73}}'
+	assert_floors_refused '{"cap":90,"buffer":2,"files":{"a.go":{"statements":73},"b.go":{"statements":79}},"totals":{"statements":73}}'
+	assert_floors_refused '{"cap":90,"buffer":2,"files":{"a.go":{"statements":70}},"totals":{"statements":70}}'
+	assert_floors_refused '{"cap":90,"buffer":2,"files":{"a.go":{"statements":0}},"totals":{"statements":0}}
 {"cap":90,"buffer":2,"files":{"a.go":{"statements":73}},"totals":{"statements":73}}'
 }
 

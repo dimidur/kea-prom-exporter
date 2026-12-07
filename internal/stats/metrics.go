@@ -1,24 +1,22 @@
-// Package stats is the statistic-get-all part of a scrape: which Kea
-// statistic is exported as which metric, and what each statistic in a reply
-// becomes.
+// Package stats scrapes Kea's statistic-get-all: which Kea statistic is
+// exported as which metric, and what each statistic in a reply becomes.
 package stats
 
 // What each statistic is exported as: the metric family, its help text,
-// labels, and the type of its value; and the count of statistics the part
-// cannot read.
+// labels, and the type of its value; and the count of statistics that cannot
+// be read.
 //
 // One reason to change: what the exporter calls a statistic's metric, or
 // how it describes it. Which Kea statistic feeds which metric is mapping.go.
 
 import (
+	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
-	"github.com/dimidur/kea-prom-exporter/internal/scrape"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
 // metric is a metric family a statistic is exported as, and the type of its
-// value. Each is defined once below and referenced by the table rows in
-// mapping.go, so a row cannot name a metric that does not exist.
+// value. Each is defined once below.
 type metric struct {
 	name string
 	desc *prometheus.Desc
@@ -91,6 +89,6 @@ var (
 		"subnet")
 )
 
-// unhandledStatistics counts the distinct statistics the part cannot read.
-var unhandledStatistics = prometheus.NewDesc(scrape.ExporterNamespace+"_unhandled_statistics",
+// unhandledStatistics counts the distinct statistics that cannot be read.
+var unhandledStatistics = prometheus.NewDesc(collect.ExporterNamespace+"_unhandled_statistics",
 	"Number of distinct Kea statistics seen that this exporter has no mapping for, or whose value is not a number.", nil, nil)

@@ -1,7 +1,5 @@
 # The coverage ratchet's rules: docs/explanation/project.md, "Coverage is held
-# to a ratchet". coverage-ratchet.sh applies them to a run of the tests, and
-# commit-floors.sh holds the floors a job that runs untrusted code wrote to
-# them, so both load this module and neither restates a rule.
+# to a ratchet".
 #
 # One reason to change: what the ratchet allows a floor to be.
 #
@@ -12,9 +10,7 @@
 
 # settings are the baseline's settings, each with its default when the
 # baseline has none: a floor is min(coverage - buffer, cap), never below
-# minimum, and a file in exempt has none. exempt is for an application root,
-# which holds wiring and no logic, so it has nothing a test could check
-# without a seam built for tests.
+# minimum, and a file in exempt has none.
 def settings:
 	{ cap: (.cap // 95), buffer: (.buffer // 2), minimum: (.minimum // 80), exempt: (.exempt // []) };
 
@@ -79,7 +75,7 @@ def raise($s; $run):
 		  else . end);
 
 # shortfalls lists each measure of $run below what its floor in the base
-# requires, as the line check prints for it.
+# requires.
 def shortfalls($s; $run):
 	.base as $base
 	| [ $run | measures
@@ -92,11 +88,11 @@ def shortfalls($s; $run):
 # as it was; every total is kept, and every measure of a file that is kept;
 # each floor is a number no lower than the one it replaces, or the minimum
 # for a new one, and no higher than the cap or the one it replaces; and
-# something changed. Whether an added or dropped file exists is the caller's
-# to check, beside the baseline. jq orders null and booleans below every
-# number and strings, arrays and objects above, so the bounds admit numbers
-# alone, and `and` stops at the first false, so a later test never meets a
-# shape an earlier one refused.
+# something changed. It does not check whether an added or dropped file
+# exists. jq orders null and booleans below every number and strings, arrays
+# and objects above, so the bounds admit numbers alone, and `and` stops at
+# the first false, so a later test never meets a shape an earlier one
+# refused.
 def permitted($old):
 	. as $new
 	| ($old | settings) as $s

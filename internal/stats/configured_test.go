@@ -9,12 +9,12 @@ import (
 // Tests for configured.go: recognising a subnet Kea no longer configures.
 
 func TestOnlyTheAssignedGaugeIsCheckedForARemovedSubnet(t *testing.T) {
-	// An unmapped or ignored statistic carries no labels, so the
+	// An unmapped statistic, or one not exported, carries no labels, so the
 	// removed-subnet check must not read one, and a subnet's other series
 	// stay as Kea reports them whether or not it is configured.
-	for name, stat := range map[string]class{
+	for name, classified := range map[string]classification{
 		"unmapped":       classify("some-future-statistic"),
-		"ignored":        classify("subnet[1].pool[0].assigned-addresses"),
+		"not exported":   classify("subnet[1].pool[0].assigned-addresses"),
 		"another gauge":  classify("subnet[1].declined-addresses"),
 		"another metric": classify("pkt4-discover-received"),
 	} {
@@ -23,7 +23,7 @@ func TestOnlyTheAssignedGaugeIsCheckedForARemovedSubnet(t *testing.T) {
 			configured := map[string]struct{}{}
 
 			// Act
-			removed := isRemovedSubnetGauge(stat, configured)
+			removed := isRemovedSubnetGauge(classified, configured)
 
 			// Assert
 			if removed {

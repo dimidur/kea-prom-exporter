@@ -21,8 +21,8 @@ one path not exercised against real hardware is **multiple HA relationships**
 (hub-and-spoke), which needs a topology this project has no lab for; it is
 covered by constructed `status-get` payloads only, shaped to the example in the
 Kea Administrator Reference Manual (ARM).
-Every statistic the supported Kea reports is exported or deliberately
-ignored; what comes next is on the roadmap.
+Every statistic the supported Kea reports is exported or deliberately not
+exported; what comes next is on the roadmap.
 
 Unit tests run mostly against **response fixtures captured from that same live
 Kea**, so the parser is pinned to the shape Kea actually emits, including the
@@ -110,11 +110,11 @@ Grouped by milestone rather than date.
 ### v0.5: feature completeness
 
 - [x] Full `statistic-get-all` coverage: every statistic the supported Kea
-  reports is exported or deliberately ignored, the lease counters both
+  reports is exported or deliberately not exported, the lease counters both
   server-wide and per subnet.
 - [ ] Per-pool subnet metrics (`subnet[N].pool[M].*`), the Kea 3.x dimension,
   under names of their own: the per-subnet metrics already count every pool,
-  so the per-pool keys are ignored today rather than added to them.
+  so the per-pool keys are not exported today rather than added to them.
 - [ ] Subnet identity: a `kea_dhcp4_subnet_info` metric giving each subnet ID
   its prefix, shared network and chosen `user-context` keys, read from
   `config-get` only when the configuration hash changes.

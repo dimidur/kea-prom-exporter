@@ -1,0 +1,71 @@
+// Package collecttest holds fakes and readers for testing a collection: a
+// fake Kea, one scraper run on its own against a stubbed command, a clock
+// that moves only when told, and readers for the metrics and logs a scrape
+// leaves.
+package collecttest
+
+// A Kea that answers each command from a table.
+//
+// One reason to change: how the fake Kea answers a command.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"sync"
+)
+
+// Call is one command a Kea received, with what its context held when it
+// arrived.
+type Call struct {
+	Command     string
+	HadDeadline bool
+	CtxErr      error
+}
+
+// Kea is a collect.Caller that answers each command with the arguments
+// Replies holds for it. A command with no reply fails with noReply, and any
+// command fails with its context's error once that is done. Every call is
+// recorded with what its context held, and passed to OnCall when that is
+// set. Call is safe for concurrent use.
+type Kea struct {
+	Replies map[string]json.RawMessage
+	OnCall  func(command string)
+
+	mu    sync.Mutex
+	calls []Call
+}
+
+// Call records command and answers it as described on Kea.
+func (k *Kea) Call(ctx context.Context, command string) (json.RawMessage, error) {
+	_, hadDeadline := ctx.Deadline()
+	k.mu.Lock()
+	k.calls = append(k.calls, Call{Command: command, HadDeadline: hadDeadline, CtxErr: ctx.Err()})
+	k.mu.Unlock()
+	if k.OnCall != nil {
+		k.OnCall(command)
+	}
+
+	// A done context fails the call, as it does for a real client.
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("fake kea, %q: %w", command, err)
+	}
+	arguments, ok := k.Replies[command]
+	if !ok || arguments == nil {
+		return nil, noReply(command)
+	}
+	return arguments, nil
+}
+
+// Calls returns the calls received so far.
+func (k *Kea) Calls() []Call {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return slices.Clone(k.calls)
+}
+
+// noReply is the error a Kea fails command with when it has no reply for it.
+func noReply(command string) error {
+	return fmt.Errorf("fake kea, %q: no reply configured", command)
+}

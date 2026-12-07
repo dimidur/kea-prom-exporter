@@ -1,14 +1,14 @@
 package status
 
 // The metric families status-get's own fields are exported as, and the count
-// of fields the part cannot read.
+// of fields that cannot be read.
 //
 // One reason to change: what the exporter calls the daemon's health metrics,
 // or how it describes them.
 
 import (
+	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
-	"github.com/dimidur/kea-prom-exporter/internal/scrape"
 	"github.com/dimidur/kea-prom-exporter/internal/stateset"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -42,13 +42,13 @@ var (
 )
 
 // unhandledFields counts the distinct fields of status-get, and states in
-// them, the part cannot read.
-var unhandledFields = prometheus.NewDesc(scrape.ExporterNamespace+"_unhandled_status_fields",
+// them, that cannot be read.
+var unhandledFields = prometheus.NewDesc(collect.ExporterNamespace+"_unhandled_status_fields",
 	"Number of distinct fields of Kea's status-get reply, or states in them, seen that this exporter cannot read: a state it does not know, or a value of the wrong type or shape.",
 	nil, nil)
 
 // healthFamilies is every family status-get's own fields are exported as, and
-// the unhandled count, in the order they are described.
+// the unhandled count, in a fixed order.
 var healthFamilies = []*prometheus.Desc{
 	socketsState.Desc(), socketsErrors, serviceEnabled, serviceDisabledBy,
 	startTime, configLoadTime,

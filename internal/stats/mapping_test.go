@@ -14,11 +14,11 @@ import (
 func TestEveryShapeOfStatisticKeyIsClassified(t *testing.T) {
 	// classify is a pure function of the key, so the mapping can be pinned
 	// exhaustively without a scrape or a fake Kea, which a branch chain inside
-	// an emitter cannot be.
+	// a scraper cannot be.
 	cases := []struct {
 		name string
 		key  string
-		want class
+		want classification
 	}{
 		{"subnet assigned", "subnet[1].assigned-addresses", exportedAs(metricAddressesAssigned, "1")},
 		{"subnet capacity", "subnet[1].total-addresses", exportedAs(metricAddressesCapacity, "1")},
@@ -26,12 +26,12 @@ func TestEveryShapeOfStatisticKeyIsClassified(t *testing.T) {
 
 		// docs/explanation/metrics.md, "Totals of other series are not
 		// exported".
-		{"per-pool is ignored", "subnet[1].pool[0].assigned-addresses", ignored},
+		{"per-pool is not exported", "subnet[1].pool[0].assigned-addresses", notExportedStatistic},
 
 		// docs/explanation/metrics.md, "Totals of other series are not
 		// exported".
-		{"received aggregate is ignored", "pkt4-received", ignored},
-		{"sent aggregate is ignored", "pkt4-sent", ignored},
+		{"received aggregate is not exported", "pkt4-received", notExportedStatistic},
+		{"sent aggregate is not exported", "pkt4-sent", notExportedStatistic},
 
 		{"packet received", "pkt4-discover-received", exportedAs(metricPacketsReceived, "discover")},
 		{"packet sent", "pkt4-ack-sent", exportedAs(metricPacketsSent, "ack")},
@@ -39,18 +39,18 @@ func TestEveryShapeOfStatisticKeyIsClassified(t *testing.T) {
 		// suffix is stripped.
 		{"multi-hyphen op", "pkt4-lease-query-received", exportedAs(metricPacketsReceived, "lease-query")},
 
-		{"unknown global", "some-future-statistic", unmapped},
-		{"unknown subnet suffix", "subnet[1].some-future-thing", unmapped},
-		{"unknown pkt4 shape", "pkt4-some-future-counter", unmapped},
-		{"empty key", "", unmapped},
+		{"unknown global", "some-future-statistic", unmappedStatistic},
+		{"unknown subnet suffix", "subnet[1].some-future-thing", unmappedStatistic},
+		{"unknown pkt4 shape", "pkt4-some-future-counter", unmappedStatistic},
+		{"empty key", "", unmappedStatistic},
 
 		// Malformed shapes must be reported, not skipped: they mean Kea
 		// emitted something this parser does not understand.
-		{"subnet with no closing bracket", "subnet[1.assigned-addresses", unmapped},
-		{"subnet truncated after bracket", "subnet[1]", unmapped},
-		{"subnet with no dot after the bracket", "subnet[1]_assigned-addresses", unmapped},
-		{"pool-like key with no dot after the bracket", "subnet[1]_pool[0].assigned-addresses", unmapped},
-		{"subnet id containing a bracket", "subnet[1]].assigned-addresses", unmapped},
+		{"subnet with no closing bracket", "subnet[1.assigned-addresses", unmappedStatistic},
+		{"subnet truncated after bracket", "subnet[1]", unmappedStatistic},
+		{"subnet with no dot after the bracket", "subnet[1]_assigned-addresses", unmappedStatistic},
+		{"pool-like key with no dot after the bracket", "subnet[1]_pool[0].assigned-addresses", unmappedStatistic},
+		{"subnet id containing a bracket", "subnet[1]].assigned-addresses", unmappedStatistic},
 
 		// An empty subnet id still yields one label, because the descriptor
 		// has one either way; passing zero would panic in Gather.
@@ -58,18 +58,18 @@ func TestEveryShapeOfStatisticKeyIsClassified(t *testing.T) {
 
 		// docs/explanation/metrics.md, "Totals of other series are not
 		// exported".
-		{"global assigned is the subnet sum", "assigned-addresses", ignored},
-		{"global declined is the subnet sum", "declined-addresses", ignored},
+		{"global assigned is the subnet sum", "assigned-addresses", notExportedStatistic},
+		{"global declined is the subnet sum", "declined-addresses", notExportedStatistic},
 
 		// docs/explanation/metrics.md, "Allocation failures are two metrics".
 		{"alloc fail scope shared-network", "v4-allocation-fail-shared-network", exportedAs(metricAllocFailByScope, "shared-network")},
 		{"alloc fail scope subnet", "v4-allocation-fail-subnet", exportedAs(metricAllocFailByScope, "subnet")},
 		{"alloc fail cause no-pools", "v4-allocation-fail-no-pools", exportedAs(metricAllocFailByCause, "no-pools")},
 		{"alloc fail cause exhausted", "v4-allocation-fail", exportedAs(metricAllocFailByCause, "attempts-exhausted")},
-		{"per-subnet alloc fail duplicates the global", "subnet[1].v4-allocation-fail", ignored},
+		{"per-subnet alloc fail duplicates the global", "subnet[1].v4-allocation-fail", notExportedStatistic},
 
 		// docs/explanation/metrics.md, "Allocation failures are two metrics".
-		{"alloc fail classes is not exported", "v4-allocation-fail-classes", ignored},
+		{"alloc fail classes is not exported", "v4-allocation-fail-classes", notExportedStatistic},
 
 		{"declined per subnet", "subnet[1].declined-addresses", exportedAs(metricAddressesDeclined, "1")},
 
@@ -86,8 +86,8 @@ func TestEveryShapeOfStatisticKeyIsClassified(t *testing.T) {
 
 		// docs/explanation/metrics.md, "Totals of other series are not
 		// exported".
-		{"global lease reuses is the subnet sum", "v4-lease-reuses", ignored},
-		{"global reservation conflicts is the subnet sum", "v4-reservation-conflicts", ignored},
+		{"global lease reuses is the subnet sum", "v4-lease-reuses", notExportedStatistic},
+		{"global reservation conflicts is the subnet sum", "v4-reservation-conflicts", notExportedStatistic},
 
 		// docs/explanation/metrics.md, "Drop reasons and the drop total".
 		{"drop total", "pkt4-receive-drop", exportedAs(metricPacketsDropped)},
@@ -104,23 +104,24 @@ func TestEveryShapeOfStatisticKeyIsClassified(t *testing.T) {
 			got := classify(key)
 
 			// Assert
-			assertClass(t, key, got, testCase.want)
+			assertClassification(t, key, got, testCase.want)
 		})
 	}
 }
 
-// exportedAs is the class of a statistic exported as metric with labels.
-func exportedAs(metric *metric, labels ...string) class {
-	return class{kind: kindExported, metric: metric, labels: labels}
+// exportedAs is the classification of a statistic exported as metric with
+// labels.
+func exportedAs(metric *metric, labels ...string) classification {
+	return classification{treatment: treatmentExported, metric: metric, labels: labels}
 }
 
-// assertClass fails the test unless got is want: the same kind, the same
-// metric by identity, and the same labels.
-func assertClass(t *testing.T, key string, got, want class) {
+// assertClassification fails the test unless got is want: the same
+// treatment, the same metric by identity, and the same labels.
+func assertClassification(t *testing.T, key string, got, want classification) {
 	t.Helper()
-	if got.kind != want.kind || got.metric != want.metric {
-		t.Errorf("classify(%q) = kind %v, metric %s; want kind %v, metric %s",
-			key, got.kind, nameOf(got.metric), want.kind, nameOf(want.metric))
+	if got.treatment != want.treatment || got.metric != want.metric {
+		t.Errorf("classify(%q) = treatment %v, metric %s; want treatment %v, metric %s",
+			key, got.treatment, nameOf(got.metric), want.treatment, nameOf(want.metric))
 	}
 	if !reflect.DeepEqual(got.labels, want.labels) {
 		t.Errorf("classify(%q) labels = %#v, want %#v", key, got.labels, want.labels)
@@ -136,8 +137,9 @@ func nameOf(metric *metric) string {
 }
 
 func TestTablesAndClassifierAgree(t *testing.T) {
-	// The tables are the documented extension point, so a row the classifier
-	// cannot reach would be quietly inert. Each subtest pins one table.
+	// The tables are the documented extension point, so an entry the
+	// classifier cannot reach would be quietly inert. Each subtest pins one
+	// table.
 	//
 	// The exact names' labels are written out rather than read back from
 	// exactNames, which would make the assertion a restatement of the code
@@ -182,44 +184,44 @@ func TestTablesAndClassifierAgree(t *testing.T) {
 		keys := slices.Collect(maps.Keys(exactNames))
 
 		// Act
-		classified := map[string]class{}
+		classified := map[string]classification{}
 		for _, key := range keys {
 			classified[key] = classify(key)
 		}
 
 		// Assert
 		for key, target := range exactNames {
-			if got := classified[key]; got.kind == kindUnmapped || got.metric != target.metric {
-				t.Errorf("exactNames[%q] exports %s but classify returns kind %v, %s",
-					key, nameOf(target.metric), got.kind, nameOf(got.metric))
+			if got := classified[key]; got.treatment == treatmentUnmapped || got.metric != target.metric {
+				t.Errorf("exactNames[%q] exports %s but classify returns treatment %v, %s",
+					key, nameOf(target.metric), got.treatment, nameOf(got.metric))
 			}
 		}
 	})
 
 	t.Run("every labelled exact name is pinned", func(t *testing.T) {
-		// Arrange: without this, a new row can be added with no expectation
+		// Arrange: without this, a new entry can be added with no expectation
 		// and its label is then free to be wrong.
-		rows := exactNames
+		entries := exactNames
 
 		// Act
 		var unpinned []string
-		for key, target := range rows {
-			if _, pinned := pinnedLabels[key]; len(target.extra) > 0 && !pinned {
+		for key, target := range entries {
+			if _, pinned := pinnedLabels[key]; len(target.fixedLabels) > 0 && !pinned {
 				unpinned = append(unpinned, key)
 			}
 		}
 
 		// Assert
 		if len(unpinned) != 0 {
-			t.Errorf("exactNames rows %v carry labels but nothing pins them", unpinned)
+			t.Errorf("exactNames entries %v carry labels but nothing pins them", unpinned)
 		}
 	})
 
 	t.Run("returned labels do not alias the tables", func(t *testing.T) {
 		// Arrange: checking for corruption via append cannot fail: every
-		// `extra` is a composite literal with len == cap, and append on a full
-		// slice always reallocates. Compare the backing arrays instead, which
-		// goes red the moment the clone is removed.
+		// fixedLabels is a composite literal with len == cap, and append on
+		// a full slice always reallocates. Compare the backing arrays
+		// instead, which goes red the moment the clone is removed.
 		const key = "pkt4-queue-full"
 		target := exactNames[key]
 
@@ -227,10 +229,10 @@ func TestTablesAndClassifierAgree(t *testing.T) {
 		labels := classify(key).labels
 
 		// Assert
-		if len(labels) == 0 || len(target.extra) == 0 {
+		if len(labels) == 0 || len(target.fixedLabels) == 0 {
 			t.Fatalf("expected %q to carry a label", key)
 		}
-		if &labels[0] == &target.extra[0] {
+		if &labels[0] == &target.fixedLabels[0] {
 			t.Error("classify returned the package table's own backing array")
 		}
 	})
@@ -238,20 +240,20 @@ func TestTablesAndClassifierAgree(t *testing.T) {
 	for suffix, want := range subnetSuffixes {
 		t.Run("subnet suffix "+suffix, func(t *testing.T) {
 			// Arrange: exactly one label, the subnet id, or none for an
-			// ignored row. These rows carry no extras, so a looser check
-			// would let a stray label through.
+			// entry not exported. These entries carry no fixed labels, so a
+			// looser check would let a stray label through.
 			const subnetID = "7"
 			key := "subnet[" + subnetID + "]." + suffix
-			wantClass := exportedAs(want.metric, subnetID)
+			wantClassification := exportedAs(want.metric, subnetID)
 			if want.metric == nil {
-				wantClass = ignored
+				wantClassification = notExportedStatistic
 			}
 
 			// Act
 			got := classify(key)
 
 			// Assert
-			assertClass(t, key, got, wantClass)
+			assertClassification(t, key, got, wantClassification)
 		})
 	}
 
@@ -265,18 +267,18 @@ func TestTablesAndClassifierAgree(t *testing.T) {
 			got := classify(key)
 
 			// Assert
-			assertClass(t, key, got, exportedAs(want.metric, operation))
+			assertClassification(t, key, got, exportedAs(want.metric, operation))
 		})
 	}
 }
 
-func TestEveryRowsLabelsFitItsMetric(t *testing.T) {
+func TestTheLabelsOfEveryEntryFitItsMetric(t *testing.T) {
 	// MustNewConstMetric panics when the label count disagrees with the
 	// metric, which fails every scrape that reaches the statistic rather
-	// than producing one bad metric. Every row of every table is checked, so
-	// a statistic absent from the captures is covered too.
+	// than producing one bad metric. Every entry of every table is checked,
+	// so a statistic absent from the captures is covered too.
 
-	// Arrange: a key for every row, as Kea would report it.
+	// Arrange: a key for every entry, as Kea would report it.
 	keys := slices.Collect(maps.Keys(exactNames))
 	for suffix := range subnetSuffixes {
 		keys = append(keys, "subnet[1]."+suffix)
@@ -288,30 +290,30 @@ func TestEveryRowsLabelsFitItsMetric(t *testing.T) {
 	for _, key := range keys {
 		t.Run(key, func(t *testing.T) {
 			// Act
-			class := classify(key)
+			got := classify(key)
 
 			// Assert
-			if class.kind != kindExported {
+			if got.treatment != treatmentExported {
 				return
 			}
 			// Ask client_golang directly rather than parsing Desc.String():
 			// NewConstMetric returns exactly the error MustNewConstMetric
 			// panics on, so this is the real failure mode rather than a
 			// rendering of it.
-			if _, err := prometheus.NewConstMetric(class.metric.desc, class.metric.typ, 0, class.labels...); err != nil {
-				t.Errorf("%q yields labels %#v that its metric rejects: %v", key, class.labels, err)
+			if _, err := prometheus.NewConstMetric(got.metric.desc, got.metric.typ, 0, got.labels...); err != nil {
+				t.Errorf("%q yields labels %#v that its metric rejects: %v", key, got.labels, err)
 			}
 		})
 	}
 }
 
-func TestTablesWithoutExtraSupportDoNotUseIt(t *testing.T) {
-	// This guards the class, not the instance: classifySubnetStat and
-	// classifyPacketStat deliberately ignore `extra`, so a row that sets one
-	// would have its label silently dropped.
+func TestTablesWithoutFixedLabelSupportDoNotUseIt(t *testing.T) {
+	// This guards the tables, not one entry: classifySubnet and
+	// classifyPacket deliberately ignore fixedLabels, so an entry that sets
+	// them would have its label silently dropped.
 
 	// Arrange
-	tables := map[string]map[string]row{
+	tables := map[string]map[string]mapping{
 		"subnetSuffixes": subnetSuffixes,
 		"packetSuffixes": packetSuffixes,
 	}
@@ -319,19 +321,19 @@ func TestTablesWithoutExtraSupportDoNotUseIt(t *testing.T) {
 	// Act + Assert
 	for name, table := range tables {
 		for key, target := range table {
-			if len(target.extra) != 0 {
-				t.Errorf("%s[%q] sets extra=%#v, but its classifier does not consult it, so the label would be dropped silently. Add the handling with the row that needs it.",
-					name, key, target.extra)
+			if len(target.fixedLabels) != 0 {
+				t.Errorf("%s[%q] sets fixedLabels=%#v, but its classifier does not consult them, so the label would be dropped silently. Add the handling with the entry that needs it.",
+					name, key, target.fixedLabels)
 			}
 		}
 	}
 }
 
 func TestExportedMetricsAreEachMetricOnceInOrderOfName(t *testing.T) {
-	// The part describes these, so the order is stable from run to run, and
-	// a metric two rows share is described once.
+	// The scraper describes these, so the order is stable from run to run, and
+	// a metric two entries share is described once.
 
-	// Arrange: a metric only labelled rows export, two of them.
+	// Arrange: a metric only entries with fixed labels export, two of them.
 	shared := metricAllocFailByCause
 
 	// Act
@@ -346,6 +348,6 @@ func TestExportedMetricsAreEachMetricOnceInOrderOfName(t *testing.T) {
 		t.Errorf("exportedMetrics = %v, want each name once, sorted", names)
 	}
 	if !slices.Contains(metrics, shared) {
-		t.Errorf("exportedMetrics leaves out %s, which only labelled rows export", shared.name)
+		t.Errorf("exportedMetrics leaves out %s, which only entries with fixed labels export", shared.name)
 	}
 }

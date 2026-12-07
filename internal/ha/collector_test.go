@@ -3,34 +3,34 @@ package ha
 import (
 	"encoding/json"
 
-	"github.com/dimidur/kea-prom-exporter/internal/scrape/scrapetest"
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// The HA reading as a prometheus.Collector.
+// The HA package's metrics as a prometheus.Collector.
 
-// emitter is the HA reading on its own as a prometheus.Collector: it
+// collector is a prometheus.Collector of the HA package's metrics: it
 // describes the HA families and, on every collection, emits what the
 // status-get arguments it holds report. Err is what the last Emit returned,
 // and Notes what every Emit noted.
-type emitter struct {
+type collector struct {
 	arguments json.RawMessage
 	Err       error
-	Notes     scrapetest.Notes
+	Notes     collecttest.Notes
 }
 
-// emitting is the HA reading of arguments, the arguments of a status-get
-// reply as a JSON object.
-func emitting(arguments json.RawMessage) *emitter { return &emitter{arguments: arguments} }
+// collectorOf returns a collector of arguments, the arguments of a
+// status-get reply as a JSON object.
+func collectorOf(arguments json.RawMessage) *collector { return &collector{arguments: arguments} }
 
 // Describe sends the HA families.
-func (e *emitter) Describe(out chan<- *prometheus.Desc) { Describe(out) }
+func (c *collector) Describe(out chan<- *prometheus.Desc) { Describe(out) }
 
 // Collect emits what the arguments report, and keeps Emit's error.
-func (e *emitter) Collect(out chan<- prometheus.Metric) {
+func (c *collector) Collect(out chan<- prometheus.Metric) {
 	var fields map[string]json.RawMessage
-	if e.Err = json.Unmarshal(e.arguments, &fields); e.Err != nil {
+	if c.Err = json.Unmarshal(c.arguments, &fields); c.Err != nil {
 		return
 	}
-	e.Err = Emit(out, fields, &e.Notes)
+	c.Err = Emit(out, fields, &c.Notes)
 }

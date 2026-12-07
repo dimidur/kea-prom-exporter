@@ -11,13 +11,12 @@ import "strconv"
 // series.
 type identity struct{ relationship, peer string }
 
-// identity derives the two labels every relationship-scoped HA metric
-// carries: relationship, the lower of the two server names, and peer, the
-// partner's. Kea's uniqueness rule is what makes min() a stable, unique key
-// that both nodes of a pair agree on.
+// identity is the relationship's label values: relationship, the lower of
+// the two server names, and peer, the partner's. Kea's uniqueness rule makes
+// the lower name a stable, unique key that both nodes of a pair agree on.
 //
-// With no remote half there is no pair to choose from and both fall back to
-// the local name; identities keeps those distinct.
+// With no remote half there is no pair to choose from, and both are the
+// local name.
 func (r relationship) identity() identity {
 	localName := r.HAServers.Local.ServerName
 	partner := r.HAServers.Remote
@@ -36,8 +35,8 @@ func (r relationship) identity() identity {
 func identities(relationships []relationship) []identity {
 	out := make([]identity, len(relationships))
 	seen := make(map[identity]bool, len(relationships))
-	for i, entry := range relationships {
-		id := entry.identity()
+	for i, reported := range relationships {
+		id := reported.identity()
 		derived := id.relationship
 		// Suffixing the relationship separates the label sets; the loop
 		// covers a suffix that collides in turn.

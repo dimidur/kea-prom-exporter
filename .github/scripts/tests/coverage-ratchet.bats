@@ -31,6 +31,7 @@ two_files() {
 	profile "a.go:1.1,2.2 3 1" "a.go:3.1,4.2 1 0" "b.go:1.1,2.2 2 5"
 }
 
+# Writes the baseline jq builds from the expression $1.
 floors() {
 	jq -n "$1" >"${baseline}"
 }
@@ -156,8 +157,9 @@ out_of_step="  the baseline is not in step with the files of this run; commit wh
 	assert_unchanged "${FAKE}/before.json" "${baseline}"
 }
 
-# One floor for a.go, measured at 75 %, and whether check passes against it.
-tolerance_case() {
+# Checks whether a.go, covered at 75 %, passes check against a floor of $1:
+# $2 is passes or fails.
+assert_check_against_floor() {
 	echo "# check of 75 against a floor of $1"
 	# Arrange
 	fresh
@@ -179,9 +181,9 @@ tolerance_case() {
 
 @test "ratchet check: up to 0.05 points under a floor is rounding" {
 	# Not a lost test.
-	tolerance_case 75 passes
-	tolerance_case 75.05 passes
-	tolerance_case 75.06 fails
+	assert_check_against_floor 75 passes
+	assert_check_against_floor 75.05 passes
+	assert_check_against_floor 75.06 fails
 }
 
 @test "ratchet check: a file below its floor fails" {
@@ -380,9 +382,9 @@ ${out_of_step}
 	assert_stderr $'coverage ratchet synced the baseline with the files of this run:\n  cap b.go statements 100% -> 90%'
 }
 
-# One mode run against a baseline that is not there, or is not one JSON
-# object, given as the baseline's contents or "absent".
-unreadable_case() {
+# Checks that mode $1 fails on a baseline that is not there, or is not one
+# JSON object, given as $2: the baseline's contents or "absent".
+assert_unreadable_baseline_refused() {
 	echo "# ratchet $1 with a baseline of [$2]"
 	# Arrange
 	fresh
@@ -404,13 +406,13 @@ unreadable_case() {
 	# With a status and a message of its own, not a usage error or a jq
 	# error, so the fix is plain: seed makes a baseline, and a broken one is
 	# repaired by hand.
-	unreadable_case check absent
-	unreadable_case sync absent
-	unreadable_case bump absent
-	unreadable_case check '{"cap":'
-	unreadable_case sync '{"cap":90} {"cap":90}'
-	unreadable_case bump '[]'
-	unreadable_case seed '{"cap":'
+	assert_unreadable_baseline_refused check absent
+	assert_unreadable_baseline_refused sync absent
+	assert_unreadable_baseline_refused bump absent
+	assert_unreadable_baseline_refused check '{"cap":'
+	assert_unreadable_baseline_refused sync '{"cap":90} {"cap":90}'
+	assert_unreadable_baseline_refused bump '[]'
+	assert_unreadable_baseline_refused seed '{"cap":'
 }
 
 @test "ratchet check: a total below the minimum fails whatever its floor" {
@@ -715,8 +717,8 @@ ${out_of_step}
 	assert_failure 1
 }
 
-# One malformed call.
-ratchet_usage_case() {
+# Checks that a call with these malformed arguments is a usage error.
+assert_ratchet_usage_error() {
 	echo "# ratchet [$*]"
 	# Arrange
 	fresh
@@ -734,7 +736,7 @@ ratchet_usage_case() {
 @test "ratchet: usage errors" {
 	# Arguments are checked before anything runs, so a typo cannot run the
 	# tests or rewrite the baseline in some other mode.
-	ratchet_usage_case raise
-	ratchet_usage_case bump --reused
-	ratchet_usage_case sync --reused
+	assert_ratchet_usage_error raise
+	assert_ratchet_usage_error bump --reused
+	assert_ratchet_usage_error sync --reused
 }

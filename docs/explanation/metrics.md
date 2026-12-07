@@ -41,7 +41,7 @@ every per-type counter is 0.
 ## Totals of other series are not exported
 
 A statistic that counts what exported series already count would double any
-`sum()`, so it is ignored:
+`sum()`, so it is not exported:
 
 - `pkt4-received` and `pkt4-sent`, grand totals rather than packet types;
 - the server-wide `assigned-addresses` and `declined-addresses`, the totals of
@@ -51,7 +51,7 @@ A statistic that counts what exported series already count would double any
   change, unlike the per-subnet counters below;
 - the per-pool statistics (`subnet[N].pool[M].<name>`): the address gauges are
   exported per subnet, and the per-pool ones count only the addresses inside a
-  pool. Every per-pool key is ignored, including ones the exporter does not
+  pool. No per-pool key is exported, including ones the exporter does not
   otherwise know.
 
 ## Counters Kea resets on reconfiguration
@@ -109,9 +109,9 @@ To leave out the removed subnets' remaining series too, join on
 ## Statistics the exporter cannot export
 
 A statistic the exporter has no mapping for is counted, not exported; per-pool
-keys are the exception, ignored as above. A mapped statistic whose value is not
-a number is counted the same way, since it means Kea changed what the statistic
-holds.
+keys are the exception, not exported as above and not counted. A mapped
+statistic whose value is not a number is counted the same way, since it means
+Kea changed what the statistic holds.
 
 A mapped statistic with no value, an empty sample list or a null, is left out of
 that scrape and not counted: its mapping is complete. Kea itself does not send
@@ -252,11 +252,11 @@ On each `/metrics` request the exporter POSTs `statistic-get-all` and
 `status-get` to the `kea-dhcp4` HTTP control socket and translates the replies.
 Requests that arrive while a round is in progress share it.
 
-**Unknown statistic keys are logged once and ignored, never fatal.** A future
-Kea release that adds statistics degrades to *missing* metrics rather than *no*
-metrics, and `kea_exporter_unhandled_statistics` counts them. On the supported
-Kea the count is 0, so a count above 0 after a Kea upgrade means the new
-release reports statistics this exporter does not know yet. A hook that
+**Unknown statistic keys are logged once and not exported, never fatal.**
+A future Kea release that adds statistics degrades to *missing* metrics rather
+than *no* metrics, and `kea_exporter_unhandled_statistics` counts them. On the
+supported Kea the count is 0, so a count above 0 after a Kea upgrade means the
+new release reports statistics this exporter does not know yet. A hook that
 reports statistics of its own, such as `perfmon` with monitoring enabled,
 raises the count without an upgrade: compare against your server's own
 baseline then.

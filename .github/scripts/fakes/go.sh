@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fake go for .github/scripts/test-scripts.sh, keeping its state in ${FAKE}.
+# A fake go, keeping its state in ${FAKE}.
 #
 # `go list -m` prints example.com/m. `go test` logs its arguments to
 # go-calls, copies go-profile to its -coverprofile path when that exists, and

@@ -27,8 +27,8 @@ const (
 // label it is exported under, the dhcp-state key it is read from, and how
 // that key's value says it holds.
 type disableReason struct {
-	reason, key string
-	holds       func(raw json.RawMessage, name string, unhandled noter) (holding, read bool)
+	label, key string
+	holds      func(raw json.RawMessage, name string, unhandled noter) (holding, read bool)
 }
 
 // disableReasons are the reasons dhcp-state reports, in the order they are
@@ -36,20 +36,20 @@ type disableReason struct {
 // connection are lists of the origins holding the service off, which hold
 // while not empty.
 var disableReasons = []disableReason{
-	{"user", disabledByUserKey, flag},
-	{"local-command", disabledByLocalKey, origins},
-	{"remote-command", disabledByRemoteKey, origins},
-	{"db-connection", disabledByDBKey, origins},
+	{"user", disabledByUserKey, flagHolds},
+	{"local-command", disabledByLocalKey, originsHold},
+	{"remote-command", disabledByRemoteKey, originsHold},
+	{"db-connection", disabledByDBKey, originsHold},
 }
 
-// flag reads a reason Kea reports as a boolean.
-func flag(raw json.RawMessage, name string, unhandled noter) (holding, read bool) {
+// flagHolds reads a reason Kea reports as a boolean.
+func flagHolds(raw json.RawMessage, name string, unhandled noter) (holding, read bool) {
 	return field.Read[bool](raw, name, unhandled)
 }
 
-// origins reads a reason Kea reports as a list of origins, which holds while
-// the list is not empty.
-func origins(raw json.RawMessage, name string, unhandled noter) (holding, read bool) {
+// originsHold reads a reason Kea reports as a list of origins, which holds
+// while the list is not empty.
+func originsHold(raw json.RawMessage, name string, unhandled noter) (holding, read bool) {
 	list, read := field.Read[[]json.RawMessage](raw, name, unhandled)
 	return len(list) > 0, read
 }
@@ -68,7 +68,7 @@ func emitService(out chan<- prometheus.Metric, arguments map[string]json.RawMess
 	}
 	for _, reason := range disableReasons {
 		if holding, ok := reason.holds(state[reason.key], path(serviceField, reason.key), unhandled); ok {
-			out <- prometheus.MustNewConstMetric(serviceDisabledBy, prometheus.GaugeValue, boolToFloat64(holding), reason.reason)
+			out <- prometheus.MustNewConstMetric(serviceDisabledBy, prometheus.GaugeValue, boolToFloat64(holding), reason.label)
 		}
 	}
 }

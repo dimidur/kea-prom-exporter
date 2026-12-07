@@ -40,9 +40,7 @@ type Settings struct {
 }
 
 // CommandTimeout is how long one command may take: Timeout, or DefaultTimeout
-// when that is zero or negative. It is the one place that fallback is
-// decided, so a command's deadline and anything a caller bounds by it cannot
-// disagree about what a zero timeout means.
+// when that is zero or negative.
 func (s Settings) CommandTimeout() time.Duration {
 	if s.Timeout <= 0 {
 		return DefaultTimeout
@@ -50,9 +48,8 @@ func (s Settings) CommandTimeout() time.Duration {
 	return s.Timeout
 }
 
-// Client sends control commands to one Kea control socket. Each call bounds
-// itself with a deadline of its own, so a caller passes a context without
-// one, and a slow command cannot eat into the time of the next.
+// Client sends control commands to one Kea control socket, bounding each
+// call with a deadline of its own.
 type Client struct {
 	settings   Settings
 	httpClient *http.Client
@@ -69,16 +66,15 @@ func NewClient(settings Settings, transport http.RoundTripper) *Client {
 	}
 }
 
-// requestBody is marshalled rather than formatted into a string. The service
-// name comes from the settings, and hand-built JSON would let a stray quote
-// change the command actually sent.
+// requestBody is the JSON body of a control-command request: the command and
+// the services it is sent to.
 type requestBody struct {
 	Command string   `json:"command"`
 	Service []string `json:"service"`
 }
 
 // Call sends command to Kea and returns the arguments of its reply, as
-// interpretResponse reads it.
+// decodeReply reads it.
 func (c *Client) Call(ctx context.Context, command string) (json.RawMessage, error) {
 	req, cancel, err := c.newRequest(ctx, command)
 	if err != nil {
@@ -95,7 +91,7 @@ func (c *Client) Call(ctx context.Context, command string) (json.RawMessage, err
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, drainLimit))
 		_ = resp.Body.Close()
 	}()
-	first, err := interpretResponse(command, resp.StatusCode, resp.Body)
+	first, err := decodeReply(command, resp.StatusCode, resp.Body)
 	if err != nil {
 		return nil, err
 	}
@@ -105,8 +101,9 @@ func (c *Client) Call(ctx context.Context, command string) (json.RawMessage, err
 // newRequest builds the request that sends command to Kea, under a deadline of
 // its own. The caller calls cancel once the reply has been read.
 func (c *Client) newRequest(ctx context.Context, command string) (*http.Request, context.CancelFunc, error) {
-	// Marshal cannot fail here: every field of requestBody is a string or a
-	// []string.
+	// Marshalled rather than formatted into a string, so a quote in the
+	// service name cannot change the command sent. Marshal cannot fail here:
+	// every field of requestBody is a string or a []string.
 	body, _ := json.Marshal(requestBody{Command: command, Service: []string{c.settings.Service}})
 
 	ctx, cancel := context.WithTimeout(ctx, c.settings.CommandTimeout())

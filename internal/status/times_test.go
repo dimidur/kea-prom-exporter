@@ -3,7 +3,7 @@ package status_test
 import (
 	"testing"
 
-	"github.com/dimidur/kea-prom-exporter/internal/scrape/scrapetest"
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 )
 
 // Tests for times.go: when the daemon started and last loaded its
@@ -14,16 +14,16 @@ func TestStartAndLoadTimesAreUnixTimestamps(t *testing.T) {
 	// turns that into when, which changes only on a restart or a reload.
 
 	// Arrange
-	collector := scraping(capture(t))
+	collector := collectorOf(capture(t))
 
 	// Act
-	families := scrapetest.Gather(t, collector)
+	families := collecttest.Gather(t, collector)
 
 	// Assert
-	if got, want := scrapetest.SumOf(families, "kea_dhcp4_start_time_seconds"), float64(scrapedAt.Unix()-captureUptime); got != want {
+	if got, want := collecttest.SumOf(families, "kea_dhcp4_start_time_seconds"), float64(scrapedAt.Unix()-captureUptime); got != want {
 		t.Errorf("start_time_seconds = %v, want %v", got, want)
 	}
-	if got, want := scrapetest.SumOf(families, "kea_dhcp4_config_load_time_seconds"), float64(scrapedAt.Unix()-captureReload); got != want {
+	if got, want := collecttest.SumOf(families, "kea_dhcp4_config_load_time_seconds"), float64(scrapedAt.Unix()-captureReload); got != want {
 		t.Errorf("config_load_time_seconds = %v, want %v", got, want)
 	}
 }
@@ -47,18 +47,18 @@ func TestTimesAreAbsentUntilKeaKnowsThem(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			collector := scraping(derived(t, testCase.edit))
+			collector := collectorOf(derived(t, testCase.edit))
 
 			// Act
-			families := scrapetest.Gather(t, collector)
+			families := collecttest.Gather(t, collector)
 
 			// Assert
 			for _, name := range []string{"kea_dhcp4_start_time_seconds", "kea_dhcp4_config_load_time_seconds"} {
-				if got := scrapetest.FamilySize(families, name); got != 0 {
+				if got := collecttest.FamilySize(families, name); got != 0 {
 					t.Errorf("%d %s series, want none", got, name)
 				}
 			}
-			if got := scrapetest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 0 {
+			if got := collecttest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 0 {
 				t.Errorf("unhandled_status_fields = %v, want 0", got)
 			}
 		})
@@ -70,19 +70,19 @@ func TestATimeOfTheWrongTypeIsCounted(t *testing.T) {
 	// time is still read.
 
 	// Arrange
-	collector := scraping(derived(t, func(arguments map[string]any) { arguments["uptime"] = "long" }))
+	collector := collectorOf(derived(t, func(arguments map[string]any) { arguments["uptime"] = "long" }))
 
 	// Act
-	families := scrapetest.Gather(t, collector)
+	families := collecttest.Gather(t, collector)
 
 	// Assert
-	if got := scrapetest.FamilySize(families, "kea_dhcp4_start_time_seconds"); got != 0 {
+	if got := collecttest.FamilySize(families, "kea_dhcp4_start_time_seconds"); got != 0 {
 		t.Errorf("%d start_time_seconds series, want none", got)
 	}
-	if got := scrapetest.FamilySize(families, "kea_dhcp4_config_load_time_seconds"); got != 1 {
+	if got := collecttest.FamilySize(families, "kea_dhcp4_config_load_time_seconds"); got != 1 {
 		t.Errorf("%d config_load_time_seconds series, want 1", got)
 	}
-	if got := scrapetest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
+	if got := collecttest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
 		t.Errorf("unhandled_status_fields = %v, want 1", got)
 	}
 }

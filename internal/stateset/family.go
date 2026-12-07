@@ -14,24 +14,24 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// Noter notes a state the exporter does not know, under the field it came in.
-type Noter interface{ Note(key string) }
+// noter notes a state the exporter does not know, under its key.
+type noter interface{ Note(key string) }
 
 // Family is one StateSet metric family: its descriptor, the states it knows,
-// and the field of Kea's reply its state is read from.
+// and the name an unknown state is noted under.
 type Family struct {
-	desc   *prometheus.Desc
-	states []string
-	field  string
+	desc    *prometheus.Desc
+	states  []string
+	noteKey string
 }
 
-// NewFamily returns the StateSet family called name, with help, for the
-// state read from field. Its labels are labelNames, then "state".
-func NewFamily(name, help, field string, states []string, labelNames ...string) Family {
+// NewFamily returns the StateSet family called name, with help, noting an
+// unknown state under noteKey. Its labels are labelNames, then "state".
+func NewFamily(name, help, noteKey string, states []string, labelNames ...string) Family {
 	return Family{
-		desc:   prometheus.NewDesc(name, help, append(slices.Clone(labelNames), "state"), nil),
-		states: slices.Clone(states),
-		field:  field,
+		desc:    prometheus.NewDesc(name, help, append(slices.Clone(labelNames), "state"), nil),
+		states:  slices.Clone(states),
+		noteKey: noteKey,
 	}
 }
 
@@ -40,14 +40,14 @@ func (f Family) Desc() *prometheus.Desc { return f.desc }
 
 // Emit sends one series per known state, labelled with labelValues, 1 for
 // current and 0 for the rest. A current state the family does not know is
-// one more series at 1, and is noted to unhandled as field=current. An empty
-// current state sends nothing.
-func (f Family) Emit(out chan<- prometheus.Metric, current string, unhandled Noter, labelValues ...string) {
+// one more series at 1, and is noted to unhandled as noteKey=current. An
+// empty current state sends nothing.
+func (f Family) Emit(out chan<- prometheus.Metric, current string, unhandled noter, labelValues ...string) {
 	if current == "" {
 		return
 	}
 	if !slices.Contains(f.states, current) {
-		unhandled.Note(f.field + "=" + current)
+		unhandled.Note(f.noteKey + "=" + current)
 		f.send(out, current, 1, labelValues)
 	}
 	for _, state := range f.states {

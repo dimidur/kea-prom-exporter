@@ -1,7 +1,7 @@
-// Package keatest is what Kea says, for tests: replies captured from a live
-// Kea control socket, what a later Kea release would report, and an HTTP
+// Package keatest holds what Kea says: replies captured from a live Kea
+// control socket, what a later Kea release would report, and an HTTP
 // transport that answers in Kea's place. The fake Kea a scrape calls is
-// scrapetest.Kea. Only tests import it.
+// collecttest.Kea.
 package keatest
 
 // Replies captured from a live Kea 3.2.0 control socket, with hostnames

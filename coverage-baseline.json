@@ -11,10 +11,40 @@
     "config.go": {
       "statements": 90
     },
+    "internal/collect/collector.go": {
+      "statements": 95
+    },
+    "internal/collect/collecttest/clock.go": {
+      "statements": 95
+    },
+    "internal/collect/collecttest/kea.go": {
+      "statements": 95
+    },
+    "internal/collect/collecttest/logs.go": {
+      "statements": 95
+    },
+    "internal/collect/collecttest/notes.go": {
+      "statements": 95
+    },
+    "internal/collect/collecttest/read.go": {
+      "statements": 95
+    },
+    "internal/collect/collecttest/scraper.go": {
+      "statements": 95
+    },
+    "internal/collect/command.go": {
+      "statements": 95
+    },
+    "internal/collect/unhandled.go": {
+      "statements": 95
+    },
     "internal/field/read.go": {
       "statements": 95
     },
     "internal/ha/emit.go": {
+      "statements": 95
+    },
+    "internal/ha/ha.go": {
       "statements": 95
     },
     "internal/ha/identity.go": {
@@ -24,9 +54,6 @@
       "statements": 95
     },
     "internal/ha/payload.go": {
-      "statements": 95
-    },
-    "internal/ha/reading.go": {
       "statements": 95
     },
     "internal/kea/client.go": {
@@ -50,33 +77,6 @@
     "internal/kea/keatest/transport.go": {
       "statements": 95
     },
-    "internal/scrape/collector.go": {
-      "statements": 95
-    },
-    "internal/scrape/command.go": {
-      "statements": 95
-    },
-    "internal/scrape/scrapetest/kea.go": {
-      "statements": 95
-    },
-    "internal/scrape/scrapetest/logs.go": {
-      "statements": 95
-    },
-    "internal/scrape/scrapetest/notes.go": {
-      "statements": 95
-    },
-    "internal/scrape/scrapetest/parts.go": {
-      "statements": 95
-    },
-    "internal/scrape/scrapetest/read.go": {
-      "statements": 95
-    },
-    "internal/scrape/scrapetest/report.go": {
-      "statements": 95
-    },
-    "internal/scrape/unhandled.go": {
-      "statements": 95
-    },
     "internal/stateset/family.go": {
       "statements": 95
     },
@@ -89,13 +89,19 @@
     "internal/stats/metrics.go": {
       "statements": 95
     },
-    "internal/stats/part.go": {
-      "statements": 95
-    },
     "internal/stats/sample.go": {
       "statements": 95
     },
+    "internal/stats/scraper.go": {
+      "statements": 95
+    },
+    "internal/stats/statstest/logged.go": {
+      "statements": 95
+    },
     "internal/stats/statstest/unmapped.go": {
+      "statements": 95
+    },
+    "internal/stats/unhandled.go": {
       "statements": 95
     },
     "internal/status/boolean.go": {
@@ -107,13 +113,16 @@
     "internal/status/number.go": {
       "statements": 95
     },
-    "internal/status/part.go": {
+    "internal/status/scraper.go": {
       "statements": 95
     },
     "internal/status/service.go": {
       "statements": 95
     },
     "internal/status/sockets.go": {
+      "statements": 95
+    },
+    "internal/status/statustest/logged.go": {
       "statements": 95
     },
     "internal/status/threading.go": {

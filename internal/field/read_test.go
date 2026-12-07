@@ -5,8 +5,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/field"
-	"github.com/dimidur/kea-prom-exporter/internal/scrape/scrapetest"
 )
 
 // Tests for read.go: reading one field of Kea's reply that may be missing or
@@ -32,7 +32,7 @@ func TestAFieldIsReadOnlyWhenPresentAndOnlyMalformedIsNoted(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			var notes scrapetest.Notes
+			var notes collecttest.Notes
 
 			// Act
 			value, read := field.Read[float64](testCase.raw, "uptime", &notes)

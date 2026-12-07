@@ -68,9 +68,9 @@ func (o *options) keaSettings(password string) kea.Settings {
 }
 
 // envForFlag maps each flag to the environment variable that can set it.
-// Every flag that configures the running exporter is settable this way; the
-// container documentation leans on that. Meta-flags that exit immediately,
-// such as --version, are deliberately absent.
+// Every flag that configures the running exporter is settable this way.
+// Meta-flags that exit immediately, such as --version, are deliberately
+// absent.
 var envForFlag = map[string]string{
 	"listen":            "LISTEN",
 	"kea-url":           "KEA_URL",

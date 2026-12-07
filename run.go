@@ -4,8 +4,7 @@ package main
 // server it assembles to serve.
 //
 // One reason to change: the process lifecycle, from the command line to the
-// exit code each outcome maps to. What it takes from outside is declared
-// here, as what run needs; main.go supplies the real values.
+// exit code each outcome maps to.
 
 import (
 	"context"
@@ -20,13 +19,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
-	"github.com/dimidur/kea-prom-exporter/internal/scrape"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// process is the operating-system and build dependencies run takes from its
-// caller.
+// process is the operating system's and the build's facilities the exporter
+// runs on.
 type process struct {
 	stdout, stderr io.Writer
 	lookupEnv      func(key string) (string, bool)
@@ -58,7 +57,7 @@ var shutdownSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
 // run is the exporter, from the command line to its exit code. name is the
 // program name the usage message starts with, and args the arguments after it.
 func run(name string, args []string, proc process) int {
-	flags, opts := defineFlags(name, proc.stderr, len(roundParts))
+	flags, opts := defineFlags(name, proc.stderr, len(scraperConstructors))
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return exitOK
@@ -114,9 +113,9 @@ func runExporter(opts *options, proc process, logger *slog.Logger, build buildID
 		return exitFailure
 	}
 	logger.Info("listening", "addr", listener.Addr().String())
-	report := scrape.SelfReport{Log: logger, Now: proc.now}
-	alongside := append([]prometheus.Collector{buildInfoGauge(build)}, proc.runtimeCollectors...)
-	server := serverForSettings(settings, listener, proc.keaTransport, logger, report, alongside)
+	collector := newCollector(kea.NewClient(settings, proc.keaTransport), logger, proc.now)
+	exporterCollectors := append([]prometheus.Collector{buildInfoGauge(build)}, proc.runtimeCollectors...)
+	server := newMetricsServer(settings, collector, exporterCollectors, listener, logger)
 
 	if err := server.serveUntilSignal(ctx, stop); err != nil {
 		logger.Error("http server failed", "err", err)
@@ -125,21 +124,18 @@ func runExporter(opts *options, proc process, logger *slog.Logger, build buildID
 	return exitOK
 }
 
-// serverForSettings assembles the server that settings describe, logging to
-// log and serving on listener the Kea collector, which reaches Kea through
-// transport and reports on its own work through report, and beside it
-// alongside.
-func serverForSettings(settings kea.Settings, listener net.Listener, transport http.RoundTripper, log *slog.Logger, report scrape.SelfReport, alongside []prometheus.Collector) drainingServer {
-	collector := newCollector(kea.NewClient(settings, transport), report)
-	reg := newRegistry(collector, alongside)
+// newMetricsServer returns the server that serves collector and others on
+// listener, logging to log, and that waits on shutdown for the slowest scrape
+// settings allow.
+func newMetricsServer(settings kea.Settings, collector *collect.Collector, others []prometheus.Collector, listener net.Listener, log *slog.Logger) drainingServer {
+	reg := newRegistry(collector, others)
 	return newDrainingServer(reg, listener, log, collector.MaxScrapeDuration(settings.CommandTimeout()))
 }
 
-// newRegistry returns the registry that /metrics serves: collector, and the
-// collectors alongside it.
-func newRegistry(collector prometheus.Collector, alongside []prometheus.Collector) *prometheus.Registry {
+// newRegistry returns a registry holding collector and others.
+func newRegistry(collector prometheus.Collector, others []prometheus.Collector) *prometheus.Registry {
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collector)
-	reg.MustRegister(alongside...)
+	reg.MustRegister(others...)
 	return reg
 }

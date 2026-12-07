@@ -4,7 +4,7 @@ package keatest
 // capture by an edit, as CONTRIBUTING allows under "Tests without a Kea
 // instance".
 //
-// One reason to change: how a test builds a payload from a capture.
+// One reason to change: how a payload is derived from a capture.
 
 import (
 	"bytes"

@@ -6,25 +6,25 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
-	"github.com/dimidur/kea-prom-exporter/internal/scrape/scrapetest"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
-// Tests for round.go: the parts a scrape round is made of, and the round they
-// make together.
+// Tests for round.go: the scrapers a scrape round is made of, and the round
+// they make together.
 
 func TestTheRoundSendsStatisticsThenStatus(t *testing.T) {
 	// The order is the order of the per-command series and of the log lines
-	// of a failed scrape, and each part's command is the one Kea is sent.
+	// of a failed scrape, and each scraper's command is the one Kea is sent.
 
 	// Arrange
 	kea := healthyKea(t)
 	want := []string{"statistic-get-all", "status-get"}
 
 	// Act
-	scrapetest.CollectAll(newCollector(kea, scrapetest.Report(scrapetest.QuietLogger)))
+	collecttest.CollectAll(newCollector(kea, collecttest.QuietLogger, collecttest.Stopped))
 
 	// Assert
 	var sent []string
@@ -38,16 +38,16 @@ func TestTheRoundSendsStatisticsThenStatus(t *testing.T) {
 
 func TestAHealthyKeaIsKeaUp(t *testing.T) {
 	// kea_up is the metric alerts are built on; against the captured healthy
-	// Kea every part reads its reply, so it must say 1.
+	// Kea every scraper reads its reply, so it must say 1.
 
 	// Arrange
-	collector := newCollector(healthyKea(t), scrapetest.Report(scrapetest.QuietLogger))
+	collector := newCollector(healthyKea(t), collecttest.QuietLogger, collecttest.Stopped)
 
 	// Act
-	families := scrapetest.Gather(t, collector)
+	families := collecttest.Gather(t, collector)
 
 	// Assert
-	if got := scrapetest.SumOf(families, "kea_up"); got != 1 {
+	if got := collecttest.SumOf(families, "kea_up"); got != 1 {
 		t.Errorf("kea_up = %v, want 1 when every command succeeds", got)
 	}
 }
@@ -57,13 +57,13 @@ func TestAnUnreachableKeaReportsDownRatherThanFailing(t *testing.T) {
 	// empty scrape: "down" has to be observable.
 
 	// Arrange
-	collector := newCollector(&scrapetest.Kea{}, scrapetest.Report(scrapetest.QuietLogger))
+	collector := newCollector(&collecttest.Kea{}, collecttest.QuietLogger, collecttest.Stopped)
 
 	// Act
-	families := scrapetest.Gather(t, collector)
+	families := collecttest.Gather(t, collector)
 
 	// Assert
-	if got := scrapetest.SumOf(families, "kea_up"); got != 0 || len(families) == 0 {
+	if got := collecttest.SumOf(families, "kea_up"); got != 0 || len(families) == 0 {
 		t.Errorf("kea_up = %v over %d families, want 0 when the control socket errors", got, len(families))
 	}
 }
@@ -73,7 +73,7 @@ func TestMetricNamesSatisfyPromlint(t *testing.T) {
 	// _total suffix, which is reserved for counters.
 
 	// Arrange
-	collector := newCollector(healthyKea(t), scrapetest.Report(scrapetest.QuietLogger))
+	collector := newCollector(healthyKea(t), collecttest.QuietLogger, collecttest.Stopped)
 
 	// Act
 	problems, err := testutil.CollectAndLint(collector)
@@ -94,7 +94,7 @@ func TestCollectDoesNotDependOnAChannelBuffer(t *testing.T) {
 	// demonstrate anything about the helper.
 
 	// Arrange
-	collector := newCollector(healthyKea(t), scrapetest.Report(scrapetest.QuietLogger))
+	collector := newCollector(healthyKea(t), collecttest.QuietLogger, collecttest.Stopped)
 	// A floor, not an equality: adding metrics is expected, losing them is a
 	// regression. emittedToday is what the real captures produce today;
 	// raise it when metrics are added, since a floor below today's count
@@ -123,36 +123,36 @@ func TestCollectDoesNotDependOnAChannelBuffer(t *testing.T) {
 
 func TestConcurrentScrapesAreRaceFree(t *testing.T) {
 	// Prometheus may call Collect concurrently when scrapes overlap, so every
-	// part's state must be safe under that. Statistics the exporter does not
+	// scraper's state must be safe under that. Statistics the exporter does not
 	// know make every scrape note unmapped keys, and a failing status-get
 	// makes every scrape count an error, so an unsynchronised write to either
 	// is what `go test -race` flags here, and a lost or doubled note shows in
 	// the count.
 
 	// Arrange
-	kea := &scrapetest.Kea{Replies: map[string]json.RawMessage{"statistic-get-all": keatest.DriftedStatistics(t)}}
-	collector := newCollector(kea, scrapetest.Report(scrapetest.QuietLogger))
+	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{"statistic-get-all": keatest.DriftedStatistics(t)}}
+	collector := newCollector(kea, collecttest.QuietLogger, collecttest.Stopped)
 	const scrapes = 8
 
 	// Act
 	var running sync.WaitGroup
 	for range scrapes {
-		running.Go(func() { scrapetest.CollectAll(collector) })
+		running.Go(func() { collecttest.CollectAll(collector) })
 	}
 	running.Wait()
 
 	// Assert
-	if got := scrapetest.SumFamily(t, collector, "kea_exporter_unhandled_statistics"); got != float64(len(keatest.FutureStatistics)) {
+	if got := collecttest.SumGathered(t, collector, "kea_exporter_unhandled_statistics"); got != float64(len(keatest.FutureStatistics)) {
 		t.Errorf("kea_exporter_unhandled_statistics = %v after %d concurrent scrapes, want %d", got, scrapes, len(keatest.FutureStatistics))
 	}
 }
 
-func TestAnHALabelCollisionDoesNotCostTheOtherParts(t *testing.T) {
-	// A registry fails a whole scrape on a duplicate series, so the HA part
-	// keeps colliding relationships apart; otherwise one HA oddity would take
-	// the statistics with it. Kea refuses a configuration that produces this
-	// input, but it is defended against anyway (docs/explanation/metrics.md,
-	// "Defensive choices").
+func TestAnHALabelCollisionDoesNotCostTheStatistics(t *testing.T) {
+	// A registry fails a whole scrape on a duplicate series, so the HA
+	// package keeps colliding relationships apart; otherwise one HA oddity
+	// would take the statistics with it. Kea refuses a configuration that
+	// produces this input, but it is defended against anyway
+	// (docs/explanation/metrics.md, "Defensive choices").
 
 	// Arrange: two unnamed relationships, which arrive at the same labels.
 	kea := healthyKea(t)
@@ -161,13 +161,13 @@ func TestAnHALabelCollisionDoesNotCostTheOtherParts(t *testing.T) {
 	   "remote":{"age":1,"communication-interrupted":false,"in-touch":true}}},
 	  {"ha-mode":"hot-standby","ha-servers":{"local":{"role":"primary","state":"waiting"},
 	   "remote":{"age":2,"communication-interrupted":false,"in-touch":true}}}]}`)
-	collector := newCollector(kea, scrapetest.Report(scrapetest.QuietLogger))
+	collector := newCollector(kea, collecttest.QuietLogger, collecttest.Stopped)
 
 	// Act
-	families := scrapetest.Gather(t, collector)
+	families := collecttest.Gather(t, collector)
 
 	// Assert
-	if got := scrapetest.ValuesByLabel(families, "kea_dhcp4_addresses_assigned", "subnet"); got["1"] != 23 {
+	if got := collecttest.ValuesByLabel(families, "kea_dhcp4_addresses_assigned", "subnet"); got["1"] != 23 {
 		t.Errorf("kea_dhcp4_addresses_assigned = %v, want subnet 1 at 23 beside the colliding relationships", got)
 	}
 }

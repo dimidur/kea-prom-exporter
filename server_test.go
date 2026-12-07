@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dimidur/kea-prom-exporter/internal/scrape/scrapetest"
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
 // Tests for server.go: serving /metrics and draining on a signal.
 
-// errShutdownFailed is what a fake server's shutdown fails with.
+// errShutdownFailed is a shutdown that fails to close its listener.
 var errShutdownFailed = errors.New("close listener: bad file descriptor")
 
 // signalledContext returns a context whose shutdown signal has already
@@ -37,7 +37,7 @@ func TestTheHTTPServerServesTheRegistry(t *testing.T) {
 	// Arrange
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(prometheus.NewCounter(prometheus.CounterOpts{Name: "marker_total", Help: "Marker."}))
-	handler := newHTTPServer(reg, scrapetest.QuietLogger, time.Minute).Handler
+	handler := newHTTPServer(reg, collecttest.QuietLogger, time.Minute).Handler
 
 	// Act
 	metrics := serve(handler, "/metrics")
@@ -90,7 +90,7 @@ func TestConcurrentScrapesShareOneCollection(t *testing.T) {
 	var collections atomic.Int32
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(countingCollector{prometheus.NewDesc("counted", "Counted.", nil, nil), &collections})
-	handler := newHTTPServer(reg, scrapetest.QuietLogger, time.Minute).Handler
+	handler := newHTTPServer(reg, collecttest.QuietLogger, time.Minute).Handler
 	first := &stalledWriter{header: http.Header{}, writing: make(chan struct{}), release: make(chan struct{})}
 	firstDone := make(chan struct{})
 	go func() {
@@ -121,7 +121,7 @@ func TestTheHTTPServerBoundsItsConnectionsAndLogsItsErrors(t *testing.T) {
 	// TLS handshakes) must reach the configured logger and level.
 
 	// Arrange
-	logger, logs := scrapetest.CapturingLogger(slog.LevelError)
+	logger, logs := collecttest.CapturingLogger(slog.LevelError)
 	const writeTimeout = 7 * time.Second
 
 	// Act
@@ -156,7 +156,7 @@ func TestTheHTTPServerLogsWhyAScrapeFailed(t *testing.T) {
 	// Arrange
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(failingCollector{prometheus.NewDesc("failing", "Always fails.", nil, nil)})
-	logger, logs := scrapetest.CapturingLogger(slog.LevelInfo)
+	logger, logs := collecttest.CapturingLogger(slog.LevelInfo)
 	handler := newHTTPServer(reg, logger, time.Minute).Handler
 
 	// Act
@@ -211,7 +211,7 @@ func TestAResponseIsBoundedByTheShutdownGrace(t *testing.T) {
 	const wantSpan = 7 * time.Second
 
 	// Act
-	server := newDrainingServer(prometheus.NewRegistry(), listener, scrapetest.QuietLogger, slowestScrape)
+	server := newDrainingServer(prometheus.NewRegistry(), listener, collecttest.QuietLogger, slowestScrape)
 
 	// Assert
 	served, ok := server.httpServer.(listeningServer)
@@ -221,7 +221,7 @@ func TestAResponseIsBoundedByTheShutdownGrace(t *testing.T) {
 	if server.grace != wantSpan || served.WriteTimeout != wantSpan {
 		t.Errorf("grace %v and write timeout %v, want both %v", server.grace, served.WriteTimeout, wantSpan)
 	}
-	if server.log != scrapetest.QuietLogger {
+	if server.log != collecttest.QuietLogger {
 		t.Error("the server does not log to the given logger")
 	}
 }
@@ -243,7 +243,7 @@ func TestServeUntilSignalReturnsWhatServeFailedWith(t *testing.T) {
 			// Arrange
 			srv := newFakeServer()
 			srv.serveResult = testCase.serveResult
-			server := drainingServer{httpServer: srv, grace: time.Second, log: scrapetest.QuietLogger}
+			server := drainingServer{httpServer: srv, grace: time.Second, log: collecttest.QuietLogger}
 
 			// Act
 			err := server.serveUntilSignal(t.Context(), func() {})
@@ -267,7 +267,7 @@ func TestServeUntilSignalShutsDownWithinTheGrace(t *testing.T) {
 
 	// Arrange
 	srv := newFakeServer()
-	logger, logs := scrapetest.CapturingLogger(slog.LevelInfo)
+	logger, logs := collecttest.CapturingLogger(slog.LevelInfo)
 	const grace = time.Minute
 	server := drainingServer{httpServer: srv, grace: grace, log: logger}
 	ctx := signalledContext(t)
@@ -308,7 +308,7 @@ func TestServeUntilSignalReturnsAServeFailureThatMetTheSignal(t *testing.T) {
 	// Arrange
 	srv := newFakeServer()
 	srv.serveResultAtShutdown = errAcceptFailed
-	server := drainingServer{httpServer: srv, grace: time.Second, log: scrapetest.QuietLogger}
+	server := drainingServer{httpServer: srv, grace: time.Second, log: collecttest.QuietLogger}
 	ctx := signalledContext(t)
 
 	// Act
@@ -373,7 +373,7 @@ func TestServingEndsCleanWhenOnlyTheGraceExpired(t *testing.T) {
 			// Arrange
 			srv := newFakeServer()
 			srv.shutdownResult = testCase.shutdownResult
-			logger, logs := scrapetest.CapturingLogger(slog.LevelInfo)
+			logger, logs := collecttest.CapturingLogger(slog.LevelInfo)
 			server := drainingServer{httpServer: srv, grace: time.Second, log: logger}
 			ctx := signalledContext(t)
 

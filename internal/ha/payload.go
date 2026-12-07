@@ -13,8 +13,7 @@ const (
 )
 
 // localServer is the local half of a relationship. Kea sets server-name even
-// in the modes where it omits the remote half, which is what makes it a
-// usable fallback.
+// in the modes where it omits the remote half.
 type localServer struct {
 	Role       string `json:"role"`
 	State      string `json:"state"`
@@ -35,8 +34,7 @@ type partnerServer struct {
 }
 
 // relationship is one entry of status-get's high-availability list: one
-// relationship as this server sees it. Only the fields emit.go and
-// identity.go read are decoded.
+// relationship as this server sees it.
 type relationship struct {
 	HAMode    string `json:"ha-mode"`
 	HAServers struct {

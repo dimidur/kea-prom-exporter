@@ -3,7 +3,7 @@ package keatest
 // What a Kea newer than the captured one reports: the healthy capture with
 // statistics no release has added yet.
 //
-// One reason to change: what the tests take a later Kea release to add.
+// One reason to change: which statistics a later Kea release is taken to add.
 
 import (
 	"encoding/json"

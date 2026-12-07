@@ -117,7 +117,7 @@ func (s *fakeServer) Shutdown(ctx context.Context) error {
 	return s.shutdownResult
 }
 
-// errAcceptFailed is what a fake server's listener fails with.
+// errAcceptFailed is an accept failure of a process out of file descriptors.
 var errAcceptFailed = errors.New("accept: too many open files")
 
 // serverErrorProbe is a message written to a server's ErrorLog to find out

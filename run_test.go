@@ -19,18 +19,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
-	"github.com/dimidur/kea-prom-exporter/internal/scrape/scrapetest"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
 // Tests for run.go: the process from command line to exit code.
 
-// testRun is a process for run with nothing real behind it, and what it
-// records. It listens on listener, and the shutdown signal arrives when the
-// test calls deliverSignal.
-type testRun struct {
+// fakeProcess is a process with nothing real behind it, and what it records.
+// It listens on listener, and the shutdown signal arrives on deliverSignal.
+type fakeProcess struct {
 	proc           process
 	stdout, stderr bytes.Buffer
 	listener       *fakeListener
@@ -45,49 +44,49 @@ type testRun struct {
 	logAtRelease string
 }
 
-// newTestRun returns a testRun whose process reads files and env from the
-// given maps.
-func newTestRun(files map[string]string, env map[string]string) *testRun {
-	test := &testRun{listener: newFakeListener()}
+// newFakeProcess returns a fakeProcess whose process reads files and env
+// from the given maps.
+func newFakeProcess(files map[string]string, env map[string]string) *fakeProcess {
+	fake := &fakeProcess{listener: newFakeListener()}
 	signalled, deliver := context.WithCancel(context.Background())
-	test.deliverSignal = deliver
-	test.proc = process{
-		stdout:    &test.stdout,
-		stderr:    &test.stderr,
+	fake.deliverSignal = deliver
+	fake.proc = process{
+		stdout:    &fake.stdout,
+		stderr:    &fake.stderr,
 		lookupEnv: envOf(env),
 		readFile:  filesOf(files),
 		listen: func(network, address string) (net.Listener, error) {
-			test.listened = append(test.listened, network+" "+address)
-			return test.listener, nil
+			fake.listened = append(fake.listened, network+" "+address)
+			return fake.listener, nil
 		},
 		notifyContext: func(_ context.Context, signals ...os.Signal) (context.Context, context.CancelFunc) {
-			test.signals = signals
-			return signalled, test.releaseSignals
+			fake.signals = signals
+			return signalled, fake.releaseSignals
 		},
 		keaTransport:      keatest.StubTransport{Err: keatest.ErrNoKea},
-		adoptLogger:       func(logger *slog.Logger) { test.adopted = append(test.adopted, logger) },
+		adoptLogger:       func(logger *slog.Logger) { fake.adopted = append(fake.adopted, logger) },
 		build:             buildSource{readInfo: func() (*debug.BuildInfo, bool) { return nil, false }},
-		now:               (&scrapetest.Clock{}).Now,
+		now:               collecttest.Stopped,
 		runtimeCollectors: []prometheus.Collector{runtimeProbe()},
 	}
-	return test
+	return fake
 }
 
 // releaseSignals is the process's release of signal handling: it records the
 // call and, the first time, what had been logged by then.
-func (test *testRun) releaseSignals() {
-	if test.releases == 0 {
-		test.logAtRelease = test.stderr.String()
+func (fake *fakeProcess) releaseSignals() {
+	if fake.releases == 0 {
+		fake.logAtRelease = fake.stderr.String()
 	}
-	test.releases++
+	fake.releases++
 }
 
 // assertExited fails the test unless the process exited with want, showing
 // what it logged.
-func (test *testRun) assertExited(t *testing.T, code, want int) {
+func (fake *fakeProcess) assertExited(t *testing.T, code, want int) {
 	t.Helper()
 	if code != want {
-		t.Errorf("exit code = %d, want %d; stderr = %q", code, want, test.stderr.String())
+		t.Errorf("exit code = %d, want %d; stderr = %q", code, want, fake.stderr.String())
 	}
 }
 
@@ -95,22 +94,22 @@ func (test *testRun) assertExited(t *testing.T, code, want int) {
 // where its exit code arrives. The shutdown signal is delivered at cleanup at
 // the latest, so a run that serves when it should not fails its test rather
 // than hanging the suite.
-func startRun(t *testing.T, test *testRun, name string, args ...string) <-chan int {
+func startRun(t *testing.T, fake *fakeProcess, name string, args ...string) <-chan int {
 	t.Helper()
 	exited := make(chan int, 1)
-	go func() { exited <- run(name, args, test.proc) }()
-	t.Cleanup(test.deliverSignal)
+	go func() { exited <- run(name, args, fake.proc) }()
+	t.Cleanup(fake.deliverSignal)
 	return exited
 }
 
 // runToExit runs the process as kea-prom-exporter with args and returns its
 // exit code, failing the test if it does not exit.
-func runToExit(t *testing.T, test *testRun, args ...string) int {
+func runToExit(t *testing.T, fake *fakeProcess, args ...string) int {
 	t.Helper()
-	return receive(t, startRun(t, test, "kea-prom-exporter", args...), "run to exit")
+	return receive(t, startRun(t, fake, "kea-prom-exporter", args...), "run to exit")
 }
 
-// logRecord is the part of a JSON log record the tests read.
+// logRecord is a JSON log record's level, message and error.
 type logRecord struct{ Level, Msg, Err string }
 
 // jsonLogRecords decodes each line of stderr as a JSON log record, failing
@@ -188,34 +187,34 @@ func TestRunServesUntilASignalAndExitsCleanly(t *testing.T) {
 	// 0.
 
 	// Arrange
-	test := newTestRun(nil, nil)
-	test.deliverSignal()
+	fake := newFakeProcess(nil, nil)
+	fake.deliverSignal()
 	wantLogged := []string{"msg=listening addr=127.0.0.1:9547", `msg="shutting down" grace=7s`}
 	wantListened := []string{"tcp :9999"}
 	wantSignals := []os.Signal{os.Interrupt, syscall.SIGTERM}
 
 	// Act
-	code := runToExit(t, test, "--listen=:9999", "--kea-timeout=3s")
+	code := runToExit(t, fake, "--listen=:9999", "--kea-timeout=3s")
 
 	// Assert
-	test.assertExited(t, code, exitOK)
-	if !slices.Equal(test.listened, wantListened) {
-		t.Errorf("listened on %v, want %v", test.listened, wantListened)
+	fake.assertExited(t, code, exitOK)
+	if !slices.Equal(fake.listened, wantListened) {
+		t.Errorf("listened on %v, want %v", fake.listened, wantListened)
 	}
-	if !slices.Equal(test.signals, wantSignals) {
-		t.Errorf("shutdown signals = %v, want SIGINT and SIGTERM", test.signals)
+	if !slices.Equal(fake.signals, wantSignals) {
+		t.Errorf("shutdown signals = %v, want SIGINT and SIGTERM", fake.signals)
 	}
-	if test.releases == 0 || strings.Contains(test.logAtRelease, "shutting down") {
+	if fake.releases == 0 || strings.Contains(fake.logAtRelease, "shutting down") {
 		t.Errorf("signal handling released %d times, first with stderr %q; want it released before shutting down",
-			test.releases, test.logAtRelease)
+			fake.releases, fake.logAtRelease)
 	}
 	for _, line := range wantLogged {
-		if !strings.Contains(test.stderr.String(), line) {
-			t.Errorf("stderr = %q, want %s", test.stderr.String(), line)
+		if !strings.Contains(fake.stderr.String(), line) {
+			t.Errorf("stderr = %q, want %s", fake.stderr.String(), line)
 		}
 	}
-	if test.stdout.Len() != 0 {
-		t.Errorf("stdout = %q, want nothing; logs belong on stderr", test.stdout.String())
+	if fake.stdout.Len() != 0 {
+		t.Errorf("stdout = %q, want nothing; logs belong on stderr", fake.stdout.String())
 	}
 }
 
@@ -226,36 +225,36 @@ func TestRunServesMetricsFromTheConfiguredKea(t *testing.T) {
 	// process's logger. The process keeps serving until a signal arrives.
 
 	// Arrange: every request to Kea takes one second of the process's clock.
-	test := newTestRun(nil, nil)
-	test.proc.build.readInfo = sentinelBuildInfo
-	clock := &scrapetest.Clock{}
-	test.proc.now = clock.Now
-	test.proc.keaTransport = keatest.StubTransport{Err: keatest.ErrNoKea, Observe: func(*http.Request) { clock.Advance(time.Second) }}
+	fake := newFakeProcess(nil, nil)
+	fake.proc.build.readInfo = sentinelBuildInfo
+	clock := &collecttest.Clock{}
+	fake.proc.now = clock.Now
+	fake.proc.keaTransport = keatest.StubTransport{Err: keatest.ErrNoKea, Observe: func(*http.Request) { clock.Advance(time.Second) }}
 	wantMetrics := []string{
 		"kea_up 0", `revision="abc123"`, `goversion="go0.0.0-sentinel"`,
-		fmt.Sprintf("kea_scrape_duration_seconds %d", len(roundParts)),
+		fmt.Sprintf("kea_scrape_duration_seconds %d", len(scraperConstructors)),
 		runtimeProbeSample,
 	}
 	wantLogged := []string{`level=ERROR msg="control command failed"`, "kea.test:8001", keatest.ErrNoKea.Error()}
-	exited := startRun(t, test, "kea-prom-exporter", "--kea-url=http://kea.test:8001/")
+	exited := startRun(t, fake, "kea-prom-exporter", "--kea-url=http://kea.test:8001/")
 
 	// Act
-	body := scrapeMetrics(t, test.listener.dial(t))
+	body := scrapeMetrics(t, fake.listener.dial(t))
 	// A second scrape fails the test if run stopped serving after the first.
-	scrapeMetrics(t, test.listener.dial(t))
-	test.deliverSignal()
+	scrapeMetrics(t, fake.listener.dial(t))
+	fake.deliverSignal()
 	code := receive(t, exited, "run to exit")
 
 	// Assert
-	test.assertExited(t, code, exitOK)
+	fake.assertExited(t, code, exitOK)
 	for _, want := range wantMetrics {
 		if !strings.Contains(body, want) {
 			t.Errorf("/metrics = %q, want %s", body, want)
 		}
 	}
 	for _, want := range wantLogged {
-		if !strings.Contains(test.stderr.String(), want) {
-			t.Errorf("stderr = %q, want %s from the configured Kea through the process's transport", test.stderr.String(), want)
+		if !strings.Contains(fake.stderr.String(), want) {
+			t.Errorf("stderr = %q, want %s from the configured Kea through the process's transport", fake.stderr.String(), want)
 		}
 	}
 }
@@ -288,25 +287,25 @@ func TestRunSendsKeaTheCredentialsItIsGiven(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			test := newTestRun(testCase.files, testCase.env)
+			fake := newFakeProcess(testCase.files, testCase.env)
 			var credentials []string
-			test.proc.keaTransport = keatest.StubTransport{
+			fake.proc.keaTransport = keatest.StubTransport{
 				Err: keatest.ErrNoKea,
 				Observe: func(req *http.Request) {
 					user, password, _ := req.BasicAuth()
 					credentials = append(credentials, user+":"+password)
 				},
 			}
-			want := slices.Repeat([]string{"exporter:kea-password"}, len(roundParts))
-			exited := startRun(t, test, "kea-prom-exporter", append([]string{"--kea-user=exporter"}, testCase.args...)...)
+			want := slices.Repeat([]string{"exporter:kea-password"}, len(scraperConstructors))
+			exited := startRun(t, fake, "kea-prom-exporter", append([]string{"--kea-user=exporter"}, testCase.args...)...)
 
 			// Act
-			scrapeMetrics(t, test.listener.dial(t))
-			test.deliverSignal()
+			scrapeMetrics(t, fake.listener.dial(t))
+			fake.deliverSignal()
 			code := receive(t, exited, "run to exit")
 
 			// Assert
-			test.assertExited(t, code, exitOK)
+			fake.assertExited(t, code, exitOK)
 			if !slices.Equal(credentials, want) {
 				t.Errorf("credentials sent = %q, want %q", credentials, want)
 			}
@@ -329,16 +328,16 @@ func TestRunLogsInTheConfiguredFormat(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			test := newTestRun(nil, testCase.env)
-			test.deliverSignal()
+			fake := newFakeProcess(nil, testCase.env)
+			fake.deliverSignal()
 
 			// Act
-			code := runToExit(t, test, testCase.args...)
+			code := runToExit(t, fake, testCase.args...)
 
 			// Assert
-			test.assertExited(t, code, exitOK)
-			if records := jsonLogRecords(t, test.stderr.String()); len(records) < 2 {
-				t.Errorf("stderr = %q, want the listening and shutdown lines", test.stderr.String())
+			fake.assertExited(t, code, exitOK)
+			if records := jsonLogRecords(t, fake.stderr.String()); len(records) < 2 {
+				t.Errorf("stderr = %q, want the listening and shutdown lines", fake.stderr.String())
 			}
 		})
 	}
@@ -351,24 +350,24 @@ func TestRunMakesTheConfiguredLoggerTheProcessWideOne(t *testing.T) {
 	// level instead of breaking a JSON log stream with a plain-text line.
 
 	// Arrange
-	test := newTestRun(nil, nil)
-	test.deliverSignal()
+	fake := newFakeProcess(nil, nil)
+	fake.deliverSignal()
 	const probe = "adopted logger probe"
 
 	// Act
-	code := runToExit(t, test, "--log-format=json", "--log-level=warn")
+	code := runToExit(t, fake, "--log-format=json", "--log-level=warn")
 
 	// Assert
-	test.assertExited(t, code, exitOK)
-	if len(test.adopted) != 1 {
-		t.Fatalf("adopted %d loggers, want the configured one once", len(test.adopted))
+	fake.assertExited(t, code, exitOK)
+	if len(fake.adopted) != 1 {
+		t.Fatalf("adopted %d loggers, want the configured one once", len(fake.adopted))
 	}
-	test.stderr.Reset()
-	test.adopted[0].Info("below the configured level")
-	test.adopted[0].Warn(probe)
-	records := jsonLogRecords(t, test.stderr.String())
+	fake.stderr.Reset()
+	fake.adopted[0].Info("below the configured level")
+	fake.adopted[0].Warn(probe)
+	records := jsonLogRecords(t, fake.stderr.String())
 	if len(records) != 1 || records[0].Msg != probe {
-		t.Errorf("adopted logger wrote %q, want only the warning, as JSON on stderr", test.stderr.String())
+		t.Errorf("adopted logger wrote %q, want only the warning, as JSON on stderr", fake.stderr.String())
 	}
 }
 
@@ -387,16 +386,16 @@ func TestRunLogsAtTheConfiguredLevel(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			test := newTestRun(nil, testCase.env)
-			test.deliverSignal()
+			fake := newFakeProcess(nil, testCase.env)
+			fake.deliverSignal()
 
 			// Act
-			code := runToExit(t, test, testCase.args...)
+			code := runToExit(t, fake, testCase.args...)
 
 			// Assert
-			test.assertExited(t, code, exitOK)
-			if test.stderr.Len() != 0 {
-				t.Errorf("stderr = %q, want nothing below error at --log-level=error", test.stderr.String())
+			fake.assertExited(t, code, exitOK)
+			if fake.stderr.Len() != 0 {
+				t.Errorf("stderr = %q, want nothing below error at --log-level=error", fake.stderr.String())
 			}
 		})
 	}
@@ -415,7 +414,7 @@ func TestRunAnswersHelpAndBadFlags(t *testing.T) {
 		want     int
 		wantSaid string
 	}{
-		{"help", []string{"-h"}, exitOK, fmt.Sprintf("budget %d of these", len(roundParts))},
+		{"help", []string{"-h"}, exitOK, fmt.Sprintf("budget %d of these", len(scraperConstructors))},
 		{"unknown flag", []string{"--no-such-flag"}, exitUsage, "flag provided but not defined: -no-such-flag"},
 		{"stray argument", []string{"--log-level=debug", "stray", "--kea-user=exporter"}, exitUsage, `unexpected argument "stray"`},
 		{"a trailing stray argument", []string{"stray"}, exitUsage, `unexpected argument "stray"`},
@@ -424,20 +423,20 @@ func TestRunAnswersHelpAndBadFlags(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			test := newTestRun(nil, nil)
+			fake := newFakeProcess(nil, nil)
 
 			// Act
-			code := receive(t, startRun(t, test, "/usr/local/bin/kea-prom-exporter", testCase.args...), "run to exit")
+			code := receive(t, startRun(t, fake, "/usr/local/bin/kea-prom-exporter", testCase.args...), "run to exit")
 
 			// Assert
-			test.assertExited(t, code, testCase.want)
-			if !strings.Contains(test.stderr.String(), testCase.wantSaid) {
-				t.Errorf("stderr = %q, want it to say %q", test.stderr.String(), testCase.wantSaid)
+			fake.assertExited(t, code, testCase.want)
+			if !strings.Contains(fake.stderr.String(), testCase.wantSaid) {
+				t.Errorf("stderr = %q, want it to say %q", fake.stderr.String(), testCase.wantSaid)
 			}
-			if !strings.Contains(test.stderr.String(), "Usage of /usr/local/bin/kea-prom-exporter:") {
-				t.Errorf("stderr = %q, want the usage under the program's name", test.stderr.String())
+			if !strings.Contains(fake.stderr.String(), "Usage of /usr/local/bin/kea-prom-exporter:") {
+				t.Errorf("stderr = %q, want the usage under the program's name", fake.stderr.String())
 			}
-			if test.listened != nil {
+			if fake.listened != nil {
 				t.Error("the process listened although its command line was not one to serve")
 			}
 		})
@@ -451,20 +450,20 @@ func TestRunPrintsTheVersionItWasBuiltWith(t *testing.T) {
 	// the build info Go stamped into the binary.
 
 	// Arrange
-	test := newTestRun(nil, nil)
-	test.proc.build = buildSource{version: "1.2.3", revision: "def456", readInfo: sentinelBuildInfo}
+	fake := newFakeProcess(nil, nil)
+	fake.proc.build = buildSource{version: "1.2.3", revision: "def456", readInfo: sentinelBuildInfo}
 	const want = "kea-prom-exporter 1.2.3 (revision def456, go0.0.0-sentinel)\n"
 
 	// Act
-	code := runToExit(t, test, "--version")
+	code := runToExit(t, fake, "--version")
 
 	// Assert
-	test.assertExited(t, code, exitOK)
-	if test.stdout.String() != want {
-		t.Errorf("stdout = %q, want %q", test.stdout.String(), want)
+	fake.assertExited(t, code, exitOK)
+	if fake.stdout.String() != want {
+		t.Errorf("stdout = %q, want %q", fake.stdout.String(), want)
 	}
-	if test.stderr.Len() != 0 || test.listened != nil {
-		t.Errorf("--version logged %q or listened on %v; it must only print", test.stderr.String(), test.listened)
+	if fake.stderr.Len() != 0 || fake.listened != nil {
+		t.Errorf("--version logged %q or listened on %v; it must only print", fake.stderr.String(), fake.listened)
 	}
 }
 
@@ -475,17 +474,17 @@ func TestRunReportsConfigurationProblemsAndCarriesOn(t *testing.T) {
 
 	// Arrange: JSON, so a warning written by any logger other than the
 	// configured one would not decode.
-	test := newTestRun(nil, map[string]string{"KEA_TIMEOUT": "twelve", "LOG_FORMAT": "json"})
-	test.deliverSignal()
+	fake := newFakeProcess(nil, map[string]string{"KEA_TIMEOUT": "twelve", "LOG_FORMAT": "json"})
+	fake.deliverSignal()
 	badSettings := []string{"KEA_TIMEOUT", "--log-level"}
 
 	// Act
-	code := runToExit(t, test, "--log-level=warning")
+	code := runToExit(t, fake, "--log-level=warning")
 
 	// Assert
-	test.assertExited(t, code, exitOK)
+	fake.assertExited(t, code, exitOK)
 	var problems []string
-	for _, record := range jsonLogRecords(t, test.stderr.String()) {
+	for _, record := range jsonLogRecords(t, fake.stderr.String()) {
 		if record.Level == "WARN" && record.Msg == "configuration problem" {
 			problems = append(problems, record.Err)
 		}
@@ -511,7 +510,7 @@ func TestRunRefusesToStartWithoutWhatItNeeds(t *testing.T) {
 	tests := []struct {
 		name        string
 		args        []string
-		adjust      func(*testRun)
+		adjust      func(*fakeProcess)
 		wantLog     string
 		wantCause   string
 		served      bool
@@ -532,8 +531,8 @@ func TestRunRefusesToStartWithoutWhatItNeeds(t *testing.T) {
 		{
 			name: "an address already in use",
 			args: []string{"--listen=:9999"},
-			adjust: func(test *testRun) {
-				test.proc.listen = func(string, string) (net.Listener, error) {
+			adjust: func(fake *fakeProcess) {
+				fake.proc.listen = func(string, string) (net.Listener, error) {
 					return nil, errors.New("bind: address already in use")
 				}
 			},
@@ -543,8 +542,8 @@ func TestRunRefusesToStartWithoutWhatItNeeds(t *testing.T) {
 		},
 		{
 			name: "a server that fails",
-			adjust: func(test *testRun) {
-				test.listener.acceptErr = errAcceptFailed
+			adjust: func(fake *fakeProcess) {
+				fake.listener.acceptErr = errAcceptFailed
 			},
 			wantLog:     "http server failed",
 			wantCause:   errAcceptFailed.Error(),
@@ -555,50 +554,50 @@ func TestRunRefusesToStartWithoutWhatItNeeds(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			test := newTestRun(nil, nil)
+			fake := newFakeProcess(nil, nil)
 			if testCase.adjust != nil {
-				testCase.adjust(test)
+				testCase.adjust(fake)
 			}
 
 			// Act
-			code := runToExit(t, test, testCase.args...)
+			code := runToExit(t, fake, testCase.args...)
 
 			// Assert
-			test.assertExited(t, code, exitFailure)
-			if !strings.Contains(test.stderr.String(), "level=ERROR msg=\""+testCase.wantLog) {
-				t.Errorf("stderr = %q, want an error saying %q", test.stderr.String(), testCase.wantLog)
+			fake.assertExited(t, code, exitFailure)
+			if !strings.Contains(fake.stderr.String(), "level=ERROR msg=\""+testCase.wantLog) {
+				t.Errorf("stderr = %q, want an error saying %q", fake.stderr.String(), testCase.wantLog)
 			}
-			if !strings.Contains(test.stderr.String(), testCase.wantCause) {
-				t.Errorf("stderr = %q, want the cause %q", test.stderr.String(), testCase.wantCause)
+			if !strings.Contains(fake.stderr.String(), testCase.wantCause) {
+				t.Errorf("stderr = %q, want the cause %q", fake.stderr.String(), testCase.wantCause)
 			}
-			if listening := strings.Contains(test.stderr.String(), "msg=listening"); listening != testCase.served {
-				t.Errorf("listening line logged = %v, want %v; stderr = %q", listening, testCase.served, test.stderr.String())
+			if listening := strings.Contains(fake.stderr.String(), "msg=listening"); listening != testCase.served {
+				t.Errorf("listening line logged = %v, want %v; stderr = %q", listening, testCase.served, fake.stderr.String())
 			}
-			if took := test.signals != nil; took != testCase.tookSignals {
+			if took := fake.signals != nil; took != testCase.tookSignals {
 				t.Errorf("signal handling taken = %v, want %v", took, testCase.tookSignals)
 			}
-			if released := test.releases > 0; released != testCase.tookSignals {
+			if released := fake.releases > 0; released != testCase.tookSignals {
 				t.Errorf("signal handling released = %v, want %v", released, testCase.tookSignals)
 			}
 		})
 	}
 }
 
-func TestTheServerForSettingsServesOnTheListenerAndLogsToTheGivenLogger(t *testing.T) {
+func TestTheMetricsServerServesOnTheListenerAndLogsToTheGivenLogger(t *testing.T) {
 	// The exporter serves on the listener it is given, and the server's own
 	// errors (failed accepts, handler panics) and the shutdown messages must
 	// reach the logger that carries --log-level and --log-format; anywhere
-	// else they ignore both. The runtime collectors it is given are on
+	// else they ignore both. The other collectors it is given are on
 	// /metrics.
 
 	// Arrange
-	logger, logs := scrapetest.CapturingLogger(slog.LevelError)
+	logger, logs := collecttest.CapturingLogger(slog.LevelError)
 	listener := newFakeListener()
 	settings := kea.Settings{Service: kea.SupportedService, Timeout: 3 * time.Second}
+	collector := newCollector(kea.NewClient(settings, keatest.StubTransport{Err: keatest.ErrNoKea}), logger, collecttest.Stopped)
 
 	// Act
-	server := serverForSettings(settings, listener, keatest.StubTransport{Err: keatest.ErrNoKea},
-		logger, scrapetest.Report(scrapetest.QuietLogger), []prometheus.Collector{runtimeProbe()})
+	server := newMetricsServer(settings, collector, []prometheus.Collector{runtimeProbe()}, listener, logger)
 
 	// Assert
 	served, ok := server.httpServer.(listeningServer)
@@ -631,11 +630,11 @@ func TestTheShutdownGraceCoversEveryCommandAtItsTimeout(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
 			settings := kea.Settings{Service: kea.SupportedService, Timeout: testCase.timeout}
-			want := time.Duration(len(roundParts))*testCase.each + time.Second
+			collector := newCollector(nil, collecttest.QuietLogger, collecttest.Stopped)
+			want := time.Duration(len(scraperConstructors))*testCase.each + time.Second
 
 			// Act
-			server := serverForSettings(settings, newFakeListener(), keatest.StubTransport{Err: keatest.ErrNoKea},
-				scrapetest.QuietLogger, scrapetest.Report(scrapetest.QuietLogger), nil)
+			server := newMetricsServer(settings, collector, nil, newFakeListener(), collecttest.QuietLogger)
 
 			// Assert
 			if server.grace != want {
@@ -645,25 +644,25 @@ func TestTheShutdownGraceCoversEveryCommandAtItsTimeout(t *testing.T) {
 	}
 }
 
-func TestTheRegistryServesTheCollectorAndEachOneAlongside(t *testing.T) {
+func TestTheRegistryHoldsTheKeaCollectorAndTheExportersOwn(t *testing.T) {
 	// The registry is everything /metrics shows. A collector left out of it
 	// is a whole family of metrics that silently stops existing. Registering
 	// a second copy of each is refused exactly when the first is there, and
 	// only describes the collectors, so nothing is collected.
 
 	// Arrange
-	report := scrapetest.Report(scrapetest.QuietLogger)
 	copies := []struct {
 		name      string
 		collector prometheus.Collector
 	}{
-		{"kea", newCollector(&scrapetest.Kea{}, report)},
+		{"kea", newCollector(&collecttest.Kea{}, collecttest.QuietLogger, collecttest.Stopped)},
 		{"build info", buildInfoGauge(testBuild)},
 		{"runtime", runtimeProbe()},
 	}
 
 	// Act
-	reg := newRegistry(newCollector(&scrapetest.Kea{}, report), []prometheus.Collector{buildInfoGauge(testBuild), runtimeProbe()})
+	reg := newRegistry(newCollector(&collecttest.Kea{}, collecttest.QuietLogger, collecttest.Stopped),
+		[]prometheus.Collector{buildInfoGauge(testBuild), runtimeProbe()})
 
 	// Assert
 	for _, second := range copies {

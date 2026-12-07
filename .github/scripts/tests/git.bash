@@ -1,8 +1,7 @@
 # shellcheck shell=bash
-# Repositories for the tests that commit, the hermetic ones beside this file
-# and the commitlint ones below it alike. git's configuration is kept to the
-# test, so that its commits need nothing from the machine, and no repository
-# is inherited from the caller's environment.
+# Throwaway git repositories, with git's configuration kept to the test, so
+# that a commit needs nothing from the machine, and no repository is
+# inherited from the environment.
 
 # The checkout this file is in, and its commit-msg hook.
 root="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)"

@@ -21,8 +21,8 @@ const (
 )
 
 // emitTimes sends when the daemon started and last committed a configuration,
-// as Unix timestamps: the whole second of now, the scrape's time, less the
-// seconds Kea reports since each, which Kea counts in whole seconds too
+// as Unix timestamps: the whole second of now less the seconds Kea reports
+// since each, which Kea counts in whole seconds too
 // (docs/explanation/metrics.md, "Times are timestamps"). A time Kea leaves
 // out, because it does not know it yet, sends nothing.
 func emitTimes(out chan<- prometheus.Metric, arguments map[string]json.RawMessage, now time.Time, unhandled noter) {

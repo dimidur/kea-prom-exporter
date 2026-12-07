@@ -24,9 +24,8 @@ setup() {
 	fresh
 }
 
-# A new, empty state for the fakes, for each row of a table, with a home and
-# a cache of its own, so that nothing a test puts in a cache reaches the
-# user's or another row's.
+# A new, empty state for the fakes, with a home and a cache of its own, so
+# that nothing put in a cache reaches the user's or another state's.
 fresh() {
 	FAKE="$(mktemp -d "${BATS_TEST_TMPDIR:?}/fake.XXXXXX")"
 	export FAKE

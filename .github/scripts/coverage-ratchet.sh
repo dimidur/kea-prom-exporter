@@ -5,7 +5,7 @@
 # held to a ratchet".
 #
 # The rules, and the settings' defaults, are in ratchet.jq beside this
-# script, which commit-floors.sh loads too.
+# script.
 #
 # The baseline is in step with a run when every file the run measured and the
 # total have a floor, no floor is of a file that no longer exists or is
@@ -100,9 +100,9 @@ jq -Rn '
 	    totals: { statements: ((map(.covered) | add) * 100 / (map(.total) | add)) } }
 ' <<<"${summary}" >"${current}"
 
-# ratchet runs jq with the ratchet's rules, ratchet.jq beside this script,
+# ratchet_jq runs jq with the ratchet's rules, ratchet.jq beside this script,
 # loaded, and the arguments given.
-ratchet() {
+ratchet_jq() {
 	jq -L "${scripts}" "$@"
 }
 
@@ -138,7 +138,7 @@ updated_baseline() {
 	local gone
 	gone="$(gone_files)"
 	# shellcheck disable=SC2016 # the $ names are jq's, not the shell's
-	ratchet -n --slurpfile current "${current}" --slurpfile base "${baseline}" --argjson gone "${gone}" \
+	ratchet_jq -n --slurpfile current "${current}" --slurpfile base "${baseline}" --argjson gone "${gone}" \
 		'include "ratchet"; ($base[0] | settings) as $s | ($current[0] | floored($s)) as $run
 		| { base: $base[0], changes: [] } | sync($s; $run; $gone) | '"$1"
 }
@@ -164,7 +164,7 @@ ratchet_seed() {
 		previous="$(cat "${baseline}")"
 	fi
 	# shellcheck disable=SC2016 # the $ names are jq's, not the shell's
-	seeded="$(ratchet -n --slurpfile current "${current}" --argjson previous "${previous}" '
+	seeded="$(ratchet_jq -n --slurpfile current "${current}" --argjson previous "${previous}" '
 		include "ratchet"; ($previous | settings) as $s
 		| { base: ($s + { files: {}, totals: {} }), changes: [] }
 		| reduce ($current[0] | floored($s) | measures) as $measure (.;
@@ -196,7 +196,7 @@ ratchet_check() {
 	synced="$(updated_baseline .)"
 	changes="$(changes_of "${synced}" "    ")"
 	# shellcheck disable=SC2016 # the $ names are jq's, not the shell's
-	shortfalls="$(ratchet -r --slurpfile current "${current}" \
+	shortfalls="$(ratchet_jq -r --slurpfile current "${current}" \
 		'include "ratchet"; (.base | settings) as $s | shortfalls($s; $current[0] | floored($s)) | join("\n")' <<<"${synced}")"
 	if [[ -n "${changes}" || -n "${shortfalls}" ]]; then
 		echo "coverage ratchet FAILED:"

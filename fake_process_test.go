@@ -6,8 +6,7 @@ import (
 	"runtime/debug"
 )
 
-// What the process takes from outside, served from values a test chooses:
-// its environment, its files and its build.
+// A process's environment, files and build, served from set values.
 
 // envOf is a lookupEnv that serves variables from a map.
 func envOf(vars map[string]string) func(string) (string, bool) {
@@ -37,5 +36,5 @@ func sentinelBuildInfo() (*debug.BuildInfo, bool) {
 	}, true
 }
 
-// testBuild is the build identity for tests that do not look at it.
+// testBuild is a build identity of placeholder values.
 var testBuild = buildID{version: "test", revision: "test", goVersion: "go-test"}
