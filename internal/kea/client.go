@@ -1,7 +1,5 @@
 // Package kea is a client for Kea's HTTP control socket: it sends one
-// control command and returns the arguments of Kea's reply. It also names
-// the Kea service the exporter supports, and the namespace of the metrics
-// that describe it.
+// control command and returns the arguments of Kea's reply.
 package kea
 
 // Sending a control command to Kea: the request, its authentication and its

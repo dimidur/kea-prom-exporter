@@ -593,7 +593,7 @@ func TestTheMetricsServerServesOnTheListenerAndLogsToTheGivenLogger(t *testing.T
 	// Arrange
 	logger, logs := collecttest.CapturingLogger(slog.LevelError)
 	listener := newFakeListener()
-	settings := kea.Settings{Service: kea.SupportedService, Timeout: 3 * time.Second}
+	settings := kea.Settings{Service: supportedService, Timeout: 3 * time.Second}
 	collector := newCollector(kea.NewClient(settings, keatest.StubTransport{Err: keatest.ErrNoKea}), logger, collecttest.Stopped)
 
 	// Act
@@ -629,7 +629,7 @@ func TestTheShutdownGraceCoversEveryCommandAtItsTimeout(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			settings := kea.Settings{Service: kea.SupportedService, Timeout: testCase.timeout}
+			settings := kea.Settings{Service: supportedService, Timeout: testCase.timeout}
 			collector := newCollector(nil, collecttest.QuietLogger, collecttest.Stopped)
 			want := time.Duration(len(scraperConstructors))*testCase.each + time.Second
 

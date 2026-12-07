@@ -19,6 +19,9 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
 )
 
+// supportedService is the only Kea service the exporter implements.
+const supportedService = "dhcp4"
+
 // options holds what the flags parsed to.
 type options struct {
 	showVersion     bool
@@ -49,7 +52,7 @@ func defineFlags(name string, output io.Writer, commands int) (*flag.FlagSet, *o
 	flags.StringVar(&opts.keaPasswordFile, "kea-password-file", "", "Path to a file containing the Kea HTTP basic auth password. Takes precedence over --kea-password.")
 	flags.StringVar(&opts.keaPassword, "kea-password", "", "Kea HTTP basic auth password. Prefer --kea-password-file for production.")
 	flags.DurationVar(&opts.keaTimeout, "kea-timeout", kea.DefaultTimeout, fmt.Sprintf("Per-request Kea API timeout. Each control command is bounded separately, so budget %d of these under Prometheus's scrape_timeout.", commands))
-	flags.StringVar(&opts.keaService, "kea-service", kea.SupportedService, "Kea service name to scrape. Only "+kea.SupportedService+" is implemented.")
+	flags.StringVar(&opts.keaService, "kea-service", supportedService, "Kea service name to scrape. Only "+supportedService+" is implemented.")
 	flags.StringVar(&opts.logLevel, "log-level", "info", "Log level: debug, info, warn or error.")
 	flags.StringVar(&opts.logFormat, "log-format", "text", "Log format: text or json.")
 	return flags, opts
@@ -127,8 +130,8 @@ func validateConfig(settings kea.Settings) error {
 	// Without this, --kea-service=dhcp6 returns a valid response whose every
 	// key is unmapped: an empty metric set under a kea_dhcp4_ namespace,
 	// reported as kea_up 1.
-	if settings.Service != kea.SupportedService {
-		return fmt.Errorf("unsupported --kea-service %q; only %s is implemented", settings.Service, kea.SupportedService)
+	if settings.Service != supportedService {
+		return fmt.Errorf("unsupported --kea-service %q; only %s is implemented", settings.Service, supportedService)
 	}
 	return nil
 }

@@ -7,10 +7,6 @@ package collect
 
 import "github.com/prometheus/client_golang/prometheus"
 
-// ExporterNamespace prefixes every metric family that describes the exporter
-// itself rather than Kea or one scrape of it.
-const ExporterNamespace = "kea_exporter"
-
 // Whether the scrape and each command succeeded, and how long the scrape
 // took.
 var (

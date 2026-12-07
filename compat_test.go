@@ -36,7 +36,7 @@ func compatSettings(t *testing.T) kea.Settings {
 		URL:      setting("KEA_COMPAT_URL"),
 		User:     setting("KEA_COMPAT_USER"),
 		Password: setting("KEA_COMPAT_PASSWORD"),
-		Service:  kea.SupportedService,
+		Service:  supportedService,
 		Timeout:  5 * time.Second,
 	}
 }

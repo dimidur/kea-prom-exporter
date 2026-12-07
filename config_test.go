@@ -380,7 +380,7 @@ func TestFlagHelpStatesWhatTheCodeUses(t *testing.T) {
 		want string
 	}{
 		{"kea-timeout", fmt.Sprintf("budget %d of these", commands)},
-		{"kea-service", "Only " + kea.SupportedService + " is implemented"},
+		{"kea-service", "Only " + supportedService + " is implemented"},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.flag, func(t *testing.T) {
@@ -409,9 +409,9 @@ func TestValidateConfigRefusesSettingsTheExporterCannotRunWith(t *testing.T) {
 		service  string
 		wantFlag string // empty when the settings are accepted
 	}{
-		{"no auth", "", "", kea.SupportedService, ""},
-		{"user and password", "exporter", "kea-password", kea.SupportedService, ""},
-		{"user without a password", "exporter", "", kea.SupportedService, "--kea-user"},
+		{"no auth", "", "", supportedService, ""},
+		{"user and password", "exporter", "kea-password", supportedService, ""},
+		{"user without a password", "exporter", "", supportedService, "--kea-user"},
 		{"dhcp6 service", "", "", "dhcp6", "--kea-service"},
 		{"empty service", "", "", "", "--kea-service"},
 	}
