@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
+	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
@@ -50,7 +50,7 @@ func TestCompat(t *testing.T) {
 
 	// Arrange
 	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
-	collector := newCollector(kea.NewClient(compatSettings(t), http.DefaultTransport), logger, collecttest.Stopped)
+	collector := newCollector(kea.NewClient(compatSettings(t), http.DefaultTransport), logger, clocktest.Stopped)
 
 	// Act
 	families := promtest.Gather(t, collector, buildInfoGauge(testBuild))

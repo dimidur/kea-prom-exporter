@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
 	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/control"
@@ -62,7 +63,7 @@ func TestDescribeSendsTheRoundsOwnFamiliesThenEachScrapers(t *testing.T) {
 	// Arrange
 	family := prometheus.NewDesc("scraper_family", "A scraper's family.", nil, nil)
 	collector := collect.New(nil, []collect.Scraper{describingScraper{fakeScraper{name: "first"}, family}},
-		logtest.QuietLogger, collecttest.Stopped)
+		logtest.QuietLogger, clocktest.Stopped)
 	want := []string{"kea_up", "kea_command_up", "kea_scrape_errors_total", "kea_scrape_duration_seconds", "scraper_family"}
 
 	// Act
@@ -93,7 +94,7 @@ func TestCollectSendsTheCommandOfEachScraperOnceInOrder(t *testing.T) {
 	// Arrange
 	kea := &collecttest.Kea{}
 	collector := collect.New(kea, []collect.Scraper{fakeScraper{name: "first"}, fakeScraper{name: "second"}},
-		logtest.QuietLogger, collecttest.Stopped)
+		logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	promtest.CollectAll(collector)
@@ -117,7 +118,7 @@ func TestCollectLeavesEachCommandItsOwnDeadline(t *testing.T) {
 	// Arrange
 	kea := &collecttest.Kea{}
 	collector := collect.New(kea, []collect.Scraper{fakeScraper{name: "first"}, fakeScraper{name: "second"}},
-		logtest.QuietLogger, collecttest.Stopped)
+		logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	promtest.CollectAll(collector)
@@ -148,7 +149,7 @@ func TestMaxScrapeDurationIsEveryScrapersCommandAtItsTimeout(t *testing.T) {
 			for i := range round {
 				round[i] = fakeScraper{name: "command"}
 			}
-			collector := collect.New(nil, round, logtest.QuietLogger, collecttest.Stopped)
+			collector := collect.New(nil, round, logtest.QuietLogger, clocktest.Stopped)
 
 			// Act
 			got := collector.MaxScrapeDuration(time.Second)
@@ -168,7 +169,7 @@ func TestScrapeErrorCountSurvivesASuccess(t *testing.T) {
 
 	// Arrange: a scraper that fails three scrapes, then succeeds.
 	flaky := &flakyScraper{failures: 3}
-	collector := collect.New(&collecttest.Kea{}, []collect.Scraper{flaky}, logtest.QuietLogger, collecttest.Stopped)
+	collector := collect.New(&collecttest.Kea{}, []collect.Scraper{flaky}, logtest.QuietLogger, clocktest.Stopped)
 	for range 3 {
 		promtest.CollectAll(collector)
 	}
@@ -224,7 +225,7 @@ func TestPartialFailureIsVisible(t *testing.T) {
 				scrapers = []collect.Scraper{failing, working}
 			}
 			logger, logs := logtest.CapturingLogger(slog.LevelInfo)
-			collector := collect.New(&collecttest.Kea{}, scrapers, logger, collecttest.Stopped)
+			collector := collect.New(&collecttest.Kea{}, scrapers, logger, clocktest.Stopped)
 
 			// Act
 			families := promtest.Gather(t, collector)
@@ -255,7 +256,7 @@ func TestEveryCommandSucceedingIsKeaUp(t *testing.T) {
 
 	// Arrange
 	collector := collect.New(&collecttest.Kea{}, []collect.Scraper{fakeScraper{name: "first"}},
-		logtest.QuietLogger, collecttest.Stopped)
+		logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -282,7 +283,7 @@ func TestScrapeDurationSpansEveryCommand(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange: every command takes one second of a clock that moves
 			// only then.
-			clock := &collecttest.Clock{}
+			clock := &clocktest.Clock{}
 			kea := &collecttest.Kea{OnCall: func(string) { clock.Advance(time.Second) }}
 			scrapers := []collect.Scraper{
 				fakeScraper{name: "first", err: testCase.err},
@@ -308,7 +309,7 @@ func TestConcurrentScrapesCountEveryFailure(t *testing.T) {
 
 	// Arrange
 	collector := collect.New(&collecttest.Kea{}, []collect.Scraper{fakeScraper{name: "first", err: errNoReply}},
-		logtest.QuietLogger, collecttest.Stopped)
+		logtest.QuietLogger, clocktest.Stopped)
 	const scrapes = 8
 
 	// Act

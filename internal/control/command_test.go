@@ -10,7 +10,8 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/control/controltest"
 )
 
-// Tests for command.go: sending a control command and decoding its reply.
+// Tests for command.go: decoding the reply of a command sent through a
+// Command.
 
 func TestAReplyArrivesDecodedAsTheTypeAsked(t *testing.T) {
 	// A reply read through Send arrives decoded as the type Send is given.

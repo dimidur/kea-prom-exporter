@@ -14,20 +14,20 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/status"
 )
 
-// scraperConstructors holds a constructor for each scraper of a round, in
-// the order their commands are sent; each scraper logs to log, and one that
-// reports times reads the scrape time from now. Its length is the number of
-// commands a scrape sends.
-var scraperConstructors = []func(log *slog.Logger, now func() time.Time) collect.Scraper{
+// round is what a scrape round is made of: a constructor for each of its
+// scrapers, in the order their commands are sent; each scraper logs to log,
+// and one that reports times reads the scrape time from now. Its length is
+// the number of commands a scrape sends.
+var round = []func(log *slog.Logger, now func() time.Time) collect.Scraper{
 	func(log *slog.Logger, _ func() time.Time) collect.Scraper { return stats.NewScraper(log) },
 	func(log *slog.Logger, now func() time.Time) collect.Scraper { return status.NewScraper(log, now) },
 }
 
 // newCollector returns the collector that scrapes caller with every scraper
-// of scraperConstructors, logging to log and reading the time from now.
+// of round, logging to log and reading the time from now.
 func newCollector(caller collect.Caller, log *slog.Logger, now func() time.Time) *collect.Collector {
-	scrapers := make([]collect.Scraper, 0, len(scraperConstructors))
-	for _, newScraper := range scraperConstructors {
+	scrapers := make([]collect.Scraper, 0, len(round))
+	for _, newScraper := range round {
 		scrapers = append(scrapers, newScraper(log, now))
 	}
 	return collect.New(caller, scrapers, log, now)

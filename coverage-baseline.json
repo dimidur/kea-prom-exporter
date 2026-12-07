@@ -11,13 +11,13 @@
     "config.go": {
       "statements": 90
     },
+    "internal/clocktest/clock.go": {
+      "statements": 95
+    },
     "internal/collect/caller.go": {
       "statements": 95
     },
     "internal/collect/collector.go": {
-      "statements": 95
-    },
-    "internal/collect/collecttest/clock.go": {
       "statements": 95
     },
     "internal/collect/collecttest/kea.go": {

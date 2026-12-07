@@ -11,6 +11,7 @@
     "buildinfo",
     "buildx",
     "CDPATH",
+    "clocktest",
     "collecttest",
     "commitlint",
     "controltest",

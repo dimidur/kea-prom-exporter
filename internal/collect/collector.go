@@ -1,10 +1,9 @@
 package collect
 
 // The Prometheus collector: one scrape round, which runs each scraper it was
-// given and reports on its own work.
+// given and reports how the round went.
 //
-// One reason to change: how a scrape round runs and what the exporter says
-// about its own work.
+// One reason to change: how a scrape round runs, and so what its outcome is.
 
 import (
 	"context"

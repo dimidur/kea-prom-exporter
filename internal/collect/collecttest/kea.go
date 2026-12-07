@@ -1,6 +1,5 @@
-// Package collecttest provides stand-ins for the collect package: a fake Kea
-// and a clock that moves only when told, to build a Collector with, and a
-// collector that runs one scraper without a round.
+// Package collecttest provides a collect.Caller that answers each command
+// from a table, and a collector that runs one collect.Scraper on its own.
 package collecttest
 
 // A Kea that answers each command from a table.
@@ -24,8 +23,9 @@ type Call struct {
 }
 
 // Kea is a collect.Caller that answers each command with the arguments
-// Replies holds for it. A command with no reply fails with noReply, and any
-// command fails with its context's error once that is done. Every call is
+// Replies holds for it. A command with no reply fails with an error naming
+// the command, and any command fails with its context's error once that is
+// done. Every call is
 // recorded with what its context held, and passed to OnCall when that is
 // set. Call is safe for concurrent use.
 type Kea struct {

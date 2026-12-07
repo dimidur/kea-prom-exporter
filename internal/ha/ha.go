@@ -1,10 +1,9 @@
 package ha
 
-// Finds the HA list in a status-get reply's arguments, decodes it, and
-// emits the HA metrics it reports; describes the HA metric families.
+// The package's entry points: finds the HA list in a status-get reply's
+// arguments and decodes it for emit.go; Describe sends metrics.go's families.
 //
-// One reason to change: where status-get carries the HA list, or how a
-// decoded list becomes metrics.
+// One reason to change: where status-get carries the HA list.
 
 import (
 	"encoding/json"

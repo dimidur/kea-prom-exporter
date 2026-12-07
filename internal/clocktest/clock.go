@@ -1,4 +1,5 @@
-package collecttest
+// Package clocktest provides clocks that move only when told to.
+package clocktest
 
 // A clock that moves only when told to.
 //
@@ -10,8 +11,8 @@ import "time"
 // zero time.
 type Clock struct{ current time.Time }
 
-// ClockAt is a clock that reads at until it is told to move.
-func ClockAt(at time.Time) *Clock { return &Clock{current: at} }
+// At returns a clock that reads at until it is told to move.
+func At(at time.Time) *Clock { return &Clock{current: at} }
 
 // Now is the clock's current time.
 func (c *Clock) Now() time.Time { return c.current }

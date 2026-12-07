@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
@@ -67,7 +68,7 @@ func newFakeProcess(files map[string]string, env map[string]string) *fakeProcess
 		keaTransport:      keatest.StubTransport{Err: keatest.ErrNoKea},
 		adoptLogger:       func(logger *slog.Logger) { fake.adopted = append(fake.adopted, logger) },
 		build:             buildSource{readInfo: func() (*debug.BuildInfo, bool) { return nil, false }},
-		now:               collecttest.Stopped,
+		now:               clocktest.Stopped,
 		runtimeCollectors: []prometheus.Collector{runtimeProbe()},
 	}
 	return fake
@@ -228,12 +229,12 @@ func TestRunServesMetricsFromTheConfiguredKea(t *testing.T) {
 	// Arrange: every request to Kea takes one second of the process's clock.
 	fake := newFakeProcess(nil, nil)
 	fake.proc.build.readInfo = sentinelBuildInfo
-	clock := &collecttest.Clock{}
+	clock := &clocktest.Clock{}
 	fake.proc.now = clock.Now
 	fake.proc.keaTransport = keatest.StubTransport{Err: keatest.ErrNoKea, Observe: func(*http.Request) { clock.Advance(time.Second) }}
 	wantMetrics := []string{
 		"kea_up 0", `revision="abc123"`, `goversion="go0.0.0-sentinel"`,
-		fmt.Sprintf("kea_scrape_duration_seconds %d", len(scraperConstructors)),
+		fmt.Sprintf("kea_scrape_duration_seconds %d", len(round)),
 		runtimeProbeSample,
 	}
 	wantLogged := []string{`level=ERROR msg="control command failed"`, "kea.test:8001", keatest.ErrNoKea.Error()}
@@ -297,7 +298,7 @@ func TestRunSendsKeaTheCredentialsItIsGiven(t *testing.T) {
 					credentials = append(credentials, user+":"+password)
 				},
 			}
-			want := slices.Repeat([]string{"exporter:kea-password"}, len(scraperConstructors))
+			want := slices.Repeat([]string{"exporter:kea-password"}, len(round))
 			exited := startRun(t, fake, "kea-prom-exporter", append([]string{"--kea-user=exporter"}, testCase.args...)...)
 
 			// Act
@@ -415,7 +416,7 @@ func TestRunAnswersHelpAndBadFlags(t *testing.T) {
 		want     int
 		wantSaid string
 	}{
-		{"help", []string{"-h"}, exitOK, fmt.Sprintf("budget %d of these", len(scraperConstructors))},
+		{"help", []string{"-h"}, exitOK, fmt.Sprintf("budget %d of these", len(round))},
 		{"unknown flag", []string{"--no-such-flag"}, exitUsage, "flag provided but not defined: -no-such-flag"},
 		{"stray argument", []string{"--log-level=debug", "stray", "--kea-user=exporter"}, exitUsage, `unexpected argument "stray"`},
 		{"a trailing stray argument", []string{"stray"}, exitUsage, `unexpected argument "stray"`},
@@ -595,7 +596,7 @@ func TestTheMetricsServerServesOnTheListenerAndLogsToTheGivenLogger(t *testing.T
 	logger, logs := logtest.CapturingLogger(slog.LevelError)
 	listener := newFakeListener()
 	settings := kea.Settings{Service: supportedService, Timeout: 3 * time.Second}
-	collector := newCollector(kea.NewClient(settings, keatest.StubTransport{Err: keatest.ErrNoKea}), logger, collecttest.Stopped)
+	collector := newCollector(kea.NewClient(settings, keatest.StubTransport{Err: keatest.ErrNoKea}), logger, clocktest.Stopped)
 
 	// Act
 	server := newMetricsServer(settings, collector, []prometheus.Collector{runtimeProbe()}, listener, logger)
@@ -631,8 +632,8 @@ func TestTheShutdownGraceCoversEveryCommandAtItsTimeout(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
 			settings := kea.Settings{Service: supportedService, Timeout: testCase.timeout}
-			collector := newCollector(nil, logtest.QuietLogger, collecttest.Stopped)
-			want := time.Duration(len(scraperConstructors))*testCase.each + time.Second
+			collector := newCollector(nil, logtest.QuietLogger, clocktest.Stopped)
+			want := time.Duration(len(round))*testCase.each + time.Second
 
 			// Act
 			server := newMetricsServer(settings, collector, nil, newFakeListener(), logtest.QuietLogger)
@@ -656,13 +657,13 @@ func TestTheRegistryHoldsTheKeaCollectorAndTheExportersOwn(t *testing.T) {
 		name      string
 		collector prometheus.Collector
 	}{
-		{"kea", newCollector(&collecttest.Kea{}, logtest.QuietLogger, collecttest.Stopped)},
+		{"kea", newCollector(&collecttest.Kea{}, logtest.QuietLogger, clocktest.Stopped)},
 		{"build info", buildInfoGauge(testBuild)},
 		{"runtime", runtimeProbe()},
 	}
 
 	// Act
-	reg := newRegistry(newCollector(&collecttest.Kea{}, logtest.QuietLogger, collecttest.Stopped),
+	reg := newRegistry(newCollector(&collecttest.Kea{}, logtest.QuietLogger, clocktest.Stopped),
 		[]prometheus.Collector{buildInfoGauge(testBuild), runtimeProbe()})
 
 	// Assert

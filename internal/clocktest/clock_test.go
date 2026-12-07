@@ -1,4 +1,4 @@
-package collecttest
+package clocktest
 
 import (
 	"testing"
@@ -49,7 +49,7 @@ func TestAClockCanStartAtAnyTime(t *testing.T) {
 	at := time.Unix(1_800_000_000, 0)
 
 	// Act
-	clock := ClockAt(at)
+	clock := At(at)
 
 	// Assert
 	if !clock.Now().Equal(at) {

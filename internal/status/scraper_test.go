@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/control/controltest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
@@ -25,7 +26,7 @@ import (
 // on by delay, as a Kea that takes its time does.
 type slowReply struct {
 	controltest.StubCommand
-	clock *collecttest.Clock
+	clock *clocktest.Clock
 	delay time.Duration
 }
 
@@ -42,7 +43,7 @@ func TestTheClockIsReadOnceAfterTheReplyArrives(t *testing.T) {
 	// timestamps consistent with each other.
 
 	// Arrange
-	clock := collecttest.ClockAt(scrapedAt)
+	clock := clocktest.At(scrapedAt)
 	reads := 0
 	now := func() time.Time {
 		reads++

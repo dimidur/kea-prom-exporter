@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
+	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
@@ -131,7 +131,7 @@ func TestExportedMetricSetIsExactlyTheContract(t *testing.T) {
 	// deliberate edit here rather than a side effect noticed after release.
 
 	// Arrange
-	collector := newCollector(healthyKea(t), logtest.QuietLogger, collecttest.Stopped)
+	collector := newCollector(healthyKea(t), logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	families := promtest.Gather(t, collector, buildInfoGauge(testBuild))
@@ -150,7 +150,7 @@ func TestKeaWithoutHAExportsTheContractWithoutRelationshipMetrics(t *testing.T) 
 	// Arrange
 	kea := healthyKea(t)
 	kea.Replies["status-get"] = keatest.Arguments(t, keatest.StatusGetNoHA)
-	collector := newCollector(kea, logtest.QuietLogger, collecttest.Stopped)
+	collector := newCollector(kea, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	families := promtest.Gather(t, collector, buildInfoGauge(testBuild))
@@ -168,7 +168,7 @@ func TestDescribeSendsEveryFamilyOfTheContractOnce(t *testing.T) {
 	// each scraper.
 
 	// Arrange
-	sources := []prometheus.Collector{newCollector(nil, logtest.QuietLogger, collecttest.Stopped), buildInfoGauge(testBuild)}
+	sources := []prometheus.Collector{newCollector(nil, logtest.QuietLogger, clocktest.Stopped), buildInfoGauge(testBuild)}
 	fqName := regexp.MustCompile(`fqName: "([^"]+)"`)
 
 	// Act

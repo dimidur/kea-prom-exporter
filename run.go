@@ -57,7 +57,7 @@ var shutdownSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
 // run is the exporter, from the command line to its exit code. name is the
 // program name the usage message starts with, and args the arguments after it.
 func run(name string, args []string, proc process) int {
-	flags, opts := defineFlags(name, proc.stderr, len(scraperConstructors))
+	flags, opts := defineFlags(name, proc.stderr, len(round))
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return exitOK

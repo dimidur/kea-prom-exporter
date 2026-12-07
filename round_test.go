@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
@@ -30,7 +31,7 @@ func TestTheRoundSendsStatisticsThenStatus(t *testing.T) {
 	want := []string{"statistic-get-all", "status-get"}
 
 	// Act
-	promtest.CollectAll(newCollector(kea, logtest.QuietLogger, collecttest.Stopped))
+	promtest.CollectAll(newCollector(kea, logtest.QuietLogger, clocktest.Stopped))
 
 	// Assert
 	var sent []string
@@ -56,7 +57,7 @@ func TestEveryScraperLogsToTheRoundsLogger(t *testing.T) {
 	}}
 
 	// Act
-	promtest.CollectAll(newCollector(kea, logger, collecttest.Stopped))
+	promtest.CollectAll(newCollector(kea, logger, clocktest.Stopped))
 
 	// Assert
 	statistics := slices.Sorted(slices.Values(statstest.LoggedUnhandled(logs.String())))
@@ -81,7 +82,7 @@ func TestAScraperThatReportsTimesReadsTheRoundsClock(t *testing.T) {
 	if err := json.Unmarshal(keatest.Arguments(t, keatest.StatusGet), &reply); err != nil {
 		t.Fatalf("read the capture's uptime: %v", err)
 	}
-	collector := newCollector(healthyKea(t), logtest.QuietLogger, collecttest.ClockAt(at).Now)
+	collector := newCollector(healthyKea(t), logtest.QuietLogger, clocktest.At(at).Now)
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -97,7 +98,7 @@ func TestAHealthyKeaIsKeaUp(t *testing.T) {
 	// Kea every scraper reads its reply, so it must say 1.
 
 	// Arrange
-	collector := newCollector(healthyKea(t), logtest.QuietLogger, collecttest.Stopped)
+	collector := newCollector(healthyKea(t), logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -113,7 +114,7 @@ func TestAnUnreachableKeaReportsDownRatherThanFailing(t *testing.T) {
 	// empty scrape: "down" has to be observable.
 
 	// Arrange
-	collector := newCollector(&collecttest.Kea{}, logtest.QuietLogger, collecttest.Stopped)
+	collector := newCollector(&collecttest.Kea{}, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -129,7 +130,7 @@ func TestMetricNamesSatisfyPromlint(t *testing.T) {
 	// _total suffix, which is reserved for counters.
 
 	// Arrange
-	collector := newCollector(healthyKea(t), logtest.QuietLogger, collecttest.Stopped)
+	collector := newCollector(healthyKea(t), logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	problems, err := testutil.CollectAndLint(collector)
@@ -150,7 +151,7 @@ func TestCollectDoesNotDependOnAChannelBuffer(t *testing.T) {
 	// demonstrate anything about the helper.
 
 	// Arrange
-	collector := newCollector(healthyKea(t), logtest.QuietLogger, collecttest.Stopped)
+	collector := newCollector(healthyKea(t), logtest.QuietLogger, clocktest.Stopped)
 	// A floor, not an equality: adding metrics is expected, losing them is a
 	// regression. emittedToday is what the real captures produce today;
 	// raise it when metrics are added, since a floor below today's count
@@ -187,7 +188,7 @@ func TestConcurrentScrapesAreRaceFree(t *testing.T) {
 
 	// Arrange
 	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{"statistic-get-all": keatest.DriftedStatistics(t)}}
-	collector := newCollector(kea, logtest.QuietLogger, collecttest.Stopped)
+	collector := newCollector(kea, logtest.QuietLogger, clocktest.Stopped)
 	const scrapes = 8
 
 	// Act
@@ -217,7 +218,7 @@ func TestAnHALabelCollisionDoesNotCostTheStatistics(t *testing.T) {
 	   "remote":{"age":1,"communication-interrupted":false,"in-touch":true}}},
 	  {"ha-mode":"hot-standby","ha-servers":{"local":{"role":"primary","state":"waiting"},
 	   "remote":{"age":2,"communication-interrupted":false,"in-touch":true}}}]}`)
-	collector := newCollector(kea, logtest.QuietLogger, collecttest.Stopped)
+	collector := newCollector(kea, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	families := promtest.Gather(t, collector)

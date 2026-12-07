@@ -1,9 +1,12 @@
-// Package control sends a Kea control command and decodes its reply.
+// Package control decodes the reply of a control command sent through a
+// Command.
 package control
 
-// A control command bound to the Kea it is sent to, and decoding its reply.
+// What a control command bound to its Kea provides, and how its reply is
+// decoded.
 //
-// One reason to change: how a command is sent, or its reply decoded.
+// One reason to change: what a command provides, or how its reply is
+// decoded.
 
 import (
 	"context"

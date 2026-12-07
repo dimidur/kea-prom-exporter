@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
 	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/control"
@@ -46,7 +47,7 @@ func TestTheRoundSendsEachCommandThroughItsCaller(t *testing.T) {
 	// Arrange
 	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{"status-get": json.RawMessage(`{"pid":7}`)}}
 	recording := &recordingScraper{name: "status-get"}
-	collector := collect.New(kea, []collect.Scraper{recording}, logtest.QuietLogger, collecttest.Stopped)
+	collector := collect.New(kea, []collect.Scraper{recording}, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	promtest.CollectAll(collector)

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
@@ -35,7 +36,7 @@ func collectorOf(arguments json.RawMessage) *collecttest.ScraperCollector {
 
 // collectorLoggingTo returns collectorOf(arguments), logging to logger.
 func collectorLoggingTo(logger *slog.Logger, arguments json.RawMessage) *collecttest.ScraperCollector {
-	return collecttest.NewScraperCollector(status.NewScraper(logger, collecttest.ClockAt(scrapedAt).Now), arguments)
+	return collecttest.NewScraperCollector(status.NewScraper(logger, clocktest.At(scrapedAt).Now), arguments)
 }
 
 // statusCaptures are the status-get captures, all of a healthy daemon: the
