@@ -6,8 +6,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
+	"github.com/dimidur/kea-prom-exporter/internal/logtest"
+	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/dimidur/kea-prom-exporter/internal/status/statustest"
 )
 
@@ -23,14 +24,14 @@ func TestHealthyCapturesReportAnEnabledService(t *testing.T) {
 			collector := collectorOf(keatest.Arguments(t, name))
 
 			// Act
-			families := collecttest.Gather(t, collector)
+			families := promtest.Gather(t, collector)
 
 			// Assert
-			if got := collecttest.SumOf(families, "kea_dhcp4_service_enabled"); got != 1 {
+			if got := promtest.SumOf(families, "kea_dhcp4_service_enabled"); got != 1 {
 				t.Errorf("service_enabled = %v, want 1", got)
 			}
 			want := map[string]float64{"user": 0, "local-command": 0, "remote-command": 0, "db-connection": 0}
-			if got := collecttest.ValuesByLabel(families, "kea_dhcp4_service_disabled_by", "reason"); !maps.Equal(got, want) {
+			if got := promtest.ValuesByLabel(families, "kea_dhcp4_service_disabled_by", "reason"); !maps.Equal(got, want) {
 				t.Errorf("service_disabled_by = %v, want %v", got, want)
 			}
 		})
@@ -63,14 +64,14 @@ func TestEachDisableReasonIsReported(t *testing.T) {
 			}))
 
 			// Act
-			families := collecttest.Gather(t, collector)
+			families := promtest.Gather(t, collector)
 
 			// Assert
-			if got := collecttest.SumOf(families, "kea_dhcp4_service_enabled"); got != 0 {
+			if got := promtest.SumOf(families, "kea_dhcp4_service_enabled"); got != 0 {
 				t.Errorf("service_enabled = %v, want 0", got)
 			}
-			reasons := collecttest.ValuesByLabel(families, "kea_dhcp4_service_disabled_by", "reason")
-			if reasons[testCase.reason] != 1 || collecttest.SumOf(families, "kea_dhcp4_service_disabled_by") != 1 {
+			reasons := promtest.ValuesByLabel(families, "kea_dhcp4_service_disabled_by", "reason")
+			if reasons[testCase.reason] != 1 || promtest.SumOf(families, "kea_dhcp4_service_disabled_by") != 1 {
 				t.Errorf("service_disabled_by = %v, want only %s at 1", reasons, testCase.reason)
 			}
 		})
@@ -84,23 +85,23 @@ func TestAMalformedPartOfTheServiceStateCostsOnlyItsSeries(t *testing.T) {
 	// names the key itself rather than all of dhcp-state.
 
 	// Arrange
-	logger, logs := collecttest.CapturingLogger(slog.LevelDebug)
+	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
 	collector := collectorLoggingTo(logger, derived(t, func(arguments map[string]any) {
 		objectAt(arguments, "dhcp-state")["disabled-by-user"] = "no"
 	}))
 
 	// Act
-	families := collecttest.Gather(t, collector)
+	families := promtest.Gather(t, collector)
 
 	// Assert
 	want := map[string]float64{"local-command": 0, "remote-command": 0, "db-connection": 0}
-	if got := collecttest.ValuesByLabel(families, "kea_dhcp4_service_disabled_by", "reason"); !maps.Equal(got, want) {
+	if got := promtest.ValuesByLabel(families, "kea_dhcp4_service_disabled_by", "reason"); !maps.Equal(got, want) {
 		t.Errorf("service_disabled_by = %v, want %v", got, want)
 	}
-	if got := collecttest.SumOf(families, "kea_dhcp4_service_enabled"); got != 1 {
+	if got := promtest.SumOf(families, "kea_dhcp4_service_enabled"); got != 1 {
 		t.Errorf("service_enabled = %v, want 1", got)
 	}
-	if got := collecttest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
+	if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
 		t.Errorf("unhandled_status_fields = %v, want 1", got)
 	}
 	logged := statustest.LoggedUnhandled(logs.String())
@@ -128,15 +129,15 @@ func TestAServiceStateKeaDoesNotReportOrCannotBeReadExportsNothing(t *testing.T)
 			collector := collectorOf(derived(t, testCase.edit))
 
 			// Act
-			families := collecttest.Gather(t, collector)
+			families := promtest.Gather(t, collector)
 
 			// Assert
-			enabled := collecttest.FamilySize(families, "kea_dhcp4_service_enabled")
-			reasons := collecttest.FamilySize(families, "kea_dhcp4_service_disabled_by")
+			enabled := promtest.FamilySize(families, "kea_dhcp4_service_enabled")
+			reasons := promtest.FamilySize(families, "kea_dhcp4_service_disabled_by")
 			if enabled != 0 || reasons != 0 {
 				t.Errorf("%d service_enabled and %d service_disabled_by series, want none", enabled, reasons)
 			}
-			if got := collecttest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != testCase.wantUnhandled {
+			if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != testCase.wantUnhandled {
 				t.Errorf("unhandled_status_fields = %v, want %v", got, testCase.wantUnhandled)
 			}
 		})

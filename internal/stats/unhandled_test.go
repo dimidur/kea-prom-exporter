@@ -5,8 +5,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
+	"github.com/dimidur/kea-prom-exporter/internal/logtest"
+	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/dimidur/kea-prom-exporter/internal/stats/statstest"
 )
 
@@ -19,18 +20,18 @@ func TestUnhandledStatisticsAreCountedAndLoggedOnce(t *testing.T) {
 
 	// Arrange: the supported Kea reports nothing unmapped, so the drift is the
 	// statistics a later release might add.
-	logger, logs := collecttest.CapturingLogger(slog.LevelDebug)
+	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
 	collector := collectorLoggingTo(logger, keatest.DriftedStatistics(t))
 	const scrapes = 3
 
 	// Act
 	for range scrapes - 1 {
-		collecttest.CollectAll(collector)
+		promtest.CollectAll(collector)
 	}
-	families := collecttest.Gather(t, collector)
+	families := promtest.Gather(t, collector)
 
 	// Assert
-	counted := collecttest.SumOf(families, "kea_exporter_unhandled_statistics")
+	counted := promtest.SumOf(families, "kea_exporter_unhandled_statistics")
 	if counted != float64(len(keatest.FutureStatistics)) {
 		t.Errorf("kea_exporter_unhandled_statistics = %v, want %d, one per unknown key", counted, len(keatest.FutureStatistics))
 	}

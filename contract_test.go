@@ -8,6 +8,8 @@ import (
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
+	"github.com/dimidur/kea-prom-exporter/internal/logtest"
+	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 )
@@ -129,10 +131,10 @@ func TestExportedMetricSetIsExactlyTheContract(t *testing.T) {
 	// deliberate edit here rather than a side effect noticed after release.
 
 	// Arrange
-	collector := newCollector(healthyKea(t), collecttest.QuietLogger, collecttest.Stopped)
+	collector := newCollector(healthyKea(t), logtest.QuietLogger, collecttest.Stopped)
 
 	// Act
-	families := collecttest.Gather(t, collector, buildInfoGauge(testBuild))
+	families := promtest.Gather(t, collector, buildInfoGauge(testBuild))
 
 	// Assert
 	assertExportsExactly(t, families, metricContract)
@@ -148,10 +150,10 @@ func TestKeaWithoutHAExportsTheContractWithoutRelationshipMetrics(t *testing.T) 
 	// Arrange
 	kea := healthyKea(t)
 	kea.Replies["status-get"] = keatest.Arguments(t, keatest.StatusGetNoHA)
-	collector := newCollector(kea, collecttest.QuietLogger, collecttest.Stopped)
+	collector := newCollector(kea, logtest.QuietLogger, collecttest.Stopped)
 
 	// Act
-	families := collecttest.Gather(t, collector, buildInfoGauge(testBuild))
+	families := promtest.Gather(t, collector, buildInfoGauge(testBuild))
 
 	// Assert
 	assertExportsExactly(t, families, withoutRelationshipMetrics(metricContract))
@@ -160,12 +162,13 @@ func TestKeaWithoutHAExportsTheContractWithoutRelationshipMetrics(t *testing.T) 
 func TestDescribeSendsEveryFamilyOfTheContractOnce(t *testing.T) {
 	// A family is described by the scraper or collector that exports it, so
 	// one left out would be emitted but never described, and one described by
-	// two would fail registration. The pedantic registry that Gather uses
-	// rejects a family emitted without being described; this pins the other
-	// direction, against the contract rather than against each scraper.
+	// two would fail registration. The pedantic registry that
+	// promtest.Gather uses rejects a family emitted without being described;
+	// this pins the other direction, against the contract rather than against
+	// each scraper.
 
 	// Arrange
-	sources := []prometheus.Collector{newCollector(nil, collecttest.QuietLogger, collecttest.Stopped), buildInfoGauge(testBuild)}
+	sources := []prometheus.Collector{newCollector(nil, logtest.QuietLogger, collecttest.Stopped), buildInfoGauge(testBuild)}
 	fqName := regexp.MustCompile(`fqName: "([^"]+)"`)
 
 	// Act

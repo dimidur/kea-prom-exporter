@@ -8,6 +8,8 @@ import (
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
+	"github.com/dimidur/kea-prom-exporter/internal/logtest"
+	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
@@ -24,7 +26,7 @@ func TestTheRoundSendsStatisticsThenStatus(t *testing.T) {
 	want := []string{"statistic-get-all", "status-get"}
 
 	// Act
-	collecttest.CollectAll(newCollector(kea, collecttest.QuietLogger, collecttest.Stopped))
+	promtest.CollectAll(newCollector(kea, logtest.QuietLogger, collecttest.Stopped))
 
 	// Assert
 	var sent []string
@@ -41,13 +43,13 @@ func TestAHealthyKeaIsKeaUp(t *testing.T) {
 	// Kea every scraper reads its reply, so it must say 1.
 
 	// Arrange
-	collector := newCollector(healthyKea(t), collecttest.QuietLogger, collecttest.Stopped)
+	collector := newCollector(healthyKea(t), logtest.QuietLogger, collecttest.Stopped)
 
 	// Act
-	families := collecttest.Gather(t, collector)
+	families := promtest.Gather(t, collector)
 
 	// Assert
-	if got := collecttest.SumOf(families, "kea_up"); got != 1 {
+	if got := promtest.SumOf(families, "kea_up"); got != 1 {
 		t.Errorf("kea_up = %v, want 1 when every command succeeds", got)
 	}
 }
@@ -57,13 +59,13 @@ func TestAnUnreachableKeaReportsDownRatherThanFailing(t *testing.T) {
 	// empty scrape: "down" has to be observable.
 
 	// Arrange
-	collector := newCollector(&collecttest.Kea{}, collecttest.QuietLogger, collecttest.Stopped)
+	collector := newCollector(&collecttest.Kea{}, logtest.QuietLogger, collecttest.Stopped)
 
 	// Act
-	families := collecttest.Gather(t, collector)
+	families := promtest.Gather(t, collector)
 
 	// Assert
-	if got := collecttest.SumOf(families, "kea_up"); got != 0 || len(families) == 0 {
+	if got := promtest.SumOf(families, "kea_up"); got != 0 || len(families) == 0 {
 		t.Errorf("kea_up = %v over %d families, want 0 when the control socket errors", got, len(families))
 	}
 }
@@ -73,7 +75,7 @@ func TestMetricNamesSatisfyPromlint(t *testing.T) {
 	// _total suffix, which is reserved for counters.
 
 	// Arrange
-	collector := newCollector(healthyKea(t), collecttest.QuietLogger, collecttest.Stopped)
+	collector := newCollector(healthyKea(t), logtest.QuietLogger, collecttest.Stopped)
 
 	// Act
 	problems, err := testutil.CollectAndLint(collector)
@@ -90,11 +92,11 @@ func TestMetricNamesSatisfyPromlint(t *testing.T) {
 func TestCollectDoesNotDependOnAChannelBuffer(t *testing.T) {
 	// Collect must complete against an UNBUFFERED channel, which is what a
 	// registry Gather gives it. This builds the channel itself rather than
-	// calling CollectAll: routing through the helper under test cannot
+	// calling promtest.CollectAll: routing through the helper under test cannot
 	// demonstrate anything about the helper.
 
 	// Arrange
-	collector := newCollector(healthyKea(t), collecttest.QuietLogger, collecttest.Stopped)
+	collector := newCollector(healthyKea(t), logtest.QuietLogger, collecttest.Stopped)
 	// A floor, not an equality: adding metrics is expected, losing them is a
 	// regression. emittedToday is what the real captures produce today;
 	// raise it when metrics are added, since a floor below today's count
@@ -131,18 +133,18 @@ func TestConcurrentScrapesAreRaceFree(t *testing.T) {
 
 	// Arrange
 	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{"statistic-get-all": keatest.DriftedStatistics(t)}}
-	collector := newCollector(kea, collecttest.QuietLogger, collecttest.Stopped)
+	collector := newCollector(kea, logtest.QuietLogger, collecttest.Stopped)
 	const scrapes = 8
 
 	// Act
 	var running sync.WaitGroup
 	for range scrapes {
-		running.Go(func() { collecttest.CollectAll(collector) })
+		running.Go(func() { promtest.CollectAll(collector) })
 	}
 	running.Wait()
 
 	// Assert
-	if got := collecttest.SumGathered(t, collector, "kea_exporter_unhandled_statistics"); got != float64(len(keatest.FutureStatistics)) {
+	if got := promtest.SumGathered(t, collector, "kea_exporter_unhandled_statistics"); got != float64(len(keatest.FutureStatistics)) {
 		t.Errorf("kea_exporter_unhandled_statistics = %v after %d concurrent scrapes, want %d", got, scrapes, len(keatest.FutureStatistics))
 	}
 }
@@ -161,13 +163,13 @@ func TestAnHALabelCollisionDoesNotCostTheStatistics(t *testing.T) {
 	   "remote":{"age":1,"communication-interrupted":false,"in-touch":true}}},
 	  {"ha-mode":"hot-standby","ha-servers":{"local":{"role":"primary","state":"waiting"},
 	   "remote":{"age":2,"communication-interrupted":false,"in-touch":true}}}]}`)
-	collector := newCollector(kea, collecttest.QuietLogger, collecttest.Stopped)
+	collector := newCollector(kea, logtest.QuietLogger, collecttest.Stopped)
 
 	// Act
-	families := collecttest.Gather(t, collector)
+	families := promtest.Gather(t, collector)
 
 	// Assert
-	if got := collecttest.ValuesByLabel(families, "kea_dhcp4_addresses_assigned", "subnet"); got["1"] != 23 {
+	if got := promtest.ValuesByLabel(families, "kea_dhcp4_addresses_assigned", "subnet"); got["1"] != 23 {
 		t.Errorf("kea_dhcp4_addresses_assigned = %v, want subnet 1 at 23 beside the colliding relationships", got)
 	}
 }

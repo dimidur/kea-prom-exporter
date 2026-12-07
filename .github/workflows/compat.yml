@@ -16,6 +16,8 @@ name: compat
       - fake_process_test.go
       - internal/collect/collecttest/**
       - internal/kea/keatest/**
+      - internal/logtest/**
+      - internal/promtest/**
       - internal/stats/statstest/**
       - internal/status/statustest/**
       - .github/compat/**

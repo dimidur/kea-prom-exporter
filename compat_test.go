@@ -17,6 +17,8 @@ import (
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
+	"github.com/dimidur/kea-prom-exporter/internal/logtest"
+	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/dimidur/kea-prom-exporter/internal/stats/statstest"
 	"github.com/dimidur/kea-prom-exporter/internal/status/statustest"
 )
@@ -47,15 +49,15 @@ func TestCompat(t *testing.T) {
 	// reports.
 
 	// Arrange
-	logger, logs := collecttest.CapturingLogger(slog.LevelDebug)
+	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
 	collector := newCollector(kea.NewClient(compatSettings(t), http.DefaultTransport), logger, collecttest.Stopped)
 
 	// Act
-	families := collecttest.Gather(t, collector, buildInfoGauge(testBuild))
+	families := promtest.Gather(t, collector, buildInfoGauge(testBuild))
 
 	// Assert
 	t.Run("kea_up", func(t *testing.T) {
-		if got := collecttest.SumOf(families, "kea_up"); got != 1 {
+		if got := promtest.SumOf(families, "kea_up"); got != 1 {
 			t.Errorf("kea_up = %v, want 1: a control command failed against this Kea", got)
 		}
 	})
@@ -63,8 +65,8 @@ func TestCompat(t *testing.T) {
 		assertExportsExactly(t, families, withoutRelationshipMetrics(metricContract))
 	})
 	t.Run("drop_reasons_sum_to_the_total", func(t *testing.T) {
-		total := collecttest.SumOf(families, "kea_dhcp4_packets_dropped_total")
-		reasons := collecttest.SumOf(families, "kea_dhcp4_packets_dropped_by_reason_total")
+		total := promtest.SumOf(families, "kea_dhcp4_packets_dropped_total")
+		reasons := promtest.SumOf(families, "kea_dhcp4_packets_dropped_by_reason_total")
 		if total == 0 {
 			t.Fatal("Kea reports no dropped packets, so this property was not exercised; did the malformed packet reach it?")
 		}
@@ -73,7 +75,7 @@ func TestCompat(t *testing.T) {
 		}
 	})
 	t.Run("every_statistic_is_known", func(t *testing.T) {
-		if collecttest.SumOf(families, "kea_up") != 1 {
+		if promtest.SumOf(families, "kea_up") != 1 {
 			t.Fatal("a control command failed, so Kea's statistics may not have been read; this property was not exercised")
 		}
 		unhandled := statstest.LoggedUnhandled(logs.String())
@@ -90,17 +92,17 @@ func TestCompat(t *testing.T) {
 		// The check above reads the log, so it would pass with nothing logged.
 		// The gauge counts the same statistics; agreeing with it shows the log
 		// missed none.
-		if got := collecttest.SumOf(families, "kea_exporter_unhandled_statistics"); got != float64(len(unhandled)) {
+		if got := promtest.SumOf(families, "kea_exporter_unhandled_statistics"); got != float64(len(unhandled)) {
 			t.Errorf("kea_exporter_unhandled_statistics = %v, but %d statistics were logged as unhandled", got, len(unhandled))
 		}
 	})
 	t.Run("every_status_field_is_known", func(t *testing.T) {
 		// Every status-get field the exporter reads has the shape it expects
 		// on this Kea, and every state it reports is one the exporter knows.
-		if collecttest.SumOf(families, "kea_up") != 1 {
+		if promtest.SumOf(families, "kea_up") != 1 {
 			t.Fatal("a control command failed, so Kea's status may not have been read; this property was not exercised")
 		}
-		if got := collecttest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 0 {
+		if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 0 {
 			fields := statustest.LoggedUnhandled(logs.String())
 			t.Errorf("kea_exporter_unhandled_status_fields = %v; logged as unhandled: %v", got, fields)
 		}

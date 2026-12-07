@@ -3,11 +3,16 @@ package ha
 import (
 	"encoding/json"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
 // The HA package's metrics as a prometheus.Collector.
+
+// keyRecorder is a noter that records each key noted, in order.
+type keyRecorder []string
+
+// Note records key.
+func (r *keyRecorder) Note(key string) { *r = append(*r, key) }
 
 // collector is a prometheus.Collector of the HA package's metrics: it
 // describes the HA families and, on every collection, emits what the
@@ -16,7 +21,7 @@ import (
 type collector struct {
 	arguments json.RawMessage
 	Err       error
-	Notes     collecttest.Notes
+	Notes     keyRecorder
 }
 
 // collectorOf returns a collector of arguments, the arguments of a

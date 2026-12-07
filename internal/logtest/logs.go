@@ -1,4 +1,6 @@
-package collecttest
+// Package logtest provides a logger that discards everything and one that
+// records text, and reads an attribute's values back from that text.
+package logtest
 
 // A logger that records text, and reading an attribute's values back from
 // that text.

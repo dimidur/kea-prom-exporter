@@ -13,6 +13,8 @@ import (
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
+	"github.com/dimidur/kea-prom-exporter/internal/logtest"
+	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/dimidur/kea-prom-exporter/internal/stats/statstest"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
@@ -22,7 +24,7 @@ import (
 // collectorOf returns a collector of the statistic-get-all scraper on its
 // own, logging nowhere, its command stubbed to return arguments.
 func collectorOf(arguments json.RawMessage) *collecttest.ScraperCollector {
-	return collectorLoggingTo(collecttest.QuietLogger, arguments)
+	return collectorLoggingTo(logtest.QuietLogger, arguments)
 }
 
 // collectorLoggingTo returns collectorOf(arguments), logging to logger.
@@ -135,17 +137,17 @@ func TestPacketTypesDoNotIncludeTheAggregate(t *testing.T) {
 	collector := collectorOf(keatest.Arguments(t, keatest.StatisticGetAll))
 
 	// Act
-	families := collecttest.Gather(t, collector)
+	families := promtest.Gather(t, collector)
 
 	// Assert
 	var sum float64
-	for metric := range collecttest.FamilyMetrics(families, "kea_dhcp4_packets_sent_total") {
+	for metric := range promtest.FamilyMetrics(families, "kea_dhcp4_packets_sent_total") {
 		for _, label := range metric.GetLabel() {
 			if label.GetName() == "type" && (label.GetValue() == "sent" || label.GetValue() == "received") {
 				t.Errorf("aggregate exported as a packet type: type=%q", label.GetValue())
 			}
 		}
-		sum += collecttest.SampleValue(metric)
+		sum += promtest.SampleValue(metric)
 	}
 	if sum != aggregate {
 		t.Errorf("per-type packets sum to %v, Kea's aggregate is %v; on this capture they agree", sum, aggregate)
@@ -161,7 +163,7 @@ func TestUndecodableStatisticsFailTheScrape(t *testing.T) {
 	collector := collectorOf(json.RawMessage(`["not-an-object"]`))
 
 	// Act
-	collecttest.CollectAll(collector)
+	promtest.CollectAll(collector)
 
 	// Assert
 	if collector.Err == nil || !strings.Contains(collector.Err.Error(), "decode statistic-get-all arguments") {
@@ -195,10 +197,10 @@ func TestPerPoolStatisticsAreNotDoubleCounted(t *testing.T) {
 	collector := collectorOf(keatest.Arguments(t, keatest.StatisticGetAll))
 
 	// Act
-	families := collecttest.Gather(t, collector)
+	families := promtest.Gather(t, collector)
 
 	// Assert
-	if series := collecttest.FamilySize(families, "kea_dhcp4_addresses_assigned"); series != wantSeries {
+	if series := promtest.FamilySize(families, "kea_dhcp4_addresses_assigned"); series != wantSeries {
 		t.Errorf("kea_dhcp4_addresses_assigned has %d series, want %d, one per subnet with per-pool keys excluded",
 			series, wantSeries)
 	}
@@ -222,20 +224,20 @@ func TestAMappedStatisticWithNoValueIsLeftOutNotUnhandled(t *testing.T) {
 			arguments := json.RawMessage(`{
 			  "subnet[1].assigned-addresses":` + testCase.samples + `,
 			  "subnet[1].total-addresses":[[256,"2026-08-02 20:04:57"]]}`)
-			logger, logs := collecttest.CapturingLogger(slog.LevelDebug)
+			logger, logs := logtest.CapturingLogger(slog.LevelDebug)
 			collector := collectorLoggingTo(logger, arguments)
 			wantSeries := map[string]int{"kea_dhcp4_addresses_assigned": 0, "kea_dhcp4_addresses_capacity": 1}
 
 			// Act
-			families := collecttest.Gather(t, collector)
+			families := promtest.Gather(t, collector)
 
 			// Assert
 			for name, want := range wantSeries {
-				if got := collecttest.FamilySize(families, name); got != want {
+				if got := promtest.FamilySize(families, name); got != want {
 					t.Errorf("%s has %d series, want %d", name, got, want)
 				}
 			}
-			if got := collecttest.SumOf(families, "kea_exporter_unhandled_statistics"); got != 0 {
+			if got := promtest.SumOf(families, "kea_exporter_unhandled_statistics"); got != 0 {
 				t.Errorf("kea_exporter_unhandled_statistics = %v, want 0 for a mapped statistic with no value", got)
 			}
 			if !strings.Contains(logs.String(), `msg="statistic has no value; not exported this scrape" statistic=subnet[1].assigned-addresses`) {
@@ -263,7 +265,7 @@ func TestRemovedSubnetsLeaveOutTheirAssignedGauge(t *testing.T) {
 	collector := collectorOf(arguments)
 
 	// Act
-	families := collecttest.Gather(t, collector)
+	families := promtest.Gather(t, collector)
 
 	// Assert
 	want := map[string]map[string]float64{
@@ -274,11 +276,11 @@ func TestRemovedSubnetsLeaveOutTheirAssignedGauge(t *testing.T) {
 		"kea_dhcp4_lease_reuses_total":               {"2": 7},
 	}
 	for name, wantValues := range want {
-		if got := collecttest.ValuesByLabel(families, name, "subnet"); !maps.Equal(got, wantValues) {
+		if got := promtest.ValuesByLabel(families, name, "subnet"); !maps.Equal(got, wantValues) {
 			t.Errorf("%s = %v, want %v", name, got, wantValues)
 		}
 	}
-	if got := collecttest.SumOf(families, "kea_exporter_unhandled_statistics"); got != 0 {
+	if got := promtest.SumOf(families, "kea_exporter_unhandled_statistics"); got != 0 {
 		t.Errorf("kea_exporter_unhandled_statistics = %v, want 0: a left-out gauge is neither read nor drift", got)
 	}
 }
@@ -296,13 +298,13 @@ func TestNoConfiguredSubnetLeavesOutEveryAssignedGauge(t *testing.T) {
 	collector := collectorOf(arguments)
 
 	// Act
-	families := collecttest.Gather(t, collector)
+	families := promtest.Gather(t, collector)
 
 	// Assert
-	if got := collecttest.ValuesByLabel(families, "kea_dhcp4_addresses_assigned", "subnet"); len(got) != 0 {
+	if got := promtest.ValuesByLabel(families, "kea_dhcp4_addresses_assigned", "subnet"); len(got) != 0 {
 		t.Errorf("kea_dhcp4_addresses_assigned = %v, want no series", got)
 	}
-	if got := collecttest.ValuesByLabel(families, "kea_dhcp4_addresses_declined", "subnet"); !maps.Equal(got, map[string]float64{"3": 2}) {
+	if got := promtest.ValuesByLabel(families, "kea_dhcp4_addresses_declined", "subnet"); !maps.Equal(got, map[string]float64{"3": 2}) {
 		t.Errorf("kea_dhcp4_addresses_declined = %v, want map[3:2]", got)
 	}
 	if collector.Err != nil {
@@ -320,12 +322,12 @@ func TestOnlyAMappedStatisticHasItsValueRead(t *testing.T) {
 	  "subnet[1].total-addresses":[[121,"2026-08-02 20:04:57"]],
 	  "subnet[1].assigned-addresses":[["text","2026-08-02 20:04:57"]],
 	  "pkt4-received":[["text","2026-08-02 20:04:57"]]}`)
-	logger, logs := collecttest.CapturingLogger(slog.LevelDebug)
+	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
 	collector := collectorLoggingTo(logger, arguments)
 	wantUnhandled := []string{"subnet[1].assigned-addresses"}
 
 	// Act
-	unhandled := collecttest.SumGathered(t, collector, "kea_exporter_unhandled_statistics")
+	unhandled := promtest.SumGathered(t, collector, "kea_exporter_unhandled_statistics")
 
 	// Assert
 	if unhandled != float64(len(wantUnhandled)) {
@@ -349,7 +351,7 @@ func TestAMalformedSubnetKeyDoesNotFailTheScrape(t *testing.T) {
 	collector := collectorOf(arguments)
 
 	// Act
-	unhandled := collecttest.SumGathered(t, collector, "kea_exporter_unhandled_statistics")
+	unhandled := promtest.SumGathered(t, collector, "kea_exporter_unhandled_statistics")
 
 	// Assert
 	if unhandled != 1 {
@@ -364,14 +366,14 @@ func TestTheUnhandledCountOutlivesAFailedStatisticGetAll(t *testing.T) {
 
 	// Arrange: one scrape that sees the drift, then Kea stops answering.
 	collector := collectorOf(keatest.DriftedStatistics(t))
-	collecttest.CollectAll(collector)
+	promtest.CollectAll(collector)
 	collector.Command = collecttest.StubCommand{Command: cmdStatisticGetAll, Err: errors.New("no reply")}
 
 	// Act
-	families := collecttest.Gather(t, collector)
+	families := promtest.Gather(t, collector)
 
 	// Assert
-	counted := collecttest.SumOf(families, "kea_exporter_unhandled_statistics")
+	counted := promtest.SumOf(families, "kea_exporter_unhandled_statistics")
 	if counted != float64(len(keatest.FutureStatistics)) {
 		t.Errorf("kea_exporter_unhandled_statistics = %v after a failed scrape, want the %d keys seen before", counted, len(keatest.FutureStatistics))
 	}
@@ -387,7 +389,7 @@ func TestStatisticsNotExportedAreNotReportedAsUnmapped(t *testing.T) {
 	// else.
 
 	// Arrange
-	logger, logs := collecttest.CapturingLogger(slog.LevelDebug)
+	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
 	collector := collectorLoggingTo(logger, keatest.Arguments(t, keatest.StatisticGetAllWithFailures))
 	// The key set rather than the count: a count stays green when one key is
 	// reclassified and another appears. The capture has one subnet, so each
@@ -395,7 +397,7 @@ func TestStatisticsNotExportedAreNotReportedAsUnmapped(t *testing.T) {
 	want := slices.Sorted(slices.Values(statstest.UnmappedStatistics))
 
 	// Act
-	unhandled := collecttest.SumGathered(t, collector, "kea_exporter_unhandled_statistics")
+	unhandled := promtest.SumGathered(t, collector, "kea_exporter_unhandled_statistics")
 
 	// Assert
 	var got []string
@@ -494,9 +496,9 @@ func TestDropReasonsSumToTheDropTotal(t *testing.T) {
 			collector := collectorOf(keatest.Arguments(t, name))
 
 			// Act: one scrape, since the invariant holds within a scrape.
-			families := collecttest.Gather(t, collector)
-			total := collecttest.SumOf(families, "kea_dhcp4_packets_dropped_total")
-			reasons := collecttest.SumOf(families, "kea_dhcp4_packets_dropped_by_reason_total")
+			families := promtest.Gather(t, collector)
+			total := promtest.SumOf(families, "kea_dhcp4_packets_dropped_total")
+			reasons := promtest.SumOf(families, "kea_dhcp4_packets_dropped_by_reason_total")
 
 			// Assert
 			if total == 0 {

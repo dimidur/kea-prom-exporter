@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
+	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 )
 
 // Tests for identity.go: the labels that identify a relationship's series.
@@ -136,16 +136,16 @@ kea_dhcp4_ha_partner_last_contact_seconds{peer="0",relationship="0"} 2`,
 
 			// Act: the whole set gathers, the StateSets' series included,
 			// which a duplicate series fails, whichever HA metric it is in...
-			families := collecttest.Gather(t, collector)
+			families := promtest.Gather(t, collector)
 
 			// Assert: ...and the series land where the comments say they do.
 			if testCase.want != "" {
-				if got := collecttest.Series(t, families, "kea_dhcp4_ha_partner_last_contact_seconds"); got != testCase.want+"\n" {
+				if got := promtest.Series(t, families, "kea_dhcp4_ha_partner_last_contact_seconds"); got != testCase.want+"\n" {
 					t.Errorf("colliding identities:\n%s\nwant:\n%s", got, testCase.want)
 				}
 			}
 			if testCase.wantInfo != "" {
-				if got := collecttest.Series(t, families, "kea_dhcp4_ha_relationship_info"); got != testCase.wantInfo+"\n" {
+				if got := promtest.Series(t, families, "kea_dhcp4_ha_relationship_info"); got != testCase.wantInfo+"\n" {
 					t.Errorf("colliding identities (relationship info):\n%s\nwant:\n%s", got, testCase.wantInfo)
 				}
 			}

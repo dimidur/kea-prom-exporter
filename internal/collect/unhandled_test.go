@@ -8,7 +8,8 @@ import (
 	"testing"
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect"
-	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
+	"github.com/dimidur/kea-prom-exporter/internal/logtest"
+	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 )
@@ -29,7 +30,7 @@ func metricValue(t *testing.T, metric prometheus.Metric) float64 {
 	if err := metric.Write(&written); err != nil {
 		t.Fatalf("write %v: %v", metric.Desc(), err)
 	}
-	return collecttest.SampleValue(&written)
+	return promtest.SampleValue(&written)
 }
 
 func TestEachUnhandledKeyIsLoggedOnceAtDebug(t *testing.T) {
@@ -38,7 +39,7 @@ func TestEachUnhandledKeyIsLoggedOnceAtDebug(t *testing.T) {
 	// read, and at info they would bury anything that matters on every start.
 
 	// Arrange
-	logger, logs := collecttest.CapturingLogger(slog.LevelDebug)
+	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
 	unhandled := keysLoggingTo(logger)
 
 	// Act
@@ -64,7 +65,7 @@ func TestTheUnhandledGaugeCountsDistinctKeys(t *testing.T) {
 	// level to discover.
 
 	// Arrange
-	unhandled := keysLoggingTo(collecttest.QuietLogger)
+	unhandled := keysLoggingTo(logtest.QuietLogger)
 	for _, key := range []string{"a", "b", "a"} {
 		unhandled.Note(key)
 	}
@@ -85,7 +86,7 @@ func TestConcurrentNotesCountEveryKeyOnce(t *testing.T) {
 	// lost shows in the gauge.
 
 	// Arrange
-	unhandled := keysLoggingTo(collecttest.QuietLogger)
+	unhandled := keysLoggingTo(logtest.QuietLogger)
 	const keys = 16
 
 	// Act

@@ -22,6 +22,7 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
+	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -591,7 +592,7 @@ func TestTheMetricsServerServesOnTheListenerAndLogsToTheGivenLogger(t *testing.T
 	// /metrics.
 
 	// Arrange
-	logger, logs := collecttest.CapturingLogger(slog.LevelError)
+	logger, logs := logtest.CapturingLogger(slog.LevelError)
 	listener := newFakeListener()
 	settings := kea.Settings{Service: supportedService, Timeout: 3 * time.Second}
 	collector := newCollector(kea.NewClient(settings, keatest.StubTransport{Err: keatest.ErrNoKea}), logger, collecttest.Stopped)
@@ -630,11 +631,11 @@ func TestTheShutdownGraceCoversEveryCommandAtItsTimeout(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
 			settings := kea.Settings{Service: supportedService, Timeout: testCase.timeout}
-			collector := newCollector(nil, collecttest.QuietLogger, collecttest.Stopped)
+			collector := newCollector(nil, logtest.QuietLogger, collecttest.Stopped)
 			want := time.Duration(len(scraperConstructors))*testCase.each + time.Second
 
 			// Act
-			server := newMetricsServer(settings, collector, nil, newFakeListener(), collecttest.QuietLogger)
+			server := newMetricsServer(settings, collector, nil, newFakeListener(), logtest.QuietLogger)
 
 			// Assert
 			if server.grace != want {
@@ -655,13 +656,13 @@ func TestTheRegistryHoldsTheKeaCollectorAndTheExportersOwn(t *testing.T) {
 		name      string
 		collector prometheus.Collector
 	}{
-		{"kea", newCollector(&collecttest.Kea{}, collecttest.QuietLogger, collecttest.Stopped)},
+		{"kea", newCollector(&collecttest.Kea{}, logtest.QuietLogger, collecttest.Stopped)},
 		{"build info", buildInfoGauge(testBuild)},
 		{"runtime", runtimeProbe()},
 	}
 
 	// Act
-	reg := newRegistry(newCollector(&collecttest.Kea{}, collecttest.QuietLogger, collecttest.Stopped),
+	reg := newRegistry(newCollector(&collecttest.Kea{}, logtest.QuietLogger, collecttest.Stopped),
 		[]prometheus.Collector{buildInfoGauge(testBuild), runtimeProbe()})
 
 	// Assert

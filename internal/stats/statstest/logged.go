@@ -4,7 +4,7 @@ package statstest
 //
 // One reason to change: the line logged for an unread statistic.
 
-import "github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
+import "github.com/dimidur/kea-prom-exporter/internal/logtest"
 
 // unhandledMessage is the message logged for a statistic the exporter could
 // not read, the first time it is seen.
@@ -13,5 +13,5 @@ const unhandledMessage = "unhandled statistic; extend the statistics mapping to 
 // LoggedUnhandled returns the statistic named on each line of logs that
 // reports one the exporter could not read, in the order logged.
 func LoggedUnhandled(logs string) []string {
-	return collecttest.AttributeValues(logs, unhandledMessage, "statistic")
+	return logtest.AttributeValues(logs, unhandledMessage, "statistic")
 }

@@ -4,12 +4,18 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
+	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/dimidur/kea-prom-exporter/internal/stateset"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
 // Tests for family.go: exporting a changing state as one series per state.
+
+// keyRecorder is a noter that records each key noted, in order.
+type keyRecorder []string
+
+// Note records key.
+func (r *keyRecorder) Note(key string) { *r = append(*r, key) }
 
 // family is a StateSet of two known states.
 var family = stateset.NewFamily("test_state", "Test state.", "test.state", []string{"up", "down"})
@@ -20,7 +26,7 @@ var family = stateset.NewFamily("test_state", "Test state.", "test.state", []str
 type collector struct {
 	family      stateset.Family
 	current     string
-	notes       *collecttest.Notes
+	notes       *keyRecorder
 	labelValues []string
 }
 
@@ -39,20 +45,20 @@ func TestTheLabelsOfAFamilyAreOnEverySeries(t *testing.T) {
 
 	// Arrange
 	peered := stateset.NewFamily("test_state", "Test state.", "test.state", []string{"up", "down"}, "peer")
-	notes := &collecttest.Notes{}
+	notes := &keyRecorder{}
 	expected := `test_state{peer="a",state="down"} 0
 test_state{peer="a",state="draining"} 1
 test_state{peer="a",state="up"} 0
 `
 
 	// Act
-	families := collecttest.Gather(t, collector{family: peered, current: "draining", notes: notes, labelValues: []string{"a"}})
+	families := promtest.Gather(t, collector{family: peered, current: "draining", notes: notes, labelValues: []string{"a"}})
 
 	// Assert
-	if got := collecttest.Series(t, families, "test_state"); got != expected {
+	if got := promtest.Series(t, families, "test_state"); got != expected {
 		t.Errorf("labelled state set:\n%s\nwant:\n%s", got, expected)
 	}
-	if want := (collecttest.Notes{"test.state=draining"}); !slices.Equal(*notes, want) {
+	if want := (keyRecorder{"test.state=draining"}); !slices.Equal(*notes, want) {
 		t.Errorf("noted %q, want %q", *notes, want)
 	}
 }
@@ -62,16 +68,16 @@ func TestEveryKnownStateHasASeriesAndOnlyTheCurrentOneIsOne(t *testing.T) {
 	// appears, so every known state is present on every scrape.
 
 	// Arrange
-	notes := &collecttest.Notes{}
+	notes := &keyRecorder{}
 	expected := `test_state{state="down"} 0
 test_state{state="up"} 1
 `
 
 	// Act
-	families := collecttest.Gather(t, collector{family: family, current: "up", notes: notes})
+	families := promtest.Gather(t, collector{family: family, current: "up", notes: notes})
 
 	// Assert
-	if got := collecttest.Series(t, families, "test_state"); got != expected {
+	if got := promtest.Series(t, families, "test_state"); got != expected {
 		t.Errorf("state set:\n%s\nwant:\n%s", got, expected)
 	}
 	if len(*notes) != 0 {
@@ -85,20 +91,20 @@ func TestAnUnknownStateIsOneMoreSeriesAndNoted(t *testing.T) {
 	// neither lost nor mistaken for a known one.
 
 	// Arrange
-	notes := &collecttest.Notes{}
+	notes := &keyRecorder{}
 	expected := `test_state{state="down"} 0
 test_state{state="draining"} 1
 test_state{state="up"} 0
 `
 
 	// Act
-	families := collecttest.Gather(t, collector{family: family, current: "draining", notes: notes})
+	families := promtest.Gather(t, collector{family: family, current: "draining", notes: notes})
 
 	// Assert
-	if got := collecttest.Series(t, families, "test_state"); got != expected {
+	if got := promtest.Series(t, families, "test_state"); got != expected {
 		t.Errorf("state set:\n%s\nwant:\n%s", got, expected)
 	}
-	if want := (collecttest.Notes{"test.state=draining"}); !slices.Equal(*notes, want) {
+	if want := (keyRecorder{"test.state=draining"}); !slices.Equal(*notes, want) {
 		t.Errorf("noted %q, want %q", *notes, want)
 	}
 }
@@ -108,10 +114,10 @@ func TestAnEmptyStateSendsNothing(t *testing.T) {
 	// would claim the thing is in none of the known states.
 
 	// Arrange
-	notes := &collecttest.Notes{}
+	notes := &keyRecorder{}
 
 	// Act
-	metrics := collecttest.CollectAll(collector{family: family, current: "", notes: notes})
+	metrics := promtest.CollectAll(collector{family: family, current: "", notes: notes})
 
 	// Assert
 	if len(metrics) != 0 || len(*notes) != 0 {
@@ -127,10 +133,10 @@ func TestAFamilyKeepsTheStatesItWasMadeWith(t *testing.T) {
 	states := []string{"up", "down"}
 	kept := stateset.NewFamily("test_state", "Test state.", "test.state", states)
 	states[0] = "changed"
-	notes := &collecttest.Notes{}
+	notes := &keyRecorder{}
 
 	// Act
-	metrics := collecttest.CollectAll(collector{family: kept, current: "up", notes: notes})
+	metrics := promtest.CollectAll(collector{family: kept, current: "up", notes: notes})
 
 	// Assert
 	if len(metrics) != 2 || len(*notes) != 0 {
@@ -149,16 +155,16 @@ func TestAFamilyKeepsTheLabelNamesItWasMadeWith(t *testing.T) {
 	labelNames[0] = "peer"
 	kept := stateset.NewFamily("test_state", "Test state.", "test.state", []string{"up", "down"}, labelNames...)
 	_ = append(labelNames, "zone")
-	notes := &collecttest.Notes{}
+	notes := &keyRecorder{}
 	expected := `test_state{peer="a",state="down"} 0
 test_state{peer="a",state="up"} 1
 `
 
 	// Act
-	families := collecttest.Gather(t, collector{family: kept, current: "up", notes: notes, labelValues: []string{"a"}})
+	families := promtest.Gather(t, collector{family: kept, current: "up", notes: notes, labelValues: []string{"a"}})
 
 	// Assert
-	if got := collecttest.Series(t, families, "test_state"); got != expected {
+	if got := promtest.Series(t, families, "test_state"); got != expected {
 		t.Errorf("state set after the label names' slice was reused:\n%s\nwant:\n%s", got, expected)
 	}
 }

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
+	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -37,7 +37,7 @@ func TestTheHTTPServerServesTheRegistry(t *testing.T) {
 	// Arrange
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(prometheus.NewCounter(prometheus.CounterOpts{Name: "marker_total", Help: "Marker."}))
-	handler := newHTTPServer(reg, collecttest.QuietLogger, time.Minute).Handler
+	handler := newHTTPServer(reg, logtest.QuietLogger, time.Minute).Handler
 
 	// Act
 	metrics := serve(handler, "/metrics")
@@ -90,7 +90,7 @@ func TestConcurrentScrapesShareOneCollection(t *testing.T) {
 	var collections atomic.Int32
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(countingCollector{prometheus.NewDesc("counted", "Counted.", nil, nil), &collections})
-	handler := newHTTPServer(reg, collecttest.QuietLogger, time.Minute).Handler
+	handler := newHTTPServer(reg, logtest.QuietLogger, time.Minute).Handler
 	first := &stalledWriter{header: http.Header{}, writing: make(chan struct{}), release: make(chan struct{})}
 	firstDone := make(chan struct{})
 	go func() {
@@ -121,7 +121,7 @@ func TestTheHTTPServerBoundsItsConnectionsAndLogsItsErrors(t *testing.T) {
 	// TLS handshakes) must reach the configured logger and level.
 
 	// Arrange
-	logger, logs := collecttest.CapturingLogger(slog.LevelError)
+	logger, logs := logtest.CapturingLogger(slog.LevelError)
 	const writeTimeout = 7 * time.Second
 
 	// Act
@@ -156,7 +156,7 @@ func TestTheHTTPServerLogsWhyAScrapeFailed(t *testing.T) {
 	// Arrange
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(failingCollector{prometheus.NewDesc("failing", "Always fails.", nil, nil)})
-	logger, logs := collecttest.CapturingLogger(slog.LevelInfo)
+	logger, logs := logtest.CapturingLogger(slog.LevelInfo)
 	handler := newHTTPServer(reg, logger, time.Minute).Handler
 
 	// Act
@@ -211,7 +211,7 @@ func TestAResponseIsBoundedByTheShutdownGrace(t *testing.T) {
 	const wantSpan = 7 * time.Second
 
 	// Act
-	server := newDrainingServer(prometheus.NewRegistry(), listener, collecttest.QuietLogger, slowestScrape)
+	server := newDrainingServer(prometheus.NewRegistry(), listener, logtest.QuietLogger, slowestScrape)
 
 	// Assert
 	served, ok := server.httpServer.(listeningServer)
@@ -221,7 +221,7 @@ func TestAResponseIsBoundedByTheShutdownGrace(t *testing.T) {
 	if server.grace != wantSpan || served.WriteTimeout != wantSpan {
 		t.Errorf("grace %v and write timeout %v, want both %v", server.grace, served.WriteTimeout, wantSpan)
 	}
-	if server.log != collecttest.QuietLogger {
+	if server.log != logtest.QuietLogger {
 		t.Error("the server does not log to the given logger")
 	}
 }
@@ -243,7 +243,7 @@ func TestServeUntilSignalReturnsWhatServeFailedWith(t *testing.T) {
 			// Arrange
 			srv := newFakeServer()
 			srv.serveResult = testCase.serveResult
-			server := drainingServer{httpServer: srv, grace: time.Second, log: collecttest.QuietLogger}
+			server := drainingServer{httpServer: srv, grace: time.Second, log: logtest.QuietLogger}
 
 			// Act
 			err := server.serveUntilSignal(t.Context(), func() {})
@@ -267,7 +267,7 @@ func TestServeUntilSignalShutsDownWithinTheGrace(t *testing.T) {
 
 	// Arrange
 	srv := newFakeServer()
-	logger, logs := collecttest.CapturingLogger(slog.LevelInfo)
+	logger, logs := logtest.CapturingLogger(slog.LevelInfo)
 	const grace = time.Minute
 	server := drainingServer{httpServer: srv, grace: grace, log: logger}
 	ctx := signalledContext(t)
@@ -308,7 +308,7 @@ func TestServeUntilSignalReturnsAServeFailureThatMetTheSignal(t *testing.T) {
 	// Arrange
 	srv := newFakeServer()
 	srv.serveResultAtShutdown = errAcceptFailed
-	server := drainingServer{httpServer: srv, grace: time.Second, log: collecttest.QuietLogger}
+	server := drainingServer{httpServer: srv, grace: time.Second, log: logtest.QuietLogger}
 	ctx := signalledContext(t)
 
 	// Act
@@ -373,7 +373,7 @@ func TestServingEndsCleanWhenOnlyTheGraceExpired(t *testing.T) {
 			// Arrange
 			srv := newFakeServer()
 			srv.shutdownResult = testCase.shutdownResult
-			logger, logs := collecttest.CapturingLogger(slog.LevelInfo)
+			logger, logs := logtest.CapturingLogger(slog.LevelInfo)
 			server := drainingServer{httpServer: srv, grace: time.Second, log: logger}
 			ctx := signalledContext(t)
 

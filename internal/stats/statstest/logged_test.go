@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
+	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 )
 
 // Tests for logged.go: reading the unread statistics back from the log.
@@ -16,7 +16,7 @@ func TestLoggedUnhandledReadsTheStatisticOfEachUnhandledLine(t *testing.T) {
 	// is not counted.
 
 	// Arrange
-	logger, logs := collecttest.CapturingLogger(slog.LevelDebug)
+	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
 	logger.Debug("unhandled statistic; extend the statistics mapping to handle it", "statistic", "subnet[1].new")
 	logger.Debug("unhandled statistic; reworded", "statistic", "subnet[1].reworded")
 	logger.Debug("unhandled statistic; extend the statistics mapping to handle it, and more", "statistic", "subnet[1].extended")

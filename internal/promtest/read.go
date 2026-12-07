@@ -1,4 +1,6 @@
-package collecttest
+// Package promtest reads what Prometheus collectors yield: the families one
+// scrape gathers, their series, labels and values.
+package promtest
 
 // Reading gathered metrics: a scrape's families, their series, labels and
 // values.

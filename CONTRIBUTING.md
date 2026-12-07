@@ -182,7 +182,7 @@ func TestSomething(t *testing.T) {
     collector := collectorOf(keatest.Arguments(t, keatest.StatisticGetAll))
 
     // Act
-    families := collecttest.Gather(t, collector)
+    families := promtest.Gather(t, collector)
 
     // Assert
     if len(families) == 0 { ... }

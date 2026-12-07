@@ -1,7 +1,7 @@
-// Package collecttest holds fakes and readers for testing a collection: a
-// fake Kea, one scraper run on its own against a stubbed command, a clock
-// that moves only when told, and readers for the metrics and logs a scrape
-// leaves.
+// Package collecttest provides stand-ins for the collect package: a fake Kea
+// and a clock that moves only when told, to build a Collector with; a
+// stubbed command for a scraper; and a collector that runs one scraper
+// without a round.
 package collecttest
 
 // A Kea that answers each command from a table.

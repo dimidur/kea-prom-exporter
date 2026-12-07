@@ -4,8 +4,8 @@ import (
 	"maps"
 	"testing"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
+	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 )
 
 // Tests for threading.go: multi-threading, the thread pool and the packet
@@ -19,7 +19,7 @@ func TestMultiThreadingFieldsAreReported(t *testing.T) {
 	collector := collectorOf(capture(t))
 
 	// Act
-	families := collecttest.Gather(t, collector)
+	families := promtest.Gather(t, collector)
 
 	// Assert
 	want := map[string]float64{
@@ -28,12 +28,12 @@ func TestMultiThreadingFieldsAreReported(t *testing.T) {
 		"kea_dhcp4_packet_queue_capacity":   28,
 	}
 	for name, value := range want {
-		if got := collecttest.SumOf(families, name); got != value || collecttest.FamilySize(families, name) != 1 {
-			t.Errorf("%s = %v in %d series, want %v in 1", name, got, collecttest.FamilySize(families, name), value)
+		if got := promtest.SumOf(families, name); got != value || promtest.FamilySize(families, name) != 1 {
+			t.Errorf("%s = %v in %d series, want %v in 1", name, got, promtest.FamilySize(families, name), value)
 		}
 	}
 	windows := map[string]float64{"10": 1, "100": 1, "1000": 1}
-	if got := collecttest.ValuesByLabel(families, "kea_dhcp4_packet_queue_length_average", "window"); !maps.Equal(got, windows) {
+	if got := promtest.ValuesByLabel(families, "kea_dhcp4_packet_queue_length_average", "window"); !maps.Equal(got, windows) {
 		t.Errorf("packet_queue_length_average = %v, want %v", got, windows)
 	}
 }
@@ -47,11 +47,11 @@ func TestEachQueueAverageIsLabelledWithItsWindow(t *testing.T) {
 	collector := collectorOf(keatest.Arguments(t, keatest.StatusGetNoHA))
 
 	// Act
-	families := collecttest.Gather(t, collector)
+	families := promtest.Gather(t, collector)
 
 	// Assert
 	want := map[string]float64{"10": 0.0951626, "100": 0.00995017, "1000": 0.0009995}
-	if got := collecttest.ValuesByLabel(families, "kea_dhcp4_packet_queue_length_average", "window"); !maps.Equal(got, want) {
+	if got := promtest.ValuesByLabel(families, "kea_dhcp4_packet_queue_length_average", "window"); !maps.Equal(got, want) {
 		t.Errorf("packet_queue_length_average = %v, want %v", got, want)
 	}
 }
@@ -70,18 +70,18 @@ func TestMultiThreadingOffLeavesOutItsFields(t *testing.T) {
 	}))
 
 	// Act
-	families := collecttest.Gather(t, collector)
+	families := promtest.Gather(t, collector)
 
 	// Assert
-	if got := collecttest.SumOf(families, "kea_dhcp4_multi_threading_enabled"); got != 0 || collecttest.FamilySize(families, "kea_dhcp4_multi_threading_enabled") != 1 {
+	if got := promtest.SumOf(families, "kea_dhcp4_multi_threading_enabled"); got != 0 || promtest.FamilySize(families, "kea_dhcp4_multi_threading_enabled") != 1 {
 		t.Errorf("multi_threading_enabled = %v, want 0 in one series", got)
 	}
 	for _, name := range []string{"kea_dhcp4_thread_pool_size", "kea_dhcp4_packet_queue_capacity", "kea_dhcp4_packet_queue_length_average"} {
-		if got := collecttest.FamilySize(families, name); got != 0 {
+		if got := promtest.FamilySize(families, name); got != 0 {
 			t.Errorf("%d %s series, want none", got, name)
 		}
 	}
-	if got := collecttest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 0 {
+	if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 0 {
 		t.Errorf("unhandled_status_fields = %v, want 0", got)
 	}
 }
@@ -107,16 +107,16 @@ func TestAQueueStatisticOfTheWrongShapeIsCounted(t *testing.T) {
 			}))
 
 			// Act
-			families := collecttest.Gather(t, collector)
+			families := promtest.Gather(t, collector)
 
 			// Assert
-			if got := collecttest.FamilySize(families, "kea_dhcp4_packet_queue_length_average"); got != 0 {
+			if got := promtest.FamilySize(families, "kea_dhcp4_packet_queue_length_average"); got != 0 {
 				t.Errorf("%d packet_queue_length_average series, want none", got)
 			}
-			if got := collecttest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
+			if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
 				t.Errorf("unhandled_status_fields = %v, want 1", got)
 			}
-			if got := collecttest.SumOf(families, "kea_dhcp4_ha_enabled"); got != 1 {
+			if got := promtest.SumOf(families, "kea_dhcp4_ha_enabled"); got != 1 {
 				t.Errorf("ha_enabled = %v, want the capture's 1", got)
 			}
 		})
@@ -140,7 +140,7 @@ func TestAThreadingFieldOfTheWrongTypeCostsOnlyItself(t *testing.T) {
 			collector := collectorOf(derived(t, func(arguments map[string]any) { arguments[testCase.key] = "x" }))
 
 			// Act
-			families := collecttest.Gather(t, collector)
+			families := promtest.Gather(t, collector)
 
 			// Assert
 			series := map[string]int{
@@ -151,11 +151,11 @@ func TestAThreadingFieldOfTheWrongTypeCostsOnlyItself(t *testing.T) {
 			}
 			series[testCase.family] = 0
 			for family, want := range series {
-				if got := collecttest.FamilySize(families, family); got != want {
+				if got := promtest.FamilySize(families, family); got != want {
 					t.Errorf("%d %s series, want %d", got, family, want)
 				}
 			}
-			if got := collecttest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
+			if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
 				t.Errorf("unhandled_status_fields = %v, want 1", got)
 			}
 		})

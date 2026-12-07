@@ -6,7 +6,7 @@ package statustest
 //
 // One reason to change: the line logged for an unread field.
 
-import "github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
+import "github.com/dimidur/kea-prom-exporter/internal/logtest"
 
 // unhandledMessage is the message logged for a field the exporter could not
 // read, the first time it is seen.
@@ -15,5 +15,5 @@ const unhandledMessage = "unhandled status field; extend the status-get reading 
 // LoggedUnhandled returns the field named on each line of logs that reports
 // one the exporter could not read, in the order logged.
 func LoggedUnhandled(logs string) []string {
-	return collecttest.AttributeValues(logs, unhandledMessage, "field")
+	return logtest.AttributeValues(logs, unhandledMessage, "field")
 }

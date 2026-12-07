@@ -9,6 +9,8 @@ import (
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
+	"github.com/dimidur/kea-prom-exporter/internal/logtest"
+	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -94,10 +96,10 @@ func TestTheRoundSendsEachCommandThroughItsCaller(t *testing.T) {
 	// Arrange
 	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{"status-get": json.RawMessage(`{"pid":7}`)}}
 	recording := &recordingScraper{name: "status-get"}
-	collector := collect.New(kea, []collect.Scraper{recording}, collecttest.QuietLogger, collecttest.Stopped)
+	collector := collect.New(kea, []collect.Scraper{recording}, logtest.QuietLogger, collecttest.Stopped)
 
 	// Act
-	collecttest.CollectAll(collector)
+	promtest.CollectAll(collector)
 
 	// Assert
 	if recording.sentAs != "status-get" || string(recording.arguments) != `{"pid":7}` {

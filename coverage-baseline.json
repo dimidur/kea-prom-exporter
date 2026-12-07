@@ -20,15 +20,6 @@
     "internal/collect/collecttest/kea.go": {
       "statements": 95
     },
-    "internal/collect/collecttest/logs.go": {
-      "statements": 95
-    },
-    "internal/collect/collecttest/notes.go": {
-      "statements": 95
-    },
-    "internal/collect/collecttest/read.go": {
-      "statements": 95
-    },
     "internal/collect/collecttest/scraper.go": {
       "statements": 95
     },
@@ -75,6 +66,12 @@
       "statements": 95
     },
     "internal/kea/keatest/transport.go": {
+      "statements": 95
+    },
+    "internal/logtest/logs.go": {
+      "statements": 95
+    },
+    "internal/promtest/read.go": {
       "statements": 95
     },
     "internal/stateset/family.go": {

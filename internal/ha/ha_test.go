@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
+	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 )
 
 // Tests for ha.go: the HA families, and the metrics the HA list of a
@@ -24,7 +24,7 @@ func TestAnHAListThatDoesNotDecodeIsAnErrorAndNoMetric(t *testing.T) {
 	collector := collectorOf(json.RawMessage(`{"high-availability":"not-an-array"}`))
 
 	// Act
-	metrics := collecttest.CollectAll(collector)
+	metrics := promtest.CollectAll(collector)
 
 	// Assert
 	if collector.Err == nil || !strings.Contains(collector.Err.Error(), "high-availability") {
@@ -55,10 +55,10 @@ func TestHAHookAbsentIsDistinguishableFromScrapeFailure(t *testing.T) {
 			expected := "kea_dhcp4_ha_enabled 0\n"
 
 			// Act
-			families := collecttest.Gather(t, collector)
+			families := promtest.Gather(t, collector)
 
 			// Assert
-			if got := collecttest.Series(t, families, "kea_dhcp4_ha_enabled"); got != expected {
+			if got := promtest.Series(t, families, "kea_dhcp4_ha_enabled"); got != expected {
 				t.Errorf("ha_enabled:\n%s\nwant:\n%s", got, expected)
 			}
 			if collector.Err != nil {
@@ -82,10 +82,10 @@ kea_dhcp4_ha_relationship_info{mode="hot-standby",partner_role="standby",peer="k
 `
 
 	// Act
-	families := collecttest.Gather(t, collector)
+	families := promtest.Gather(t, collector)
 
 	// Assert
-	if got := collecttest.Series(t, families,
+	if got := promtest.Series(t, families,
 		"kea_dhcp4_ha_relationship_info", "kea_dhcp4_ha_communication_interrupted",
 		"kea_dhcp4_ha_enabled", "kea_dhcp4_ha_partner_in_touch",
 		"kea_dhcp4_ha_partner_last_contact_seconds"); got != expected {
@@ -112,11 +112,11 @@ kea_dhcp4_ha_relationship_info{mode="hot-standby",partner_role="primary",peer="k
 `
 
 	// Act
-	families := collecttest.Gather(t, collector)
+	families := promtest.Gather(t, collector)
 
 	// Assert: age 0 with in-touch true must be exported, not withheld: the
 	// gate is on in-touch, not on the value being non-zero.
-	if got := collecttest.Series(t, families,
+	if got := promtest.Series(t, families,
 		"kea_dhcp4_ha_enabled", "kea_dhcp4_ha_relationship_info",
 		"kea_dhcp4_ha_partner_in_touch", "kea_dhcp4_ha_partner_last_contact_seconds"); got != expected {
 		t.Errorf("standby HA series:\n%s\nwant:\n%s", got, expected)

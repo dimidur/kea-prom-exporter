@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect"
+	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -60,8 +61,8 @@ func TestAScraperCollectorRunsOneScraperAsARegistryDoes(t *testing.T) {
 	failing := &ScraperCollector{Scraper: sendingScraper{name: "first"}, Command: StubCommand{Err: errors.New("no reply")}}
 
 	// Act
-	families := Gather(t, collector)
-	Gather(t, failing)
+	families := promtest.Gather(t, collector)
+	promtest.Gather(t, failing)
 
 	// Assert
 	if len(families) != 0 || collector.Err != nil || collector.Command.Name() != "first" {

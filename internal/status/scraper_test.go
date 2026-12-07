@@ -11,6 +11,8 @@ import (
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
+	"github.com/dimidur/kea-prom-exporter/internal/logtest"
+	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/dimidur/kea-prom-exporter/internal/status"
 	"github.com/dimidur/kea-prom-exporter/internal/status/statustest"
 )
@@ -46,7 +48,7 @@ func TestTheClockIsReadOnceAfterTheReplyArrives(t *testing.T) {
 		return clock.Now()
 	}
 	const delay = 3 * time.Second
-	scraper := status.NewScraper(collecttest.QuietLogger, now)
+	scraper := status.NewScraper(logtest.QuietLogger, now)
 	stub := collecttest.StubCommand{Command: scraper.Command(), Arguments: capture(t)}
 	collector := &collecttest.ScraperCollector{
 		Scraper: scraper,
@@ -54,13 +56,13 @@ func TestTheClockIsReadOnceAfterTheReplyArrives(t *testing.T) {
 	}
 
 	// Act
-	families := collecttest.Gather(t, collector)
+	families := promtest.Gather(t, collector)
 
 	// Assert
 	if reads != 1 {
 		t.Errorf("the clock was read %d times in one scrape, want once", reads)
 	}
-	if got, want := collecttest.SumOf(families, "kea_dhcp4_start_time_seconds"), float64(scrapedAt.Add(delay).Unix()-captureUptime); got != want {
+	if got, want := promtest.SumOf(families, "kea_dhcp4_start_time_seconds"), float64(scrapedAt.Add(delay).Unix()-captureUptime); got != want {
 		t.Errorf("start_time_seconds = %v, want %v, from the time the reply arrived", got, want)
 	}
 }
@@ -73,13 +75,13 @@ func TestTheScraperSendsStatusGetAndReportsItsHAList(t *testing.T) {
 	collector := collectorOf(capture(t))
 
 	// Act
-	families := collecttest.Gather(t, collector)
+	families := promtest.Gather(t, collector)
 
 	// Assert
 	if got := collector.Scraper.Command(); got != "status-get" {
 		t.Errorf("Command = %q, want status-get", got)
 	}
-	if got := collecttest.SumOf(families, "kea_dhcp4_ha_enabled"); got != 1 {
+	if got := promtest.SumOf(families, "kea_dhcp4_ha_enabled"); got != 1 {
 		t.Errorf("kea_dhcp4_ha_enabled = %v, want 1 for the primary capture", got)
 	}
 }
@@ -107,13 +109,13 @@ func TestStatusGetDecodeErrorFailsTheScrape(t *testing.T) {
 			collector := collectorOf(testCase.arguments(t))
 
 			// Act
-			families := collecttest.Gather(t, collector)
+			families := promtest.Gather(t, collector)
 
 			// Assert
 			if collector.Err == nil || !strings.Contains(collector.Err.Error(), "decode status-get arguments") {
 				t.Errorf("Scrape error = %v, want the decode failure attributed to status-get", collector.Err)
 			}
-			if got := collecttest.FamilySize(families, "kea_exporter_unhandled_status_fields"); got != 1 {
+			if got := promtest.FamilySize(families, "kea_exporter_unhandled_status_fields"); got != 1 {
 				t.Errorf("%d unhandled_status_fields series after a failed scrape, want 1", got)
 			}
 		})
@@ -130,13 +132,13 @@ func TestUnhandledStatusFieldsIsZeroOnTheCaptures(t *testing.T) {
 			collector := collectorOf(keatest.Arguments(t, name))
 
 			// Act
-			families := collecttest.Gather(t, collector)
+			families := promtest.Gather(t, collector)
 
 			// Assert
-			if got := collecttest.FamilySize(families, "kea_exporter_unhandled_status_fields"); got != 1 {
+			if got := promtest.FamilySize(families, "kea_exporter_unhandled_status_fields"); got != 1 {
 				t.Errorf("%d unhandled_status_fields series, want 1", got)
 			}
-			if got := collecttest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 0 {
+			if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 0 {
 				t.Errorf("unhandled_status_fields = %v, want 0", got)
 			}
 		})
@@ -148,17 +150,17 @@ func TestAnHAStateTheExporterDoesNotKnowIsCountedWithTheFields(t *testing.T) {
 	// so one alert on the count covers the whole of status-get.
 
 	// Arrange
-	logger, logs := collecttest.CapturingLogger(slog.LevelDebug)
+	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
 	arguments := derived(t, func(arguments map[string]any) {
 		keatest.HAServer(t, arguments, "local")["state"] = "future-state"
 	})
 	collector := collectorLoggingTo(logger, arguments)
 
 	// Act
-	families := collecttest.Gather(t, collector)
+	families := promtest.Gather(t, collector)
 
 	// Assert
-	if got := collecttest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
+	if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
 		t.Errorf("unhandled_status_fields = %v, want 1", got)
 	}
 	logged := statustest.LoggedUnhandled(logs.String())
@@ -176,19 +178,19 @@ func TestAMalformedHealthFieldCostsOnlyItsMetrics(t *testing.T) {
 	collector := collectorOf(derived(t, func(arguments map[string]any) { arguments["dhcp-state"] = "x" }))
 
 	// Act
-	families := collecttest.Gather(t, collector)
+	families := promtest.Gather(t, collector)
 
 	// Assert
 	if collector.Err != nil {
 		t.Errorf("Scrape error = %v, want none", collector.Err)
 	}
-	if got := collecttest.FamilySize(families, "kea_dhcp4_service_enabled"); got != 0 {
+	if got := promtest.FamilySize(families, "kea_dhcp4_service_enabled"); got != 0 {
 		t.Errorf("%d service_enabled series, want none", got)
 	}
-	if got := collecttest.SumOf(families, "kea_dhcp4_ha_enabled"); got != 1 {
+	if got := promtest.SumOf(families, "kea_dhcp4_ha_enabled"); got != 1 {
 		t.Errorf("ha_enabled = %v, want the capture's 1", got)
 	}
-	if got := collecttest.ValuesByLabel(families, "kea_dhcp4_sockets_state", "state")["ready"]; got != 1 {
+	if got := promtest.ValuesByLabel(families, "kea_dhcp4_sockets_state", "state")["ready"]; got != 1 {
 		t.Errorf("sockets_state{ready} = %v, want the capture's 1", got)
 	}
 }

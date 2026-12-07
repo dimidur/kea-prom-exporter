@@ -13,6 +13,8 @@ import (
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
+	"github.com/dimidur/kea-prom-exporter/internal/logtest"
+	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -59,7 +61,7 @@ func TestDescribeSendsTheRoundsOwnFamiliesThenEachScrapers(t *testing.T) {
 	// Arrange
 	family := prometheus.NewDesc("scraper_family", "A scraper's family.", nil, nil)
 	collector := collect.New(nil, []collect.Scraper{describingScraper{fakeScraper{name: "first"}, family}},
-		collecttest.QuietLogger, collecttest.Stopped)
+		logtest.QuietLogger, collecttest.Stopped)
 	want := []string{"kea_up", "kea_command_up", "kea_scrape_errors_total", "kea_scrape_duration_seconds", "scraper_family"}
 
 	// Act
@@ -90,10 +92,10 @@ func TestCollectSendsTheCommandOfEachScraperOnceInOrder(t *testing.T) {
 	// Arrange
 	kea := &collecttest.Kea{}
 	collector := collect.New(kea, []collect.Scraper{fakeScraper{name: "first"}, fakeScraper{name: "second"}},
-		collecttest.QuietLogger, collecttest.Stopped)
+		logtest.QuietLogger, collecttest.Stopped)
 
 	// Act
-	collecttest.CollectAll(collector)
+	promtest.CollectAll(collector)
 
 	// Assert
 	var sent []string
@@ -114,10 +116,10 @@ func TestCollectLeavesEachCommandItsOwnDeadline(t *testing.T) {
 	// Arrange
 	kea := &collecttest.Kea{}
 	collector := collect.New(kea, []collect.Scraper{fakeScraper{name: "first"}, fakeScraper{name: "second"}},
-		collecttest.QuietLogger, collecttest.Stopped)
+		logtest.QuietLogger, collecttest.Stopped)
 
 	// Act
-	collecttest.CollectAll(collector)
+	promtest.CollectAll(collector)
 
 	// Assert
 	calls := kea.Calls()
@@ -145,7 +147,7 @@ func TestMaxScrapeDurationIsEveryScrapersCommandAtItsTimeout(t *testing.T) {
 			for i := range round {
 				round[i] = fakeScraper{name: "command"}
 			}
-			collector := collect.New(nil, round, collecttest.QuietLogger, collecttest.Stopped)
+			collector := collect.New(nil, round, logtest.QuietLogger, collecttest.Stopped)
 
 			// Act
 			got := collector.MaxScrapeDuration(time.Second)
@@ -165,19 +167,19 @@ func TestScrapeErrorCountSurvivesASuccess(t *testing.T) {
 
 	// Arrange: a scraper that fails three scrapes, then succeeds.
 	flaky := &flakyScraper{failures: 3}
-	collector := collect.New(&collecttest.Kea{}, []collect.Scraper{flaky}, collecttest.QuietLogger, collecttest.Stopped)
+	collector := collect.New(&collecttest.Kea{}, []collect.Scraper{flaky}, logtest.QuietLogger, collecttest.Stopped)
 	for range 3 {
-		collecttest.CollectAll(collector)
+		promtest.CollectAll(collector)
 	}
 
 	// Act
-	families := collecttest.Gather(t, collector)
+	families := promtest.Gather(t, collector)
 
 	// Assert
-	if got := collecttest.SumOf(families, "kea_command_up"); got != 1 {
+	if got := promtest.SumOf(families, "kea_command_up"); got != 1 {
 		t.Errorf("kea_command_up = %v after a success, want 1", got)
 	}
-	if got := collecttest.SumOf(families, "kea_scrape_errors_total"); got != 3 {
+	if got := promtest.SumOf(families, "kea_scrape_errors_total"); got != 3 {
 		t.Errorf("kea_scrape_errors_total = %v after a success, want the 3 earlier failures kept", got)
 	}
 }
@@ -220,18 +222,18 @@ func TestPartialFailureIsVisible(t *testing.T) {
 			if testCase.failingIsFirst {
 				scrapers = []collect.Scraper{failing, working}
 			}
-			logger, logs := collecttest.CapturingLogger(slog.LevelInfo)
+			logger, logs := logtest.CapturingLogger(slog.LevelInfo)
 			collector := collect.New(&collecttest.Kea{}, scrapers, logger, collecttest.Stopped)
 
 			// Act
-			families := collecttest.Gather(t, collector)
+			families := promtest.Gather(t, collector)
 
 			// Assert
-			if got := collecttest.SumOf(families, "kea_up"); got != 0 {
+			if got := promtest.SumOf(families, "kea_up"); got != 0 {
 				t.Errorf("kea_up = %v, want 0", got)
 			}
-			up := collecttest.ValuesByLabel(families, "kea_command_up", "command")
-			errs := collecttest.ValuesByLabel(families, "kea_scrape_errors_total", "command")
+			up := promtest.ValuesByLabel(families, "kea_command_up", "command")
+			errs := promtest.ValuesByLabel(families, "kea_scrape_errors_total", "command")
 			if up[testCase.failing] != 0 || up[testCase.working] != 1 || len(up) != 2 {
 				t.Errorf("kea_command_up = %v, want %s 0 and %s 1", up, testCase.failing, testCase.working)
 			}
@@ -252,13 +254,13 @@ func TestEveryCommandSucceedingIsKeaUp(t *testing.T) {
 
 	// Arrange
 	collector := collect.New(&collecttest.Kea{}, []collect.Scraper{fakeScraper{name: "first"}},
-		collecttest.QuietLogger, collecttest.Stopped)
+		logtest.QuietLogger, collecttest.Stopped)
 
 	// Act
-	families := collecttest.Gather(t, collector)
+	families := promtest.Gather(t, collector)
 
 	// Assert
-	if got := collecttest.SumOf(families, "kea_up"); got != 1 {
+	if got := promtest.SumOf(families, "kea_up"); got != 1 {
 		t.Errorf("kea_up = %v, want 1 when every command succeeds", got)
 	}
 }
@@ -285,10 +287,10 @@ func TestScrapeDurationSpansEveryCommand(t *testing.T) {
 				fakeScraper{name: "first", err: testCase.err},
 				fakeScraper{name: "second", err: testCase.err},
 			}
-			collector := collect.New(kea, scrapers, collecttest.QuietLogger, clock.Now)
+			collector := collect.New(kea, scrapers, logtest.QuietLogger, clock.Now)
 
 			// Act
-			got := collecttest.SumGathered(t, collector, "kea_scrape_duration_seconds")
+			got := promtest.SumGathered(t, collector, "kea_scrape_duration_seconds")
 
 			// Assert
 			if got != 2 {
@@ -305,18 +307,18 @@ func TestConcurrentScrapesCountEveryFailure(t *testing.T) {
 
 	// Arrange
 	collector := collect.New(&collecttest.Kea{}, []collect.Scraper{fakeScraper{name: "first", err: errNoReply}},
-		collecttest.QuietLogger, collecttest.Stopped)
+		logtest.QuietLogger, collecttest.Stopped)
 	const scrapes = 8
 
 	// Act
 	var running sync.WaitGroup
 	for range scrapes {
-		running.Go(func() { collecttest.CollectAll(collector) })
+		running.Go(func() { promtest.CollectAll(collector) })
 	}
 	running.Wait()
 
 	// Assert
-	if got := collecttest.SumGathered(t, collector, "kea_scrape_errors_total"); got != scrapes+1 {
+	if got := promtest.SumGathered(t, collector, "kea_scrape_errors_total"); got != scrapes+1 {
 		t.Errorf("kea_scrape_errors_total = %v after %d failing scrapes and the one that read it, want %d", got, scrapes, scrapes+1)
 	}
 }

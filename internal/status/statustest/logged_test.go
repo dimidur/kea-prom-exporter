@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
+	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 )
 
 // Tests for logged.go: reading the unread fields back from the log.
@@ -16,7 +16,7 @@ func TestLoggedUnhandledReadsTheFieldOfEachUnhandledLine(t *testing.T) {
 	// not counted.
 
 	// Arrange
-	logger, logs := collecttest.CapturingLogger(slog.LevelDebug)
+	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
 	logger.Debug("unhandled status field; extend the status-get reading to handle it", "field", "sockets.status")
 	logger.Debug("unhandled status field; reworded", "field", "sockets.reworded")
 	logger.Debug("unhandled status field; extend the status-get reading to handle it, and more", "field", "sockets.extended")

@@ -1,4 +1,4 @@
-package collecttest
+package logtest
 
 import (
 	"log/slog"

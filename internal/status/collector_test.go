@@ -8,6 +8,7 @@ import (
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
+	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/status"
 )
 
@@ -29,7 +30,7 @@ const (
 // logging nowhere, scraping at scrapedAt, its command stubbed to return
 // arguments.
 func collectorOf(arguments json.RawMessage) *collecttest.ScraperCollector {
-	return collectorLoggingTo(collecttest.QuietLogger, arguments)
+	return collectorLoggingTo(logtest.QuietLogger, arguments)
 }
 
 // collectorLoggingTo returns collectorOf(arguments), logging to logger.
