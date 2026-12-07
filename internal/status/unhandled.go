@@ -8,7 +8,7 @@ package status
 import (
 	"log/slog"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect"
+	"github.com/dimidur/kea-prom-exporter/internal/unhandled"
 )
 
 // noter notes a field that cannot be read, or a state in one that is not
@@ -20,7 +20,7 @@ func path(field, key string) string { return field + "." + key }
 
 // newUnhandled returns a count of the fields that cannot be read, each logged
 // to log the first time it is noted.
-func newUnhandled(log *slog.Logger) *collect.UnhandledKeys {
-	return collect.NewUnhandledKeys(unhandledFields, log,
+func newUnhandled(log *slog.Logger) *unhandled.Keys {
+	return unhandled.NewKeys(unhandledFields, log,
 		"unhandled status field; extend the status-get reading to handle it", "field")
 }

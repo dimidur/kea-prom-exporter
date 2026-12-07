@@ -6,13 +6,13 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect"
+	"github.com/dimidur/kea-prom-exporter/internal/control"
+	"github.com/dimidur/kea-prom-exporter/internal/control/controltest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// Tests for scraper.go: one scraper run on its own, and the stub command it
-// sends.
+// Tests for scraper.go: one scraper run on its own.
 
 // sendingScraper is a scraper that sends its command, exports nothing, and
 // returns what the command returned.
@@ -25,31 +25,9 @@ func (s sendingScraper) Command() string { return s.name }
 func (sendingScraper) Describe(chan<- *prometheus.Desc) {}
 
 // Scrape sends the command and returns its error.
-func (sendingScraper) Scrape(ctx context.Context, command collect.BoundCommand, _ chan<- prometheus.Metric) error {
+func (sendingScraper) Scrape(ctx context.Context, command control.Command, _ chan<- prometheus.Metric) error {
 	_, err := command.Send(ctx)
 	return err
-}
-
-func TestAStubCommandSendsItsArgumentsOrFailsWithItsError(t *testing.T) {
-	// A stub command returns the arguments it was set with; an error
-	// set wins.
-
-	// Arrange
-	failure := errors.New("refused")
-	succeeding := StubCommand{Command: "status-get", Arguments: json.RawMessage(`{}`)}
-	failing := StubCommand{Command: "status-get", Arguments: json.RawMessage(`{}`), Err: failure}
-
-	// Act
-	arguments, succeedErr := succeeding.Send(t.Context())
-	_, failErr := failing.Send(t.Context())
-
-	// Assert
-	if succeeding.Name() != "status-get" || succeedErr != nil || string(arguments) != `{}` {
-		t.Errorf("succeeding command = %s, %s, %v", succeeding.Name(), arguments, succeedErr)
-	}
-	if !errors.Is(failErr, failure) {
-		t.Errorf("failing command error = %v, want %v", failErr, failure)
-	}
 }
 
 func TestAScraperCollectorRunsOneScraperAsARegistryDoes(t *testing.T) {
@@ -58,7 +36,7 @@ func TestAScraperCollectorRunsOneScraperAsARegistryDoes(t *testing.T) {
 
 	// Arrange
 	collector := NewScraperCollector(sendingScraper{name: "first"}, json.RawMessage(`{}`))
-	failing := &ScraperCollector{Scraper: sendingScraper{name: "first"}, Command: StubCommand{Err: errors.New("no reply")}}
+	failing := &ScraperCollector{Scraper: sendingScraper{name: "first"}, Command: controltest.StubCommand{Err: errors.New("no reply")}}
 
 	// Act
 	families := promtest.Gather(t, collector)

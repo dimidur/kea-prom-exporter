@@ -2,14 +2,18 @@ package main
 
 import (
 	"encoding/json"
+	"log/slog"
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
+	"github.com/dimidur/kea-prom-exporter/internal/stats/statstest"
+	"github.com/dimidur/kea-prom-exporter/internal/status/statustest"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
@@ -35,6 +39,56 @@ func TestTheRoundSendsStatisticsThenStatus(t *testing.T) {
 	}
 	if !slices.Equal(sent, want) {
 		t.Errorf("a scrape sent %v, want %v", sent, want)
+	}
+}
+
+func TestEveryScraperLogsToTheRoundsLogger(t *testing.T) {
+	// Each scraper logs what it cannot read to the logger the round is built
+	// with, the one --log-level and --log-format configure; any other logger
+	// would ignore both.
+
+	// Arrange
+	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
+	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{
+		"statistic-get-all": keatest.DriftedStatistics(t),
+		"status-get": keatest.DerivedArguments(t, keatest.StatusGet,
+			func(arguments map[string]any) { arguments["dhcp-state"] = "x" }),
+	}}
+
+	// Act
+	promtest.CollectAll(newCollector(kea, logger, collecttest.Stopped))
+
+	// Assert
+	statistics := slices.Sorted(slices.Values(statstest.LoggedUnhandled(logs.String())))
+	if want := slices.Sorted(slices.Values(keatest.FutureStatistics)); !slices.Equal(statistics, want) {
+		t.Errorf("the statistics scraper logged %q to the round's logger, want %q", statistics, want)
+	}
+	if fields := statustest.LoggedUnhandled(logs.String()); !slices.Equal(fields, []string{"dhcp-state"}) {
+		t.Errorf("the status scraper logged %q to the round's logger, want dhcp-state", fields)
+	}
+}
+
+func TestAScraperThatReportsTimesReadsTheRoundsClock(t *testing.T) {
+	// Kea reports how long ago it started, and the exporter turns that into
+	// when by the clock the round is built with; any other clock would put
+	// the start wherever that clock reads.
+
+	// Arrange
+	at := time.Unix(1_800_000_000, 0)
+	var reply struct {
+		Uptime int64 `json:"uptime"`
+	}
+	if err := json.Unmarshal(keatest.Arguments(t, keatest.StatusGet), &reply); err != nil {
+		t.Fatalf("read the capture's uptime: %v", err)
+	}
+	collector := newCollector(healthyKea(t), logtest.QuietLogger, collecttest.ClockAt(at).Now)
+
+	// Act
+	families := promtest.Gather(t, collector)
+
+	// Assert
+	if got, want := promtest.SumOf(families, "kea_dhcp4_start_time_seconds"), float64(at.Unix()-reply.Uptime); got != want {
+		t.Errorf("kea_dhcp4_start_time_seconds = %v, want %v, %d s before the round's clock", got, want, reply.Uptime)
 	}
 }
 

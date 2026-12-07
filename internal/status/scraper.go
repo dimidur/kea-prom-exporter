@@ -13,34 +13,36 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect"
+	"github.com/dimidur/kea-prom-exporter/internal/control"
 	"github.com/dimidur/kea-prom-exporter/internal/ha"
+	"github.com/dimidur/kea-prom-exporter/internal/unhandled"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
 // cmdStatusGet is Kea's control command that returns the daemon's status.
 const cmdStatusGet = "status-get"
 
-// scraper scrapes status-get.
-type scraper struct {
+// Scraper scrapes status-get. Make one with NewScraper; the zero value is
+// not usable.
+type Scraper struct {
 	// unhandled counts the fields of the reply that cannot be read, and the
 	// states that are not known, the HA list's included.
-	unhandled *collect.UnhandledKeys
+	unhandled *unhandled.Keys
 	// now reads the time Kea's times are reported relative to.
 	now func() time.Time
 }
 
 // NewScraper returns the status-get scraper, logging each field it cannot
 // read to log, once, and reading the time from now.
-func NewScraper(log *slog.Logger, now func() time.Time) collect.Scraper {
-	return scraper{unhandled: newUnhandled(log), now: now}
+func NewScraper(log *slog.Logger, now func() time.Time) Scraper {
+	return Scraper{unhandled: newUnhandled(log), now: now}
 }
 
 // Command is the control command this scraper sends.
-func (scraper) Command() string { return cmdStatusGet }
+func (Scraper) Command() string { return cmdStatusGet }
 
 // Describe sends every metric family the scraper exports.
-func (scraper) Describe(out chan<- *prometheus.Desc) {
+func (Scraper) Describe(out chan<- *prometheus.Desc) {
 	for _, family := range healthFamilies {
 		out <- family
 	}
@@ -50,9 +52,9 @@ func (scraper) Describe(out chan<- *prometheus.Desc) {
 // Scrape sends status-get and the metrics its reply yields. It returns the
 // error if the command failed or its reply could not be read; a health field
 // that cannot be read costs only its own metrics, and is counted.
-func (s scraper) Scrape(ctx context.Context, statusGet collect.BoundCommand, out chan<- prometheus.Metric) error {
+func (s Scraper) Scrape(ctx context.Context, statusGet control.Command, out chan<- prometheus.Metric) error {
 	defer s.unhandled.Emit(out)
-	arguments, err := collect.Send[map[string]json.RawMessage](ctx, statusGet)
+	arguments, err := control.Send[map[string]json.RawMessage](ctx, statusGet)
 	if err != nil {
 		return err
 	}

@@ -13,6 +13,7 @@
     "CDPATH",
     "collecttest",
     "commitlint",
+    "controltest",
     "conventionalcommit",
     "coverprofile",
     "creds",

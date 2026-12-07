@@ -13,6 +13,7 @@ import (
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
+	"github.com/dimidur/kea-prom-exporter/internal/control"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/prometheus/client_golang/prometheus"
@@ -33,15 +34,15 @@ type fakeScraper struct {
 }
 
 // Command is the command the scraper is named after.
-func (p fakeScraper) Command() string { return p.name }
+func (s fakeScraper) Command() string { return s.name }
 
 // Describe sends nothing: the scraper exports no family.
 func (fakeScraper) Describe(chan<- *prometheus.Desc) {}
 
 // Scrape sends the command and returns err, whatever Kea answers.
-func (p fakeScraper) Scrape(ctx context.Context, command collect.BoundCommand, _ chan<- prometheus.Metric) error {
+func (s fakeScraper) Scrape(ctx context.Context, command control.Command, _ chan<- prometheus.Metric) error {
 	_, _ = command.Send(ctx)
-	return p.err
+	return s.err
 }
 
 // describingScraper is a scraper that exports one family and otherwise does
@@ -52,7 +53,7 @@ type describingScraper struct {
 }
 
 // Describe sends the scraper's one family.
-func (p describingScraper) Describe(out chan<- *prometheus.Desc) { out <- p.family }
+func (s describingScraper) Describe(out chan<- *prometheus.Desc) { out <- s.family }
 
 func TestDescribeSendsTheRoundsOwnFamiliesThenEachScrapers(t *testing.T) {
 	// The registry knows a family only once Describe sends it, so the round
@@ -191,9 +192,9 @@ type flakyScraper struct {
 }
 
 // Scrape fails while failures remain.
-func (p *flakyScraper) Scrape(_ context.Context, _ collect.BoundCommand, _ chan<- prometheus.Metric) error {
-	if p.failures > 0 {
-		p.failures--
+func (s *flakyScraper) Scrape(_ context.Context, _ control.Command, _ chan<- prometheus.Metric) error {
+	if s.failures > 0 {
+		s.failures--
 		return errNoReply
 	}
 	return nil

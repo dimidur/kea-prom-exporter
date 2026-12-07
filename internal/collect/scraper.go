@@ -1,7 +1,6 @@
 // Package collect collects one round of metrics from Kea: it runs scrapers,
 // each sending one control command and turning its reply into metrics, and
-// reports on how the round went. It also counts what Kea reports that a
-// scraper cannot read.
+// reports on how the round went.
 package collect
 
 // The scraper: one Kea control command and the metrics its reply yields.
@@ -11,6 +10,7 @@ package collect
 import (
 	"context"
 
+	"github.com/dimidur/kea-prom-exporter/internal/control"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -26,5 +26,5 @@ type Scraper interface {
 	Describe(out chan<- *prometheus.Desc)
 	// Scrape sends command and the metrics its reply yields. It returns the
 	// error if the command failed or its reply could not be read.
-	Scrape(ctx context.Context, command BoundCommand, out chan<- prometheus.Metric) error
+	Scrape(ctx context.Context, command control.Command, out chan<- prometheus.Metric) error
 }

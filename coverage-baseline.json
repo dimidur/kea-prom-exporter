@@ -11,6 +11,9 @@
     "config.go": {
       "statements": 90
     },
+    "internal/collect/caller.go": {
+      "statements": 95
+    },
     "internal/collect/collector.go": {
       "statements": 95
     },
@@ -23,10 +26,10 @@
     "internal/collect/collecttest/scraper.go": {
       "statements": 95
     },
-    "internal/collect/command.go": {
+    "internal/control/command.go": {
       "statements": 95
     },
-    "internal/collect/unhandled.go": {
+    "internal/control/controltest/command.go": {
       "statements": 95
     },
     "internal/field/read.go": {
@@ -132,6 +135,9 @@
       "statements": 95
     },
     "internal/tbtest/recording.go": {
+      "statements": 95
+    },
+    "internal/unhandled/keys.go": {
       "statements": 95
     },
     "logging.go": {

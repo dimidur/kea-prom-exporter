@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
+	"github.com/dimidur/kea-prom-exporter/internal/control/controltest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
@@ -23,7 +24,7 @@ import (
 // slowReply is a stub command that answers only once the clock has moved
 // on by delay, as a Kea that takes its time does.
 type slowReply struct {
-	collecttest.StubCommand
+	controltest.StubCommand
 	clock *collecttest.Clock
 	delay time.Duration
 }
@@ -49,7 +50,7 @@ func TestTheClockIsReadOnceAfterTheReplyArrives(t *testing.T) {
 	}
 	const delay = 3 * time.Second
 	scraper := status.NewScraper(logtest.QuietLogger, now)
-	stub := collecttest.StubCommand{Command: scraper.Command(), Arguments: capture(t)}
+	stub := controltest.StubCommand{Command: scraper.Command(), Arguments: capture(t)}
 	collector := &collecttest.ScraperCollector{
 		Scraper: scraper,
 		Command: slowReply{StubCommand: stub, clock: clock, delay: delay},

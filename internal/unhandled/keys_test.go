@@ -1,4 +1,4 @@
-package collect_test
+package unhandled_test
 
 import (
 	"fmt"
@@ -7,19 +7,19 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
+	"github.com/dimidur/kea-prom-exporter/internal/unhandled"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 )
 
-// Tests for unhandled.go: noting, logging and counting what Kea reports that
-// the exporter cannot read.
+// Tests for keys.go: noting, logging and counting what Kea reports that the
+// exporter cannot read.
 
-// keysLoggingTo returns UnhandledKeys logging to logger.
-func keysLoggingTo(logger *slog.Logger) *collect.UnhandledKeys {
-	return collect.NewUnhandledKeys(prometheus.NewDesc("test_unhandled", "Test unhandled keys.", nil, nil),
+// keysLoggingTo returns Keys logging to logger.
+func keysLoggingTo(logger *slog.Logger) *unhandled.Keys {
+	return unhandled.NewKeys(prometheus.NewDesc("test_unhandled", "Test unhandled keys.", nil, nil),
 		logger, "unhandled test key", "key")
 }
 

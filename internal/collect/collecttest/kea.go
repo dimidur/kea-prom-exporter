@@ -1,7 +1,6 @@
 // Package collecttest provides stand-ins for the collect package: a fake Kea
-// and a clock that moves only when told, to build a Collector with; a
-// stubbed command for a scraper; and a collector that runs one scraper
-// without a round.
+// and a clock that moves only when told, to build a Collector with, and a
+// collector that runs one scraper without a round.
 package collecttest
 
 // A Kea that answers each command from a table.

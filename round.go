@@ -20,7 +20,7 @@ import (
 // commands a scrape sends.
 var scraperConstructors = []func(log *slog.Logger, now func() time.Time) collect.Scraper{
 	func(log *slog.Logger, _ func() time.Time) collect.Scraper { return stats.NewScraper(log) },
-	status.NewScraper,
+	func(log *slog.Logger, now func() time.Time) collect.Scraper { return status.NewScraper(log, now) },
 }
 
 // newCollector returns the collector that scrapes caller with every scraper

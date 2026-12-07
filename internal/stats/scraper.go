@@ -11,31 +11,32 @@ import (
 	"encoding/json"
 	"log/slog"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect"
+	"github.com/dimidur/kea-prom-exporter/internal/control"
+	"github.com/dimidur/kea-prom-exporter/internal/unhandled"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
 // cmdStatisticGetAll is Kea's control command that returns every statistic.
 const cmdStatisticGetAll = "statistic-get-all"
 
-// scraper scrapes statistic-get-all: where what it cannot read is noted,
-// and where it logs.
-type scraper struct {
-	unhandled *collect.UnhandledKeys
+// Scraper scrapes statistic-get-all: where what it cannot read is noted,
+// and where it logs. Make one with NewScraper; the zero value is not usable.
+type Scraper struct {
+	unhandled *unhandled.Keys
 	log       *slog.Logger
 }
 
 // NewScraper returns the statistic-get-all scraper, logging to log.
-func NewScraper(log *slog.Logger) collect.Scraper {
-	return scraper{unhandled: newUnhandled(log), log: log}
+func NewScraper(log *slog.Logger) Scraper {
+	return Scraper{unhandled: newUnhandled(log), log: log}
 }
 
 // Command is the control command this scraper sends.
-func (scraper) Command() string { return cmdStatisticGetAll }
+func (Scraper) Command() string { return cmdStatisticGetAll }
 
 // Describe sends the metric of every statistic the scraper exports, and the
 // count of those it cannot read.
-func (scraper) Describe(out chan<- *prometheus.Desc) {
+func (Scraper) Describe(out chan<- *prometheus.Desc) {
 	for _, exported := range exportedMetrics() {
 		out <- exported.desc
 	}
@@ -46,10 +47,10 @@ func (scraper) Describe(out chan<- *prometheus.Desc) {
 // reports, then the count of statistics it could not read, whether the
 // command succeeded or not. It returns the error if the command failed or its
 // reply did not decode.
-func (s scraper) Scrape(ctx context.Context, statisticGetAll collect.BoundCommand, out chan<- prometheus.Metric) error {
+func (s Scraper) Scrape(ctx context.Context, statisticGetAll control.Command, out chan<- prometheus.Metric) error {
 	defer s.unhandled.Emit(out)
 	// Kea returns: {"<stat-name>": [[value, "timestamp"], ...]}.
-	stats, err := collect.Send[map[string]json.RawMessage](ctx, statisticGetAll)
+	stats, err := control.Send[map[string]json.RawMessage](ctx, statisticGetAll)
 	if err != nil {
 		return err
 	}
@@ -63,7 +64,7 @@ func (s scraper) Scrape(ctx context.Context, statisticGetAll collect.BoundComman
 // emitStat translates one statistic, its samples as Kea reported them, into at
 // most one metric. What the key means is decided first, so only an exported
 // statistic has its value read.
-func (s scraper) emitStat(out chan<- prometheus.Metric, key string, samples json.RawMessage, configured map[string]struct{}) {
+func (s Scraper) emitStat(out chan<- prometheus.Metric, key string, samples json.RawMessage, configured map[string]struct{}) {
 	classified := classify(key)
 	switch classified.treatment {
 	case treatmentUnmapped:
@@ -82,7 +83,7 @@ func (s scraper) emitStat(out chan<- prometheus.Metric, key string, samples json
 
 // emitSample sends the metric classified describes for key, from the newest
 // of its samples.
-func (s scraper) emitSample(out chan<- prometheus.Metric, key string, samples json.RawMessage, classified classification) {
+func (s Scraper) emitSample(out chan<- prometheus.Metric, key string, samples json.RawMessage, classified classification) {
 	value, held := newestSample(samples)
 	switch held {
 	case sampleNumber:
