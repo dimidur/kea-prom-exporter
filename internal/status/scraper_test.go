@@ -171,6 +171,34 @@ func TestAnHAStateTheExporterDoesNotKnowIsCountedWithTheFields(t *testing.T) {
 	}
 }
 
+func TestAMalformedPartnerCountIsCountedWithTheFields(t *testing.T) {
+	// A partner count the HA package cannot read costs only its own metric:
+	// the scrape does not fail, and the field is counted and logged with the
+	// fields that cannot be read.
+
+	// Arrange
+	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
+	arguments := derived(t, func(arguments map[string]any) {
+		keatest.HAServer(t, arguments, "remote")["unacked-clients"] = "x"
+	})
+	collector := collectorLoggingTo(logger, arguments)
+
+	// Act
+	families := promtest.Gather(t, collector)
+
+	// Assert
+	if collector.Err != nil {
+		t.Errorf("scrape error = %v for a malformed partner count, want none", collector.Err)
+	}
+	if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
+		t.Errorf("unhandled_status_fields = %v, want 1", got)
+	}
+	logged := statustest.LoggedUnhandled(logs.String())
+	if want := []string{"high-availability.ha-servers.remote.unacked-clients"}; !slices.Equal(logged, want) {
+		t.Errorf("logged %q, want %q", logged, want)
+	}
+}
+
 func TestAMalformedHealthFieldCostsOnlyItsMetrics(t *testing.T) {
 	// A health field a later Kea changes leaves out only the metrics it
 	// feeds: the reply as a whole still reads, so the HA metrics and the

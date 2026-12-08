@@ -43,6 +43,11 @@ means. How to query them without double-counting is in
 | `kea_dhcp4_ha_partner_in_touch` | gauge | `relationship`, `peer` | 1 once Kea has a state for the partner, including `unavailable` |
 | `kea_dhcp4_ha_partner_last_contact_seconds` | gauge | `relationship`, `peer` | seconds since the last successful heartbeat to the partner; **absent until in touch** |
 | `kea_dhcp4_ha_communication_interrupted` | gauge | `relationship`, `peer` | 1 when HA communication is broken |
+| `kea_dhcp4_ha_partner_clock_skew_seconds` | gauge | `relationship`, `peer` | the partner's clock minus this peer's, in seconds, signed; Kea warns above 30 and terminates HA above 60; **absent until in touch, and while Kea reports it as null: before it is measured, and while the partner is unavailable** |
+| `kea_dhcp4_ha_partner_unacked_clients` | gauge | `relationship`, `peer` | clients this peer has seen the partner leave unanswered while communication is interrupted, among the traffic this peer does not serve; a hot-standby primary normally reports 0; **absent until in touch** |
+| `kea_dhcp4_ha_partner_unacked_clients_left` | gauge | `relationship`, `peer` | how many more clients must go unanswered before Kea's failure detection counts the partner as down: `max-unacked-clients` minus those unanswered, plus one, while communication is interrupted, else 0; a hot-standby primary fails over without it; **absent until in touch** |
+| `kea_dhcp4_ha_partner_connecting_clients` | gauge | `relationship`, `peer` | clients this peer has seen trying to reach the partner while communication is interrupted, among the traffic this peer does not serve; a hot-standby primary normally reports 0; **absent until in touch** |
+| `kea_dhcp4_ha_partner_analyzed_packets` | gauge | `relationship`, `peer` | packets this peer has analysed to judge whether the partner still answers, since it last heard from it, among the traffic this peer does not serve; a hot-standby primary normally reports 0; **absent until in touch** |
 | `kea_up` | gauge | *(none)* | 1 only when **every** control command succeeded |
 | `kea_command_up` | gauge | `command` | 1 when that specific command succeeded |
 | `kea_scrape_errors_total` | counter | `command` | cumulative failures, per command |
@@ -58,11 +63,13 @@ Every HA metric except `kea_dhcp4_ha_enabled` carries the labels
 relationship's series under its own labels. `kea_dhcp4_ha_enabled` stays
 unlabelled: it describes the daemon, not a relationship.
 
-`kea_dhcp4_ha_partner_last_contact_seconds` and
-`kea_dhcp4_ha_partner_state` are deliberately **absent** until Kea has a
-state for the partner, rather than 0 and an empty state. Pair them with
-`kea_dhcp4_ha_partner_in_touch`, which is 1 from then on, until Kea's HA
-service restarts.
+`kea_dhcp4_ha_partner_last_contact_seconds`, `kea_dhcp4_ha_partner_state`
+and the partner's clock skew and failure-detection counts are deliberately
+**absent** until Kea has a state for the partner, rather than 0 and an empty
+state. Pair them with `kea_dhcp4_ha_partner_in_touch`, which is 1 from then
+on, until Kea's HA service restarts. Which peer produces the failure-detection
+counts is in
+[the metrics explanation](../explanation/metrics.md#which-peer-counts-failure-detection).
 
 Kea records the partner as `unavailable` after a failed exchange with it, such
 as a heartbeat, and that state is exported: it is the one to alert on. A

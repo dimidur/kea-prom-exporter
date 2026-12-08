@@ -5,11 +5,16 @@ package ha
 // One reason to change: when an HA metric is emitted, or what value it
 // carries.
 
-import "github.com/prometheus/client_golang/prometheus"
+import (
+	"encoding/json"
+
+	"github.com/dimidur/kea-prom-exporter/internal/field"
+	"github.com/prometheus/client_golang/prometheus"
+)
 
 // emitRelationships sends the HA metrics that relationships report: whether
 // the HA hook is loaded, then each relationship's state, noting a state it
-// does not know to unhandled.
+// does not know, or a partner's number of the wrong type, to unhandled.
 func emitRelationships(out chan<- prometheus.Metric, relationships []relationship, unhandled noter) {
 	// An absent HA hook and a failed status-get would both show up as missing
 	// HA metrics. An explicit 0 distinguishes them without reading logs.
@@ -22,7 +27,8 @@ func emitRelationships(out chan<- prometheus.Metric, relationships []relationshi
 }
 
 // emitRelationship sends the metrics for reported, one HA relationship,
-// labelled with id, noting a state it does not know to unhandled.
+// labelled with id, noting a state it does not know, or a partner's number
+// of the wrong type, to unhandled.
 func emitRelationship(out chan<- prometheus.Metric, reported relationship, id identity, unhandled noter) {
 	localState.Emit(out, reported.HAServers.Local.State, unhandled, id.relationship, id.peer)
 
@@ -41,14 +47,18 @@ func emitRelationship(out chan<- prometheus.Metric, reported relationship, id id
 
 // emitPartner sends the metrics describing a relationship's partner, as this
 // server last heard from it, labelled with id, noting a state it does not
-// know to unhandled.
+// know, or a number of the wrong type, to unhandled.
 func emitPartner(out chan<- prometheus.Metric, partner *partnerServer, id identity, unhandled noter) {
-	// The age is emitted only once the partner is in touch, alongside an
-	// explicit in-touch signal (docs/explanation/metrics.md, "Partner metrics
-	// before Kea has a partner state").
+	// The age and the partner's numbers are emitted only once the partner is
+	// in touch, alongside an explicit in-touch signal
+	// (docs/explanation/metrics.md, "Partner metrics before Kea has a partner
+	// state").
 	if partner.InTouch {
 		out <- prometheus.MustNewConstMetric(
 			partnerLastContact, prometheus.GaugeValue, partner.Age, id.relationship, id.peer)
+		for _, number := range partnerNumbers {
+			emitNumber(out, partner, number, id, unhandled)
+		}
 	}
 	out <- prometheus.MustNewConstMetric(
 		partnerInTouch, prometheus.GaugeValue, boolToFloat64(partner.InTouch), id.relationship, id.peer)
@@ -61,6 +71,38 @@ func emitPartner(out chan<- prometheus.Metric, partner *partnerServer, id identi
 
 	out <- prometheus.MustNewConstMetric(communicationInterrupted, prometheus.GaugeValue,
 		boolToFloat64(partner.CommunicationInterrupted), id.relationship, id.peer)
+}
+
+// partnerNumber is a field of the partner's half that holds one number: its
+// path, the family it is exported as, and how to find it in a partner.
+type partnerNumber struct {
+	path   string
+	family *prometheus.Desc
+	in     func(partner *partnerServer) json.RawMessage
+}
+
+// partnerNumbers are the partner's clock skew and its failure-detection
+// counts.
+var partnerNumbers = []partnerNumber{
+	{partnerClockSkewField, partnerClockSkew,
+		func(partner *partnerServer) json.RawMessage { return partner.ClockSkew }},
+	{partnerUnackedClientsField, partnerUnackedClients,
+		func(partner *partnerServer) json.RawMessage { return partner.UnackedClients }},
+	{partnerUnackedClientsLeftField, partnerUnackedClientsLeft,
+		func(partner *partnerServer) json.RawMessage { return partner.UnackedClientsLeft }},
+	{partnerConnectingClientsField, partnerConnectingClients,
+		func(partner *partnerServer) json.RawMessage { return partner.ConnectingClients }},
+	{partnerAnalyzedPacketsField, partnerAnalyzedPackets,
+		func(partner *partnerServer) json.RawMessage { return partner.AnalyzedPackets }},
+}
+
+// emitNumber sends the number in source's field of partner as source's
+// family, labelled with id. A number Kea leaves out sends nothing, and a
+// value that is not a number is noted to unhandled under the field's path.
+func emitNumber(out chan<- prometheus.Metric, partner *partnerServer, source partnerNumber, id identity, unhandled noter) {
+	if number, ok := field.Read[float64](source.in(partner), source.path, unhandled); ok {
+		out <- prometheus.MustNewConstMetric(source.family, prometheus.GaugeValue, number, id.relationship, id.peer)
+	}
 }
 
 // boolToFloat64 is 1 when value holds and 0 when it does not.

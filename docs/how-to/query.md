@@ -125,6 +125,17 @@ kea_dhcp4_ha_local_state{state="partner-down"} == 1
 kea_dhcp4_ha_partner_state{state="unavailable"} == 1
 ```
 
+Kea logs a warning once the partners' clocks drift more than 30 seconds
+apart and terminates HA at more than 60. Alert at half the warning threshold,
+before Kea logs anything, on the skew's size whichever clock is ahead:
+
+```promql
+abs(kea_dhcp4_ha_partner_clock_skew_seconds) > 15
+```
+
+Kea stops measuring the skew while the partner is unavailable, so the series
+is absent then and this alert stays silent during a failover, by design.
+
 These series come from a successful `status-get`, so a failed scrape leaves
 them absent and each query above silent. Alert on `kea_up == 0` beside them.
 

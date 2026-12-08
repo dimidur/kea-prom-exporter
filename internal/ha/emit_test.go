@@ -25,8 +25,8 @@ func onlyState(current string) map[string]float64 {
 
 // hub is the status-get arguments of a hub in two relationships: a list of
 // {ha-servers, ha-mode} with no relationship identifier of its own, which is
-// all Kea reports. The two differ in every field, so exporting one twice or
-// dropping either is visible.
+// all Kea reports. The two differ in their states, ages and server names, so
+// exporting one twice or dropping either is visible.
 //
 // It follows the constraints in CONTRIBUTING.md, "Tests without a Kea
 // instance": the hub carries a different server name in each relationship,
@@ -38,18 +38,39 @@ func onlyState(current string) map[string]float64 {
 // server2/server4, so this payload distinguishes the two rules.
 const hub = `{"high-availability":[
   {"ha-mode":"hot-standby","ha-servers":{
-   "local":{"role":"standby","state":"hot-standby","server-name":"server2"},
+   "local":{"role":"standby","scopes":[],"state":"hot-standby","server-name":"server2",
+            "system-time":"2026-08-02 20:04:57"},
    "remote":{"age":2,"communication-interrupted":false,"in-touch":true,
-             "last-state":"hot-standby","role":"primary","server-name":"server1"}}},
+             "last-scopes":["server1"],"last-state":"hot-standby","role":"primary",
+             "server-name":"server1","system-time":"2026-08-02 20:04:57",
+             "clock-skew":0,"unacked-clients":0,"unacked-clients-left":0,
+             "connecting-clients":0,"analyzed-packets":0}}},
   {"ha-mode":"hot-standby","ha-servers":{
-   "local":{"role":"standby","state":"partner-down","server-name":"server4"},
+   "local":{"role":"standby","scopes":["server3"],"state":"partner-down",
+            "server-name":"server4","system-time":null},
    "remote":{"age":94,"communication-interrupted":true,"in-touch":true,
-             "last-state":"unavailable","role":"primary","server-name":"server3"}}}]}`
+             "last-scopes":["server3"],"last-state":"unavailable","role":"primary",
+             "server-name":"server3","system-time":null,
+             "clock-skew":null,"unacked-clients":11,"unacked-clients-left":0,
+             "connecting-clients":11,"analyzed-packets":13}}}]}`
+
+// beforeFirstHeartbeat is the status-get arguments of a primary before its
+// first heartbeat result: still waiting, serving no scopes, with no partner
+// state, age or clock yet. Kea starts the communication timer with the HA
+// service, so at Kea's default delays communication is not yet interrupted
+// and nothing is counted.
+const beforeFirstHeartbeat = `{"high-availability":[{"ha-mode":"hot-standby","ha-servers":{
+  "local":{"role":"primary","scopes":[],"server-name":"a","state":"waiting","system-time":null},
+  "remote":{"age":0,"communication-interrupted":false,"in-touch":false,
+            "last-scopes":[],"last-state":"","role":"standby","server-name":"b",
+            "system-time":null,"clock-skew":null,"unacked-clients":0,
+            "unacked-clients-left":0,"connecting-clients":0,"analyzed-packets":0}}}]}`
 
 // backupServer is the status-get arguments of a backup server in
 // passive-backup mode, for which Kea reports no remote half.
 const backupServer = `{"high-availability":[{"ha-mode":"passive-backup",
-  "ha-servers":{"local":{"role":"backup","state":"backup","server-name":"archive"}}}]}`
+  "ha-servers":{"local":{"role":"backup","scopes":[],"state":"backup","server-name":"archive",
+                         "system-time":null}}}]}`
 
 func TestEveryHARelationshipIsExported(t *testing.T) {
 	// A daemon can hold several HA relationships (hub-and-spoke), and every
@@ -290,10 +311,7 @@ func TestPartnerStateIsOmittedWhenKeaReportsItEmpty(t *testing.T) {
 	// known states, so the family is withheld instead.
 
 	// Arrange
-	collector := collectorOf(json.RawMessage(`{"high-availability":[{"ha-mode":"hot-standby",
-	  "ha-servers":{"local":{"role":"primary","state":"waiting","server-name":"a"},
-	  "remote":{"age":0,"communication-interrupted":true,"in-touch":false,
-	            "last-state":"","role":"standby","server-name":"b"}}}]}`))
+	collector := collectorOf(json.RawMessage(beforeFirstHeartbeat))
 
 	// Act
 	got := testutil.CollectAndCount(collector, "kea_dhcp4_ha_partner_state")
@@ -335,12 +353,12 @@ func TestBackupServerHasNoPartnerMetrics(t *testing.T) {
 
 	// Arrange
 	collector := collectorOf(json.RawMessage(backupServer))
-	partnerMetrics := []string{
+	partnerMetrics := append([]string{
 		"kea_dhcp4_ha_partner_in_touch",
 		"kea_dhcp4_ha_partner_state",
 		"kea_dhcp4_ha_communication_interrupted",
 		"kea_dhcp4_ha_partner_last_contact_seconds",
-	}
+	}, partnerNumberFamilies()...)
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -366,9 +384,14 @@ func TestPartnerDownIsReported(t *testing.T) {
 	// kea_dhcp4_ha_communication_interrupted is the metric people alert on,
 	// and the other tests only ever see it at 0, so a constant 0 in its place
 	// would pass them. A partner-down pair cannot be captured without
-	// breaking production DHCP, so this is the live standby capture with the
-	// one boolean flipped and the local state moved to partner-down, per the
-	// capture carve-out in CONTRIBUTING.
+	// breaking production DHCP, so this is the live standby capture moved to
+	// partner-down, per the capture carve-out in CONTRIBUTING: interrupted
+	// communication, and the values Kea's failover path leaves. Kea nulls the
+	// clock skew and both system times once the partner is unavailable, and a
+	// standby fails over under the default max-unacked-clients of 10 only once
+	// more than 10 clients go unacked, so it reports at least 11 unacked and
+	// connecting clients (this fixture: 11, the fewest that fail over), at
+	// least as many analyzed packets, and none left.
 
 	// Arrange
 	collector := collectorOf(keatest.Arguments(t, keatest.StatusGetPartnerDown))
@@ -401,9 +424,7 @@ func TestPartnerAgeIsAbsentUntilInTouch(t *testing.T) {
 	// state").
 
 	// Arrange
-	collector := collectorOf(json.RawMessage(`{"high-availability":[{"ha-mode":"hot-standby",
-	  "ha-servers":{"local":{"role":"primary","state":"waiting","server-name":"a"},
-	  "remote":{"age":0,"communication-interrupted":true,"in-touch":false,"server-name":"b"}}}]}`))
+	collector := collectorOf(json.RawMessage(beforeFirstHeartbeat))
 	expected := `kea_dhcp4_ha_partner_in_touch{peer="b",relationship="a"} 0` + "\n"
 
 	// Act
@@ -413,5 +434,206 @@ func TestPartnerAgeIsAbsentUntilInTouch(t *testing.T) {
 	if got := promtest.Series(t, families, "kea_dhcp4_ha_partner_in_touch",
 		"kea_dhcp4_ha_partner_last_contact_seconds"); got != expected {
 		t.Errorf("partner contact series:\n%s\nwant:\n%s", got, expected)
+	}
+}
+
+// clockSkewFamily is the family of the partner's clock skew.
+const clockSkewFamily = "kea_dhcp4_ha_partner_clock_skew_seconds"
+
+// partnerNumberFields are the partner's clock skew and failure-detection
+// counts: each field of the partner's half and the family it is exported as.
+var partnerNumberFields = []struct{ field, family string }{
+	{"clock-skew", clockSkewFamily},
+	{"unacked-clients", "kea_dhcp4_ha_partner_unacked_clients"},
+	{"unacked-clients-left", "kea_dhcp4_ha_partner_unacked_clients_left"},
+	{"connecting-clients", "kea_dhcp4_ha_partner_connecting_clients"},
+	{"analyzed-packets", "kea_dhcp4_ha_partner_analyzed_packets"},
+}
+
+// partnerNumberFamilies returns the families of partnerNumberFields.
+func partnerNumberFamilies() []string {
+	families := make([]string, 0, len(partnerNumberFields))
+	for _, number := range partnerNumberFields {
+		families = append(families, number.family)
+	}
+	return families
+}
+
+// partnerEdited returns the primary's capture with edit applied to the
+// partner's half of its one relationship.
+func partnerEdited(t *testing.T, edit func(partner map[string]any)) json.RawMessage {
+	t.Helper()
+	return keatest.DerivedArguments(t, keatest.StatusGet, func(arguments map[string]any) {
+		edit(keatest.HAServer(t, arguments, "remote"))
+	})
+}
+
+func TestPartnerNumbersAreReported(t *testing.T) {
+	// A healthy pair reports every failure-detection count at 0 and a
+	// measured skew of 0; each is still a series, so a dashboard sees 0
+	// rather than a gap.
+
+	// Arrange
+	collector := collectorOf(keatest.Arguments(t, keatest.StatusGet))
+	zero := map[string]float64{"kea-standby": 0}
+
+	// Act
+	families := promtest.Gather(t, collector)
+
+	// Assert
+	for _, family := range partnerNumberFamilies() {
+		if got := promtest.ValuesByLabel(families, family, "peer"); !maps.Equal(got, zero) {
+			t.Errorf("%s by peer = %v, want %v", family, got, zero)
+		}
+	}
+}
+
+func TestPartnerDownReportsItsFailureDetectionCounts(t *testing.T) {
+	// A standby that took over reports the clients it found unacked, the
+	// packets it analysed to decide, and none left, and Kea stops measuring
+	// the skew of a partner it cannot reach: a null skew is left out, not
+	// counted as a field the exporter cannot read.
+
+	// Arrange
+	collector := collectorOf(keatest.Arguments(t, keatest.StatusGetPartnerDown))
+	want := map[string]float64{
+		"kea_dhcp4_ha_partner_unacked_clients":      11,
+		"kea_dhcp4_ha_partner_unacked_clients_left": 0,
+		"kea_dhcp4_ha_partner_connecting_clients":   11,
+		"kea_dhcp4_ha_partner_analyzed_packets":     14,
+	}
+
+	// Act
+	families := promtest.Gather(t, collector)
+
+	// Assert
+	for family, value := range want {
+		if got := promtest.ValuesByLabel(families, family, "peer"); !maps.Equal(got, map[string]float64{"kea-primary": value}) {
+			t.Errorf("%s by peer = %v, want kea-primary at %v", family, got, value)
+		}
+	}
+	if got := promtest.FamilySize(families, clockSkewFamily); got != 0 {
+		t.Errorf("%s has %d series while Kea reports the skew as null, want none", clockSkewFamily, got)
+	}
+	if len(collector.Notes) != 0 {
+		t.Errorf("noted %q for a partner Kea reports as down, want nothing", collector.Notes)
+	}
+}
+
+func TestUnackedClientsLeftCountsDownWhileCommunicationIsInterrupted(t *testing.T) {
+	// While communication is interrupted Kea counts down to its failure
+	// detection: max-unacked-clients, 10 by default, minus the clients left
+	// unanswered, plus one. Every capture reports 0 here, so a constant 0
+	// would pass every other test. Only a peer that does not serve the
+	// partner's traffic counts it, so this is the standby's view of a
+	// primary gone silent: its heartbeats fail, so Kea records the partner
+	// as unavailable and clears the skew, and 4 clients have gone
+	// unanswered, short of a failover.
+
+	// Arrange
+	collector := collectorOf(keatest.DerivedArguments(t, keatest.StatusGetStandby, func(arguments map[string]any) {
+		keatest.HAServer(t, arguments, "local")["system-time"] = nil
+		partner := keatest.HAServer(t, arguments, "remote")
+		partner["communication-interrupted"] = true
+		partner["age"] = 60
+		partner["last-state"] = "unavailable"
+		partner["clock-skew"] = nil
+		partner["system-time"] = nil
+		partner["unacked-clients"] = 4
+		partner["connecting-clients"] = 4
+		partner["analyzed-packets"] = 6
+		partner["unacked-clients-left"] = 7
+	}))
+
+	// Act
+	families := promtest.Gather(t, collector)
+
+	// Assert
+	if got := promtest.ValuesByLabel(families, "kea_dhcp4_ha_partner_unacked_clients_left", "peer"); !maps.Equal(got, map[string]float64{"kea-primary": 7}) {
+		t.Errorf("unacked_clients_left by peer = %v, want kea-primary at 7", got)
+	}
+}
+
+func TestClockSkewIsSigned(t *testing.T) {
+	// The skew is the partner's clock minus this server's, so its sign says
+	// which clock is ahead; an alert takes its absolute value. Kea reports
+	// both clocks beside it, so the partner's reads 42 s behind this one's.
+
+	// Arrange
+	collector := collectorOf(partnerEdited(t, func(partner map[string]any) {
+		partner["clock-skew"] = -42
+		partner["system-time"] = "2026-08-02 20:04:15"
+	}))
+
+	// Act
+	families := promtest.Gather(t, collector)
+
+	// Assert
+	if got := promtest.ValuesByLabel(families, clockSkewFamily, "peer"); !maps.Equal(got, map[string]float64{"kea-standby": -42}) {
+		t.Errorf("%s by peer = %v, want kea-standby at -42", clockSkewFamily, got)
+	}
+}
+
+func TestPartnerNumbersWaitForAPartnerState(t *testing.T) {
+	// The clock skew and the failure-detection counts are gated with the
+	// partner age, so the partner's series appear together
+	// (docs/explanation/metrics.md, "Partner metrics before Kea has a partner
+	// state"). Kea is out of touch only before its first heartbeat result,
+	// when it reports age 0, no state and no skew, but writes the counts all
+	// the same.
+
+	// Arrange
+	collector := collectorOf(json.RawMessage(beforeFirstHeartbeat))
+
+	// Act
+	families := promtest.Gather(t, collector)
+
+	// Assert
+	for _, family := range partnerNumberFamilies() {
+		if got := promtest.FamilySize(families, family); got != 0 {
+			t.Errorf("%s has %d series before Kea has a partner state, want none", family, got)
+		}
+	}
+}
+
+func TestAMalformedPartnerNumberCostsOnlyItself(t *testing.T) {
+	// The clock skew or a count that Kea reports in a shape the exporter
+	// cannot read is left out and noted under its own path, and the
+	// partner's other metrics are still exported.
+	for _, testCase := range partnerNumberFields {
+		t.Run(testCase.field, func(t *testing.T) {
+			// Arrange
+			collector := collectorOf(partnerEdited(t, func(partner map[string]any) { partner[testCase.field] = "x" }))
+			others := []string{
+				"kea_dhcp4_ha_partner_last_contact_seconds",
+				"kea_dhcp4_ha_partner_in_touch",
+				"kea_dhcp4_ha_partner_state",
+				"kea_dhcp4_ha_communication_interrupted",
+			}
+			for _, family := range partnerNumberFamilies() {
+				if family != testCase.family {
+					others = append(others, family)
+				}
+			}
+
+			// Act
+			families := promtest.Gather(t, collector)
+
+			// Assert
+			if got := promtest.FamilySize(families, testCase.family); got != 0 {
+				t.Errorf("%s has %d series for a malformed value, want none", testCase.family, got)
+			}
+			for _, family := range others {
+				if got := promtest.FamilySize(families, family); got == 0 {
+					t.Errorf("%s has no series beside a malformed %s, want it exported", family, testCase.field)
+				}
+			}
+			if want := (keyRecorder{"high-availability.ha-servers.remote." + testCase.field}); !slices.Equal(collector.Notes, want) {
+				t.Errorf("noted %q, want %q", collector.Notes, want)
+			}
+			if collector.Err != nil {
+				t.Errorf("Emit error = %v for a malformed %s, want none", collector.Err, testCase.field)
+			}
+		})
 	}
 }

@@ -5,11 +5,20 @@ package ha
 // One reason to change: the HA hook's response shape, which Kea versions
 // separately from the core statistics.
 
-// The paths of the fields each half's state is read from, without the list's
+import "encoding/json"
+
+// The paths of each half and of the fields read from it, without the list's
 // index: one path for the field, whichever relationship it is in.
 const (
-	localStateField   = listKey + ".ha-servers.local.state"
-	partnerStateField = listKey + ".ha-servers.remote.last-state"
+	localHalfPath                  = listKey + ".ha-servers.local"
+	localStateField                = localHalfPath + ".state"
+	partnerHalfPath                = listKey + ".ha-servers.remote"
+	partnerStateField              = partnerHalfPath + ".last-state"
+	partnerClockSkewField          = partnerHalfPath + ".clock-skew"
+	partnerUnackedClientsField     = partnerHalfPath + ".unacked-clients"
+	partnerUnackedClientsLeftField = partnerHalfPath + ".unacked-clients-left"
+	partnerConnectingClientsField  = partnerHalfPath + ".connecting-clients"
+	partnerAnalyzedPacketsField    = partnerHalfPath + ".analyzed-packets"
 )
 
 // localServer is the local half of a relationship. Kea sets server-name even
@@ -23,14 +32,23 @@ type localServer struct {
 // partnerServer is the remote half. A pointer, not a value: Kea omits it
 // entirely in passive-backup mode and on a backup server, and a zero-valued
 // struct is indistinguishable from a partner reporting empty strings and a
-// false in-touch.
+// false in-touch. The failure-detection counts and the clock skew stay raw,
+// to be read one by one, so a value of the wrong type costs only its own
+// metric (docs/explanation/metrics.md, "Status fields the exporter cannot
+// read"), and Kea writes the skew as null until it has measured it and again
+// once the partner is unavailable.
 type partnerServer struct {
-	Age                      float64 `json:"age"`
-	CommunicationInterrupted bool    `json:"communication-interrupted"`
-	InTouch                  bool    `json:"in-touch"`
-	LastState                string  `json:"last-state"`
-	Role                     string  `json:"role"`
-	ServerName               string  `json:"server-name"`
+	Age                      float64         `json:"age"`
+	CommunicationInterrupted bool            `json:"communication-interrupted"`
+	InTouch                  bool            `json:"in-touch"`
+	LastState                string          `json:"last-state"`
+	Role                     string          `json:"role"`
+	ServerName               string          `json:"server-name"`
+	ClockSkew                json.RawMessage `json:"clock-skew"`
+	UnackedClients           json.RawMessage `json:"unacked-clients"`
+	UnackedClientsLeft       json.RawMessage `json:"unacked-clients-left"`
+	ConnectingClients        json.RawMessage `json:"connecting-clients"`
+	AnalyzedPackets          json.RawMessage `json:"analyzed-packets"`
 }
 
 // relationship is one entry of status-get's high-availability list: one

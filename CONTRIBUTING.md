@@ -119,9 +119,21 @@ enforced at config time, not in the `status-get` response:
 - Server names must be unique across *all* relationships.
 - More than one relationship requires *every* one to be hot-standby.
 
-Fields of one partner also have to agree: with the partner in touch,
-`communication-interrupted: true` needs an `age` of at least
-`max-response-delay` divided by 1000 and rounded down (60 by default).
+Fields of one partner also have to agree, as Kea writes them:
+
+- With the partner in touch, `communication-interrupted: true` needs an `age`
+  of at least `max-response-delay` divided by 1000 and rounded down (60 by
+  default).
+- `unacked-clients-left` is `max-unacked-clients` (10 by default) minus
+  `unacked-clients`, plus one, while communication is interrupted and no more
+  than that many are unanswered, and 0 otherwise.
+- `clock-skew` and both halves' `system-time` are set together and nulled
+  together: null before the first successful heartbeat, and again once the
+  partner is unavailable.
+- `in-touch` is false only before the first heartbeat result, with `age` 0, an
+  empty `last-state`, and the local half serving no scopes, usually
+  `waiting` (`in-maintenance` if the partner sent `ha-maintenance-notify`);
+  after a failed heartbeat the partner is in touch and `unavailable`.
 
 Shape a new HA payload on the hub-and-spoke example in the Kea Administrator
 Reference Manual (ARM) and satisfy yourself the daemon would accept it.

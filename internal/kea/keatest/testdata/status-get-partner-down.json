@@ -20,14 +20,14 @@
                             ],
                             "server-name": "kea-standby",
                             "state": "partner-down",
-                            "system-time": "2026-08-05 17:25:59"
+                            "system-time": null
                         },
                         "remote": {
                             "age": 73,
-                            "analyzed-packets": 0,
-                            "clock-skew": 0,
+                            "analyzed-packets": 14,
+                            "clock-skew": null,
                             "communication-interrupted": true,
-                            "connecting-clients": 0,
+                            "connecting-clients": 11,
                             "in-touch": true,
                             "last-scopes": [
                                 "kea-primary"
@@ -35,8 +35,8 @@
                             "last-state": "unavailable",
                             "role": "primary",
                             "server-name": "kea-primary",
-                            "system-time": "2026-08-05 17:25:59",
-                            "unacked-clients": 0,
+                            "system-time": null,
+                            "unacked-clients": 11,
                             "unacked-clients-left": 0
                         }
                     }

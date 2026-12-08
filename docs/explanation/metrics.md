@@ -130,7 +130,9 @@ have. The sockets' error list is the one field whose absence is a value: Kea
 lists errors only when the sockets are not ready, so no list, or a null one, is
 0 errors. The HA list is the exception the other way: one that does not decode
 fails the command, since an HA metric read from half a list would misreport a
-pair.
+pair. Inside the list, the partner's clock skew and failure-detection counts
+are read one by one like the health fields, so a value of the wrong type costs
+only its own metric and is counted.
 
 The count has its own family rather than joining
 `kea_exporter_unhandled_statistics`, whose name and baseline are about
@@ -226,6 +228,22 @@ state as an empty string. Exported as they are, those would read as "contacted
 touch and the state until it is not empty. Kea derives the age, the state and
 in-touch from the same partner state, so the two gates are the same condition;
 each checks the field its metric reads.
+
+The partner's clock skew and failure-detection counts are gated with the age,
+so the partner's series appear together. The clock skew stays absent beyond
+that, whenever Kea reports it as null: Kea has not measured it yet, or has
+cleared it because the partner is unavailable.
+
+## Which peer counts failure detection
+
+Kea counts only the traffic a peer does not serve itself, and only while
+communication is interrupted: that is how a peer judges whether its partner
+still answers its own clients. A standby in hot-standby, or either peer in
+load-balancing, produces the counts. A hot-standby primary normally serves all
+the traffic, so its counts stay 0 and its
+`kea_dhcp4_ha_partner_unacked_clients_left` reads `max-unacked-clients` plus
+one during an interruption; it takes over on the interruption alone. Narrowing
+its scopes with the `ha-scopes` command makes it count.
 
 ## Defensive choices
 

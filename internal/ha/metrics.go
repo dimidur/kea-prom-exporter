@@ -58,10 +58,27 @@ var (
 		"1 once Kea has a state for the HA partner, including unavailable after a failed heartbeat, else 0.", relationshipLabels(), nil)
 	communicationInterrupted = prometheus.NewDesc(namespace+"_ha_communication_interrupted",
 		"1 if HA communication with the partner is interrupted, else 0.", relationshipLabels(), nil)
+	partnerClockSkew = prometheus.NewDesc(namespace+"_ha_partner_clock_skew_seconds",
+		"The HA partner's clock minus this peer's, in seconds; Kea warns above 30 and terminates HA above 60. Absent until Kea has a state for the partner, and while Kea reports it as null: before it is measured, and while the partner is unavailable.",
+		relationshipLabels(), nil)
+	partnerUnackedClients = prometheus.NewDesc(namespace+"_ha_partner_unacked_clients",
+		"Clients this peer has seen the HA partner leave unanswered while communication is interrupted, among the traffic this peer does not serve; a hot-standby primary normally serves it all and reports 0. Absent until Kea has a state for the partner.",
+		relationshipLabels(), nil)
+	partnerUnackedClientsLeft = prometheus.NewDesc(namespace+"_ha_partner_unacked_clients_left",
+		"How many more clients must go unanswered before Kea's failure detection counts the HA partner as down: max-unacked-clients minus those unanswered, plus one, while communication is interrupted, else 0. A hot-standby primary fails over without it. Absent until Kea has a state for the partner.",
+		relationshipLabels(), nil)
+	partnerConnectingClients = prometheus.NewDesc(namespace+"_ha_partner_connecting_clients",
+		"Clients this peer has seen trying to reach the HA partner while communication is interrupted, among the traffic this peer does not serve; a hot-standby primary normally serves it all and reports 0. Absent until Kea has a state for the partner.",
+		relationshipLabels(), nil)
+	partnerAnalyzedPackets = prometheus.NewDesc(namespace+"_ha_partner_analyzed_packets",
+		"Packets this peer has analysed to judge whether the HA partner still answers, since it last heard from it, among the traffic this peer does not serve; a hot-standby primary normally serves it all and reports 0. Absent until Kea has a state for the partner.",
+		relationshipLabels(), nil)
 )
 
 // families is every HA metric family, in a fixed order.
 var families = []*prometheus.Desc{
 	enabled, localState.Desc(), partnerState.Desc(), relationshipInfo,
 	partnerLastContact, partnerInTouch, communicationInterrupted,
+	partnerClockSkew, partnerUnackedClients, partnerUnackedClientsLeft,
+	partnerConnectingClients, partnerAnalyzedPackets,
 }
