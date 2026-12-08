@@ -50,6 +50,9 @@
     "internal/ha/payload.go": {
       "statements": 95
     },
+    "internal/ha/scopes.go": {
+      "statements": 95
+    },
     "internal/kea/client.go": {
       "statements": 95
     },

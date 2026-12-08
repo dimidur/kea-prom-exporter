@@ -57,6 +57,7 @@ var metricContract = map[string]family{
 	"kea_dhcp4_ha_partner_unacked_clients":         gauge("peer", "relationship"),
 	"kea_dhcp4_ha_partner_unacked_clients_left":    gauge("peer", "relationship"),
 	"kea_dhcp4_ha_relationship_info":               gauge("mode", "partner_role", "peer", "relationship", "role"),
+	"kea_dhcp4_ha_scope_served":                    gauge("peer", "relationship", "scope", "server"),
 	"kea_dhcp4_lease_reuses_total":                 counter("subnet"),
 	"kea_dhcp4_leases_reclaimed_by_subnet_total":   counter("subnet"),
 	"kea_dhcp4_leases_reclaimed_total":             counter(),

@@ -12,8 +12,10 @@ import "encoding/json"
 const (
 	localHalfPath                  = listKey + ".ha-servers.local"
 	localStateField                = localHalfPath + ".state"
+	localScopesField               = localHalfPath + ".scopes"
 	partnerHalfPath                = listKey + ".ha-servers.remote"
 	partnerStateField              = partnerHalfPath + ".last-state"
+	partnerScopesField             = partnerHalfPath + ".last-scopes"
 	partnerClockSkewField          = partnerHalfPath + ".clock-skew"
 	partnerUnackedClientsField     = partnerHalfPath + ".unacked-clients"
 	partnerUnackedClientsLeftField = partnerHalfPath + ".unacked-clients-left"
@@ -22,21 +24,23 @@ const (
 )
 
 // localServer is the local half of a relationship. Kea sets server-name even
-// in the modes where it omits the remote half.
+// in the modes where it omits the remote half. The scopes stay raw, to be
+// read on their own, so a list of the wrong type costs only its own series.
 type localServer struct {
-	Role       string `json:"role"`
-	State      string `json:"state"`
-	ServerName string `json:"server-name"`
+	Role       string          `json:"role"`
+	State      string          `json:"state"`
+	ServerName string          `json:"server-name"`
+	Scopes     json.RawMessage `json:"scopes"`
 }
 
 // partnerServer is the remote half. A pointer, not a value: Kea omits it
 // entirely in passive-backup mode and on a backup server, and a zero-valued
 // struct is indistinguishable from a partner reporting empty strings and a
-// false in-touch. The failure-detection counts and the clock skew stay raw,
-// to be read one by one, so a value of the wrong type costs only its own
-// metric (docs/explanation/metrics.md, "Status fields the exporter cannot
-// read"), and Kea writes the skew as null until it has measured it and again
-// once the partner is unavailable.
+// false in-touch. The failure-detection counts, the clock skew and the last
+// scopes stay raw, to be read one by one, so a value of the wrong type costs
+// only its own series (docs/explanation/metrics.md, "Status fields the
+// exporter cannot read"), and Kea writes the skew as null until it has
+// measured it and again once the partner is unavailable.
 type partnerServer struct {
 	Age                      float64         `json:"age"`
 	CommunicationInterrupted bool            `json:"communication-interrupted"`
@@ -49,6 +53,7 @@ type partnerServer struct {
 	UnackedClientsLeft       json.RawMessage `json:"unacked-clients-left"`
 	ConnectingClients        json.RawMessage `json:"connecting-clients"`
 	AnalyzedPackets          json.RawMessage `json:"analyzed-packets"`
+	LastScopes               json.RawMessage `json:"last-scopes"`
 }
 
 // relationship is one entry of status-get's high-availability list: one

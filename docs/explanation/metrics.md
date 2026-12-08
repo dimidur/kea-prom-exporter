@@ -130,9 +130,9 @@ have. The sockets' error list is the one field whose absence is a value: Kea
 lists errors only when the sockets are not ready, so no list, or a null one, is
 0 errors. The HA list is the exception the other way: one that does not decode
 fails the command, since an HA metric read from half a list would misreport a
-pair. Inside the list, the partner's clock skew and failure-detection counts
-are read one by one like the health fields, so a value of the wrong type costs
-only its own metric and is counted.
+pair. Inside the list, the fields a later Kea might reshape without changing
+the list are read one by one like the health fields, so a value of the wrong
+type costs only its own series and is counted.
 
 The count has its own family rather than joining
 `kea_exporter_unhandled_statistics`, whose name and baseline are about
@@ -245,6 +245,42 @@ the traffic, so its counts stay 0 and its
 one during an interruption; it takes over on the interruption alone. Narrowing
 its scopes with the `ha-scopes` command makes it count.
 
+## Scopes served
+
+Kea records the partner's scopes only from a successful heartbeat and keeps
+them when an exchange with the partner fails, so from the first failure on
+`last-scopes` names what the partner served before. Exported then, the
+partner's series would claim it still answers while this peer may have taken
+its scope over. So the partner's series are sent only while Kea's record of
+the partner is current, and withheld:
+
+- before the first heartbeat result, when there are no scopes yet;
+- once Kea records the partner as `unavailable`, which a failed heartbeat or
+  any other failed exchange does at once, up to a minute before communication
+  counts as interrupted;
+- while communication is interrupted, which also covers a peer that stopped
+  its heartbeat, as `terminated` does, with the partner's state and scopes
+  frozen as last heard.
+
+Each peer's own series, `server="local"`, say who is answering throughout. Two
+options were rejected: exporting the partner's series always, documented as
+possibly stale, which would leave "each scope served by exactly one peer"
+impossible to alert on; and exporting only each peer's own scopes, which gives
+no view of a partner whose exporter is not scraped.
+
+A scope is named after the server that owns it, and only a primary or a
+secondary owns one: a standby or a backup has none, so neither by default nor
+on failover does any peer serve a scope of its name. So the candidates are the
+names of the primary and secondary servers, and any other name Kea reports in
+either half. Each half has one series per candidate, 1 when it serves it and 0
+when it does not, so a scope nobody serves is a 0 to alert on rather than a
+missing series, as for [the states](#changing-states-are-statesets). A
+reported name outside the owners is any configured peer's, a standby's or a
+backup's included, handed to a peer with the `ha-scopes` command, or one from
+a partner whose own configuration names its peers differently: a
+configuration matter, not something a later Kea changed, so it is exported
+like any other scope and not counted as unhandled.
+
 ## Defensive choices
 
 The exporter parses JSON that might not have come from a healthy Kea, and
@@ -259,6 +295,9 @@ defends where a bad field would cost more than itself:
 - **Label values come back from one classifier, as a slice.** A wrong number of
   label values panics, and the panic fails every scrape that reaches the
   statistic.
+- **A scope listed twice is one series.** Kea writes each scope list from a
+  set, so it never repeats a name; read as given, a repeated one would be a
+  duplicate series.
 
 Where a bad field costs only itself, it is documented rather than defended: an
 HA state the exporter does not know adds one series, and is counted

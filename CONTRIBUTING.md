@@ -134,6 +134,16 @@ Fields of one partner also have to agree, as Kea writes them:
   empty `last-state`, and the local half serving no scopes, usually
   `waiting` (`in-maintenance` if the partner sent `ha-maintenance-notify`);
   after a failed heartbeat the partner is in touch and `unavailable`.
+- `last-scopes` changes only on a successful heartbeat, so once the partner is
+  unavailable it keeps the scopes the partner last served. Kea keeps each name
+  once, drops empty ones, and lists them sorted.
+- The local `scopes` hold the names of primary and secondary servers: by
+  default this server's own when it is one of those (a standby or a backup
+  serves none), on failover every one of them, and after an `ha-scopes`
+  command any configured peer's.
+- A peer in `terminated` stops its heartbeat but keeps the partner's
+  `last-state`, `last-scopes` and `clock-skew` as last heard, with
+  communication interrupted once `max-response-delay` has passed.
 
 Shape a new HA payload on the hub-and-spoke example in the Kea Administrator
 Reference Manual (ARM) and satisfy yourself the daemon would accept it.

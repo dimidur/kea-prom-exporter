@@ -7,6 +7,7 @@ package ha
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/dimidur/kea-prom-exporter/internal/field"
 	"github.com/prometheus/client_golang/prometheus"
@@ -14,7 +15,7 @@ import (
 
 // emitRelationships sends the HA metrics that relationships report: whether
 // the HA hook is loaded, then each relationship's state, noting a state it
-// does not know, or a partner's number of the wrong type, to unhandled.
+// does not know, or a number or scope list of the wrong type, to unhandled.
 func emitRelationships(out chan<- prometheus.Metric, relationships []relationship, unhandled noter) {
 	// An absent HA hook and a failed status-get would both show up as missing
 	// HA metrics. An explicit 0 distinguishes them without reading logs.
@@ -27,8 +28,8 @@ func emitRelationships(out chan<- prometheus.Metric, relationships []relationshi
 }
 
 // emitRelationship sends the metrics for reported, one HA relationship,
-// labelled with id, noting a state it does not know, or a partner's number
-// of the wrong type, to unhandled.
+// labelled with id, noting a state it does not know, or a number or scope
+// list of the wrong type, to unhandled.
 func emitRelationship(out chan<- prometheus.Metric, reported relationship, id identity, unhandled noter) {
 	localState.Emit(out, reported.HAServers.Local.State, unhandled, id.relationship, id.peer)
 
@@ -37,6 +38,8 @@ func emitRelationship(out chan<- prometheus.Metric, reported relationship, id id
 	// (docs/explanation/metrics.md, "HA relationship labels").
 	out <- prometheus.MustNewConstMetric(relationshipInfo, prometheus.GaugeValue, 1,
 		id.relationship, id.peer, reported.HAMode, reported.HAServers.Local.Role, reported.partnerRole())
+
+	emitScopes(out, reported, id, unhandled)
 
 	// No remote half means no partner exists to describe. Zeroes would read
 	// as "the partner is unreachable" rather than "there is no partner".
@@ -71,6 +74,55 @@ func emitPartner(out chan<- prometheus.Metric, partner *partnerServer, id identi
 
 	out <- prometheus.MustNewConstMetric(communicationInterrupted, prometheus.GaugeValue,
 		boolToFloat64(partner.CommunicationInterrupted), id.relationship, id.peer)
+}
+
+// emitScopes sends, for each half of reported, which of the relationship's
+// candidate scopes that server serves, labelled with id; both halves cover
+// the same candidates. The partner's half is sent only while what Kea
+// recorded of it is current (docs/explanation/metrics.md, "Scopes served").
+// A list of the wrong type sends nothing for its half and is noted to
+// unhandled under its path.
+func emitScopes(out chan<- prometheus.Metric, reported relationship, id identity, unhandled noter) {
+	local := reported.HAServers.Local
+	localScopes, localRead := field.Read[[]string](local.Scopes, localScopesField, unhandled)
+	partner := reported.HAServers.Remote
+	partnerScopes, partnerRead := partner.lastScopes(unhandled)
+
+	candidates := reported.scopeCandidates(localScopes, partnerScopes)
+
+	if localRead {
+		emitServed(out, serverLocal, candidates, localScopes, id)
+	}
+	if partner.recordIsCurrent() && partnerRead {
+		emitServed(out, serverPartner, candidates, partnerScopes, id)
+	}
+}
+
+// lastScopes reads the scopes Kea last recorded partner serving, noting a
+// list of the wrong type to unhandled; read is false when there is none to
+// read. A nil partner, the remote half Kea omits, has none.
+func (partner *partnerServer) lastScopes(unhandled noter) (scopes []string, read bool) {
+	if partner == nil {
+		return nil, false
+	}
+	return field.Read[[]string](partner.LastScopes, partnerScopesField, unhandled)
+}
+
+// recordIsCurrent reports whether what Kea recorded of partner still holds:
+// Kea has a state for it, its last exchange with it did not fail, and
+// communication with it is not interrupted. A nil partner, the remote half
+// Kea omits, has no record.
+func (partner *partnerServer) recordIsCurrent() bool {
+	return partner != nil && partner.InTouch && partner.LastState != stateUnavailable && !partner.CommunicationInterrupted
+}
+
+// emitServed sends one scope_served series per candidate, labelled with id
+// and server: 1 for a candidate in served, 0 for the others.
+func emitServed(out chan<- prometheus.Metric, server string, candidates, served []string, id identity) {
+	for _, scope := range candidates {
+		out <- prometheus.MustNewConstMetric(scopeServed, prometheus.GaugeValue,
+			boolToFloat64(slices.Contains(served, scope)), id.relationship, id.peer, server, scope)
+	}
 }
 
 // partnerNumber is a field of the partner's half that holds one number: its

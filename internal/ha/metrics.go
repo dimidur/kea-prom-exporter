@@ -1,5 +1,6 @@
 // Package ha is what the exporter exports from Kea's HA hook: whether it is
-// loaded, and the state of each HA relationship and its partner.
+// loaded, and each HA relationship as this peer sees it, its partner
+// included.
 package ha
 
 // The HA metric families.
@@ -18,13 +19,23 @@ import (
 // namespace prefixes the metric families that describe Kea's DHCPv4 service.
 const namespace = "kea_dhcp4"
 
+// stateUnavailable is the state Kea records for a partner it failed to
+// reach.
+const stateUnavailable = "unavailable"
+
+// The values of scope_served's server label: this peer, or its partner.
+const (
+	serverLocal   = "local"
+	serverPartner = "partner"
+)
+
 // states are the HA states Kea knows, in the order Kea lists them
 // (ha_service_states.cc).
 var states = []string{
 	"backup", "communication-recovery", "hot-standby", "load-balancing",
 	"in-maintenance", "partner-down", "partner-in-maintenance",
 	"passive-backup", "ready", "syncing", "terminated", "waiting",
-	"unavailable",
+	stateUnavailable,
 }
 
 // relationshipLabels is the label names relationship and peer, the pair that
@@ -73,6 +84,9 @@ var (
 	partnerAnalyzedPackets = prometheus.NewDesc(namespace+"_ha_partner_analyzed_packets",
 		"Packets this peer has analysed to judge whether the HA partner still answers, since it last heard from it, among the traffic this peer does not serve; a hot-standby primary normally serves it all and reports 0. Absent until Kea has a state for the partner.",
 		relationshipLabels(), nil)
+	scopeServed = prometheus.NewDesc(namespace+"_ha_scope_served",
+		"1 when the server serves the HA scope, else 0: server=\"local\" for this peer, server=\"partner\" for the partner as this peer last heard from it. One series per scope: each primary's and secondary's name, and any other name Kea reports. The partner's series are absent until Kea has a state for the partner, and while Kea's record of its scopes may be stale: while Kea records it as unavailable, and while communication is interrupted.",
+		relationshipLabels("server", "scope"), nil)
 )
 
 // families is every HA metric family, in a fixed order.
@@ -80,5 +94,5 @@ var families = []*prometheus.Desc{
 	enabled, localState.Desc(), partnerState.Desc(), relationshipInfo,
 	partnerLastContact, partnerInTouch, communicationInterrupted,
 	partnerClockSkew, partnerUnackedClients, partnerUnackedClientsLeft,
-	partnerConnectingClients, partnerAnalyzedPackets,
+	partnerConnectingClients, partnerAnalyzedPackets, scopeServed,
 }

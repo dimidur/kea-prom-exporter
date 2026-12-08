@@ -125,6 +125,33 @@ kea_dhcp4_ha_local_state{state="partner-down"} == 1
 kea_dhcp4_ha_partner_state{state="unavailable"} == 1
 ```
 
+Each scope of a relationship should be served by exactly one peer. With both
+peers' exporters scraped, each peer's own series, `server="local"`, count who
+serves each scope:
+
+```promql
+# A scope served by both peers: a split brain.
+sum by (relationship, scope) (kea_dhcp4_ha_scope_served{server="local"}) > 1
+
+# A scope served by no peer.
+sum by (relationship, scope) (kea_dhcp4_ha_scope_served{server="local"}) == 0
+```
+
+The two exporters are scraped at different moments, so while a scope moves
+from one peer to the other, at a failover or on its way back, one scrape can
+catch the old server still serving it and the other the new one already
+serving it. Give the first alert a `for:` of at least two scrape intervals,
+so that a handover does not read as a split brain.
+
+A scope also goes unserved in normal operation: while a pair starts and
+syncs its leases, and after a peer fails, until the survivor takes the scope
+over. At Kea's defaults a takeover needs more than a minute without a
+heartbeat and, for any peer but a hot-standby primary, also more than 10
+clients left unanswered; a sync lasts as long as the lease database needs, as
+for the service alert above. Give the second alert a `for:` longer than both,
+such as the `10m` used there, so that it fires when a takeover or a sync does
+not finish.
+
 Kea logs a warning once the partners' clocks drift more than 30 seconds
 apart and terminates HA at more than 60. Alert at half the warning threshold,
 before Kea logs anything, on the skew's size whichever clock is ahead:

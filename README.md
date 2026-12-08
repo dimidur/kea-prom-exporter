@@ -120,9 +120,9 @@ Grouped by milestone rather than date.
   `config-get` only when the configuration hash changes.
 - [x] HA partner-side state (`remote.last-state`, `remote.role`) as a labelled
   metric, and every relationship exported rather than only the first.
-- [ ] HA served scopes (`local.scopes`, `remote.last-scopes`), which say which
+- [x] HA served scopes (`local.scopes`, `remote.last-scopes`), which say which
   peer is actually answering during a failover.
-- [ ] Kea health from `status-get`, which every scrape already fetches: uptime
+- [x] Kea health from `status-get`, which every scrape already fetches: uptime
   and the time since the last configuration change, the state of Kea's
   listening sockets, whether DHCP service is disabled and by what, the HA
   partner's clock skew and unacked and connecting clients, and the packet

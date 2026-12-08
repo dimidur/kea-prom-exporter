@@ -9,6 +9,7 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	dto "github.com/prometheus/client_model/go"
 )
 
 // Tests for emit.go: which HA metrics a status payload yields, and when.
@@ -199,9 +200,7 @@ func TestEveryStateKeaNamesIsAKnownState(t *testing.T) {
 	for _, state := range keaStates {
 		t.Run(state, func(t *testing.T) {
 			// Arrange
-			collector := collectorOf(keatest.DerivedArguments(t, keatest.StatusGet, func(arguments map[string]any) {
-				keatest.HAServer(t, arguments, "local")["state"] = state
-			}))
+			collector := collectorOf(fieldEdited(t, "local", "state", state))
 
 			// Act
 			families := promtest.Gather(t, collector)
@@ -233,9 +232,7 @@ func TestAnUnknownHAStateIsAnExtraSeries(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.half, func(t *testing.T) {
 			// Arrange
-			collector := collectorOf(keatest.DerivedArguments(t, keatest.StatusGet, func(arguments map[string]any) {
-				keatest.HAServer(t, arguments, testCase.half)[testCase.key] = "future-state"
-			}))
+			collector := collectorOf(fieldEdited(t, testCase.half, testCase.key, "future-state"))
 
 			// Act
 			families := promtest.Gather(t, collector)
@@ -257,9 +254,7 @@ func TestAnEmptyLocalStateKeepsTheRelationshipInfo(t *testing.T) {
 	// states, but the relationship itself is still there to see.
 
 	// Arrange
-	collector := collectorOf(keatest.DerivedArguments(t, keatest.StatusGet, func(arguments map[string]any) {
-		keatest.HAServer(t, arguments, "local")["state"] = ""
-	}))
+	collector := collectorOf(fieldEdited(t, "local", "state", ""))
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -380,6 +375,38 @@ func TestBackupServerHasNoPartnerMetrics(t *testing.T) {
 	}
 }
 
+func TestAMissingPartnerHasNoCurrentRecord(t *testing.T) {
+	// Kea omits the remote half on a backup server, and a partner that is not
+	// there has no record to be current.
+
+	// Arrange
+	var partner *partnerServer
+
+	// Act
+	got := partner.recordIsCurrent()
+
+	// Assert
+	if got {
+		t.Error("recordIsCurrent() = true for a missing partner, want false")
+	}
+}
+
+func TestABackupHasNoScopeSeries(t *testing.T) {
+	// A backup owns no scope and, unless an ha-scopes command hands it one,
+	// serves none, so neither half has a scope to report.
+
+	// Arrange
+	collector := collectorOf(json.RawMessage(backupServer))
+
+	// Act
+	families := promtest.Gather(t, collector)
+
+	// Assert
+	if got := promtest.FamilySize(families, scopeServedFamily); got != 0 {
+		t.Errorf("%s emitted %d series for a backup that owns no scope, want none", scopeServedFamily, got)
+	}
+}
+
 func TestPartnerDownIsReported(t *testing.T) {
 	// kea_dhcp4_ha_communication_interrupted is the metric people alert on,
 	// and the other tests only ever see it at 0, so a constant 0 in its place
@@ -459,12 +486,21 @@ func partnerNumberFamilies() []string {
 	return families
 }
 
-// partnerEdited returns the primary's capture with edit applied to the
-// partner's half of its one relationship.
-func partnerEdited(t *testing.T, edit func(partner map[string]any)) json.RawMessage {
+// halvesEdited returns the arguments of the capture called name with edit
+// applied to the two halves of its one relationship.
+func halvesEdited(t *testing.T, name string, edit func(local, partner map[string]any)) json.RawMessage {
+	t.Helper()
+	return keatest.DerivedArguments(t, name, func(arguments map[string]any) {
+		edit(keatest.HAServer(t, arguments, "local"), keatest.HAServer(t, arguments, "remote"))
+	})
+}
+
+// fieldEdited returns the primary's capture with the field key of half,
+// "local" or "remote", of its one relationship set to value.
+func fieldEdited(t *testing.T, half, key string, value any) json.RawMessage {
 	t.Helper()
 	return keatest.DerivedArguments(t, keatest.StatusGet, func(arguments map[string]any) {
-		edit(keatest.HAServer(t, arguments, "remote"))
+		keatest.HAServer(t, arguments, half)[key] = value
 	})
 }
 
@@ -531,19 +567,7 @@ func TestUnackedClientsLeftCountsDownWhileCommunicationIsInterrupted(t *testing.
 	// unanswered, short of a failover.
 
 	// Arrange
-	collector := collectorOf(keatest.DerivedArguments(t, keatest.StatusGetStandby, func(arguments map[string]any) {
-		keatest.HAServer(t, arguments, "local")["system-time"] = nil
-		partner := keatest.HAServer(t, arguments, "remote")
-		partner["communication-interrupted"] = true
-		partner["age"] = 60
-		partner["last-state"] = "unavailable"
-		partner["clock-skew"] = nil
-		partner["system-time"] = nil
-		partner["unacked-clients"] = 4
-		partner["connecting-clients"] = 4
-		partner["analyzed-packets"] = 6
-		partner["unacked-clients-left"] = 7
-	}))
+	collector := collectorOf(standbyCountingDown(t))
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -560,7 +584,7 @@ func TestClockSkewIsSigned(t *testing.T) {
 	// both clocks beside it, so the partner's reads 42 s behind this one's.
 
 	// Arrange
-	collector := collectorOf(partnerEdited(t, func(partner map[string]any) {
+	collector := collectorOf(halvesEdited(t, keatest.StatusGet, func(_, partner map[string]any) {
 		partner["clock-skew"] = -42
 		partner["system-time"] = "2026-08-02 20:04:15"
 	}))
@@ -603,7 +627,7 @@ func TestAMalformedPartnerNumberCostsOnlyItself(t *testing.T) {
 	for _, testCase := range partnerNumberFields {
 		t.Run(testCase.field, func(t *testing.T) {
 			// Arrange
-			collector := collectorOf(partnerEdited(t, func(partner map[string]any) { partner[testCase.field] = "x" }))
+			collector := collectorOf(fieldEdited(t, "remote", testCase.field, "x"))
 			others := []string{
 				"kea_dhcp4_ha_partner_last_contact_seconds",
 				"kea_dhcp4_ha_partner_in_touch",
@@ -633,6 +657,335 @@ func TestAMalformedPartnerNumberCostsOnlyItself(t *testing.T) {
 			}
 			if collector.Err != nil {
 				t.Errorf("Emit error = %v for a malformed %s, want none", collector.Err, testCase.field)
+			}
+		})
+	}
+}
+
+// scopeServedFamily is the family of the scopes each peer serves.
+const scopeServedFamily = "kea_dhcp4_ha_scope_served"
+
+// scopesServed returns the scope_served values of server's half, "local" or
+// "partner", in relationship, keyed by scope.
+func scopesServed(families []*dto.MetricFamily, relationship, server string) map[string]float64 {
+	served := map[string]float64{}
+	for metric := range promtest.FamilyMetrics(families, scopeServedFamily) {
+		labels := promtest.Labels(metric)
+		if labels["relationship"] == relationship && labels["server"] == server {
+			served[labels["scope"]] = promtest.SampleValue(metric)
+		}
+	}
+	return served
+}
+
+// assertScopesServed fails t unless the scope_served values of
+// relationship's two halves in families are local and partner, keyed by
+// scope; an empty or nil map wants no series for that half.
+func assertScopesServed(t *testing.T, families []*dto.MetricFamily, relationship string, local, partner map[string]float64) {
+	t.Helper()
+	if got := scopesServed(families, relationship, serverLocal); !maps.Equal(got, local) {
+		t.Errorf("local scopes = %v, want %v", got, local)
+	}
+	if got := scopesServed(families, relationship, serverPartner); !maps.Equal(got, partner) {
+		t.Errorf("partner scopes = %v, want %v", got, partner)
+	}
+}
+
+// scopeStep is one step of a sequence Kea goes through: the status-get
+// arguments it reports then, and the scope series expected of them, with a
+// nil partner meaning no partner series.
+type scopeStep struct {
+	name           string
+	status         json.RawMessage
+	local, partner map[string]float64
+}
+
+// partnerRecordedUnavailable edits local and partner, the two halves of a
+// relationship, to what Kea records after any failed exchange with the
+// partner, a heartbeat or another, age seconds after the last successful
+// heartbeat: the partner unavailable, both clocks unknown, and the partner's
+// scopes kept from before.
+func partnerRecordedUnavailable(local, partner map[string]any, age int) {
+	partner["last-state"] = "unavailable"
+	partner["age"] = age
+	partner["clock-skew"] = nil
+	partner["system-time"] = nil
+	local["system-time"] = nil
+}
+
+// partnerHeartbeatSucceeded edits local and partner, the two halves of a
+// relationship, to what Kea records after a successful heartbeat to a partner
+// in state serving scopes: in touch and just heard from, communication not
+// interrupted, both clocks read at clock with no skew, and the partner's
+// numbers, which a successful heartbeat clears, at 0.
+func partnerHeartbeatSucceeded(local, partner map[string]any, state string, scopes []string, clock string) {
+	for _, number := range partnerNumberFields {
+		partner[number.field] = 0
+	}
+	partner["in-touch"] = true
+	partner["last-state"] = state
+	partner["last-scopes"] = scopes
+	partner["age"] = 0
+	partner["communication-interrupted"] = false
+	partner["system-time"] = clock
+	local["system-time"] = clock
+}
+
+// standbyCountingDown is the standby's view of a hot-standby primary gone
+// silent for longer than max-response-delay: the primary recorded
+// unavailable, communication interrupted, and 4 clients left unanswered, so
+// failure detection is counting down with 7 more to go.
+func standbyCountingDown(t *testing.T) json.RawMessage {
+	t.Helper()
+	return halvesEdited(t, keatest.StatusGetStandby, func(local, partner map[string]any) {
+		partnerRecordedUnavailable(local, partner, 61)
+		partner["communication-interrupted"] = true
+		partner["unacked-clients"] = 4
+		partner["connecting-clients"] = 4
+		partner["analyzed-packets"] = 6
+		partner["unacked-clients-left"] = 7
+	})
+}
+
+// standbyLosingThePrimary is the standby's view of a hot-standby primary that
+// dies and restarts, step by step as Kea reports it at its default delays: a
+// heartbeat every 10 s, each timing out after 10 s, so the first one fails up
+// to 20 s after the death; communication interrupted after 60 s without a
+// successful one; failure detection once more than 10 clients go unanswered.
+func standbyLosingThePrimary(t *testing.T) []scopeStep {
+	t.Helper()
+	return []scopeStep{
+		{"healthy: the primary serves its scope", keatest.Arguments(t, keatest.StatusGetStandby),
+			map[string]float64{"kea-primary": 0}, map[string]float64{"kea-primary": 1}},
+		{"the first failed heartbeat: last-scopes is stale", halvesEdited(t, keatest.StatusGetStandby, func(local, partner map[string]any) {
+			partnerRecordedUnavailable(local, partner, 15)
+		}), map[string]float64{"kea-primary": 0}, nil},
+		{"60 s without a heartbeat: communication interrupted", standbyCountingDown(t),
+			map[string]float64{"kea-primary": 0}, nil},
+		{"failure detection: the standby took the scope over", keatest.Arguments(t, keatest.StatusGetPartnerDown),
+			map[string]float64{"kea-primary": 1}, nil},
+		{"the primary is back, waiting to sync", halvesEdited(t, keatest.StatusGetPartnerDown, func(local, partner map[string]any) {
+			partnerHeartbeatSucceeded(local, partner, "waiting", []string{}, "2026-08-05 17:27:30")
+		}), map[string]float64{"kea-primary": 1}, map[string]float64{"kea-primary": 0}},
+	}
+}
+
+// primaryStarting is a hot-standby primary's view of its standby as the HA
+// service starts: before the first heartbeat result, after a first heartbeat
+// that failed, and after one that succeeded.
+func primaryStarting(t *testing.T) []scopeStep {
+	t.Helper()
+	starting := func(edit func(local, partner map[string]any)) json.RawMessage {
+		return halvesEdited(t, keatest.StatusGet, func(local, partner map[string]any) {
+			local["state"] = "waiting"
+			local["scopes"] = []string{}
+			local["system-time"] = nil
+			partner["in-touch"] = false
+			partner["last-state"] = ""
+			partner["age"] = 0
+			partner["clock-skew"] = nil
+			partner["system-time"] = nil
+			edit(local, partner)
+		})
+	}
+	return []scopeStep{
+		{"before the first heartbeat result", starting(func(_, _ map[string]any) {}),
+			map[string]float64{"kea-primary": 0}, nil},
+		{"the first heartbeat failed", starting(func(local, partner map[string]any) {
+			partner["in-touch"] = true
+			partnerRecordedUnavailable(local, partner, 10)
+		}), map[string]float64{"kea-primary": 0}, nil},
+		{"the first heartbeat succeeded", starting(func(local, partner map[string]any) {
+			partnerHeartbeatSucceeded(local, partner, "waiting", []string{}, "2026-08-02 20:04:57")
+		}), map[string]float64{"kea-primary": 0}, map[string]float64{"kea-primary": 0}},
+	}
+}
+
+// standbyMeetingAPartitionedPrimary is the standby's view, after it took the
+// primary's scope over, of a primary that was cut off rather than down: it
+// took over too, so once a heartbeat succeeds both peers report serving the
+// scope, which is what a split brain looks like.
+func standbyMeetingAPartitionedPrimary(t *testing.T) []scopeStep {
+	t.Helper()
+	return []scopeStep{
+		{"both peers serve the scope", halvesEdited(t, keatest.StatusGetPartnerDown, func(local, partner map[string]any) {
+			partnerHeartbeatSucceeded(local, partner, "partner-down", []string{"kea-primary"}, "2026-08-05 17:27:30")
+		}), map[string]float64{"kea-primary": 1}, map[string]float64{"kea-primary": 1}},
+	}
+}
+
+// primaryLosingTheStandby is a hot-standby primary's view of a standby that
+// dies: a failed exchange marks it unavailable, and once communication is
+// interrupted the primary takes over on that alone, keeping its own scope.
+func primaryLosingTheStandby(t *testing.T) []scopeStep {
+	t.Helper()
+	return []scopeStep{
+		{"healthy: the primary serves its scope", keatest.Arguments(t, keatest.StatusGet),
+			map[string]float64{"kea-primary": 1}, map[string]float64{"kea-primary": 0}},
+		{"a failed exchange: the standby is unavailable", halvesEdited(t, keatest.StatusGet, func(local, partner map[string]any) {
+			partnerRecordedUnavailable(local, partner, 12)
+		}), map[string]float64{"kea-primary": 1}, nil},
+		{"communication interrupted: the primary took over", halvesEdited(t, keatest.StatusGet, func(local, partner map[string]any) {
+			partnerRecordedUnavailable(local, partner, 61)
+			partner["communication-interrupted"] = true
+			partner["unacked-clients-left"] = 11
+			local["state"] = "partner-down"
+		}), map[string]float64{"kea-primary": 1}, nil},
+	}
+}
+
+// standbyTerminated is the standby's view after the pair's clocks drifted
+// more than 60 s apart: Kea terminates HA and stops the heartbeat, so
+// communication is interrupted while the partner's state and scopes stay as
+// last heard, without a failed exchange to mark them unavailable.
+func standbyTerminated(t *testing.T) []scopeStep {
+	t.Helper()
+	return []scopeStep{
+		{"terminated, the heartbeat stopped", halvesEdited(t, keatest.StatusGetStandby, func(local, partner map[string]any) {
+			local["state"] = "terminated"
+			partner["age"] = 61
+			partner["communication-interrupted"] = true
+			partner["clock-skew"] = 61
+			partner["system-time"] = "2026-08-05 17:27:00"
+			partner["unacked-clients-left"] = 11
+		}), map[string]float64{"kea-primary": 0}, nil},
+	}
+}
+
+func TestPartnerScopesFollowWhatKeaRecordsOfThePartner(t *testing.T) {
+	// Kea records the partner's scopes only from a successful heartbeat and
+	// keeps them after a failed exchange, so the partner's series are sent
+	// only while that record is current: in touch, not unavailable, and with
+	// communication not interrupted. Each sequence is a chain of states Kea
+	// passes through, with the fields it reports at each step, and this
+	// peer's own series say who is answering throughout
+	// (docs/explanation/metrics.md, "Scopes served"). The healthy steps are
+	// the two captures of one pair: the primary serves its own scope and the
+	// standby none, each peer reports the same of the other, and the
+	// standby's name, owning no scope, has no series.
+	sequences := map[string][]scopeStep{
+		"the standby loses the primary and gets it back": standbyLosingThePrimary(t),
+		"the standby meets a partitioned primary":        standbyMeetingAPartitionedPrimary(t),
+		"the primary loses the standby":                  primaryLosingTheStandby(t),
+		"the primary starts":                             primaryStarting(t),
+		"the standby terminates HA":                      standbyTerminated(t),
+	}
+	for sequence, steps := range sequences {
+		t.Run(sequence, func(t *testing.T) {
+			for _, step := range steps {
+				t.Run(step.name, func(t *testing.T) {
+					// Arrange
+					collector := collectorOf(step.status)
+
+					// Act
+					families := promtest.Gather(t, collector)
+
+					// Assert
+					assertScopesServed(t, families, "kea-primary", step.local, step.partner)
+					if len(collector.Notes) != 0 {
+						t.Errorf("noted %q, want nothing", collector.Notes)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestEachRelationshipHasItsOwnScopeCandidates(t *testing.T) {
+	// A hub's relationships each cover only their own primary's scope, so a
+	// scope of one relationship never shows as unserved in another. The hub
+	// is the standby in both; the second relationship has its partner down,
+	// so the hub serves that primary's scope and only its local half has
+	// series.
+
+	// Arrange
+	collector := collectorOf(json.RawMessage(hub))
+
+	// Act
+	families := promtest.Gather(t, collector)
+
+	// Assert
+	assertScopesServed(t, families, "server1", map[string]float64{"server1": 0}, map[string]float64{"server1": 1})
+	assertScopesServed(t, families, "server3", map[string]float64{"server3": 1}, nil)
+}
+
+func TestAReportedNameBeyondTheOwnersIsACandidateOfBothHalves(t *testing.T) {
+	// A reported name that no primary or secondary owns is any configured
+	// peer's, a standby's or a backup's included, handed to a peer with the
+	// ha-scopes command, or one from a partner configured with other peer
+	// names: a configuration matter, not a Kea change, so it is a scope like
+	// any other, in both halves whichever one reports it, and is not noted.
+	tests := []struct {
+		half, key      string
+		scopes         []string
+		local, partner map[string]float64
+	}{
+		{"local", "scopes", []string{"kea-backup", "kea-primary"},
+			map[string]float64{"kea-backup": 1, "kea-primary": 1},
+			map[string]float64{"kea-backup": 0, "kea-primary": 0}},
+		{"remote", "last-scopes", []string{"kea-backup"},
+			map[string]float64{"kea-backup": 0, "kea-primary": 1},
+			map[string]float64{"kea-backup": 1, "kea-primary": 0}},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.half, func(t *testing.T) {
+			// Arrange
+			collector := collectorOf(fieldEdited(t, testCase.half, testCase.key, testCase.scopes))
+
+			// Act
+			families := promtest.Gather(t, collector)
+
+			// Assert
+			assertScopesServed(t, families, "kea-primary", testCase.local, testCase.partner)
+			if len(collector.Notes) != 0 {
+				t.Errorf("noted %q for a scope outside the pair, want nothing", collector.Notes)
+			}
+		})
+	}
+}
+
+func TestAReportedCandidateIsOneSeries(t *testing.T) {
+	// Kea writes each scope list from a set, so it never lists a name twice;
+	// this payload is defensive, against input that did not come from a
+	// healthy Kea (docs/explanation/metrics.md, "Defensive choices"). A name
+	// listed twice is still one series per half: two series with the same
+	// labels would fail the whole scrape.
+
+	// Arrange
+	collector := collectorOf(fieldEdited(t, "local", "scopes", []string{"kea-primary", "kea-primary"}))
+
+	// Act
+	families := promtest.Gather(t, collector)
+
+	// Assert
+	assertScopesServed(t, families, "kea-primary", map[string]float64{"kea-primary": 1}, map[string]float64{"kea-primary": 0})
+}
+
+func TestMalformedScopesCostOnlyTheirSeries(t *testing.T) {
+	// A scope list Kea reports in a shape the exporter cannot read leaves out
+	// that half's scope series and is noted under its path; the other half's
+	// series stay, over the pair's names.
+	tests := []struct {
+		half, key, noted string
+		local, partner   map[string]float64
+	}{
+		{"local", "scopes", "high-availability.ha-servers.local.scopes",
+			nil, map[string]float64{"kea-primary": 0}},
+		{"remote", "last-scopes", "high-availability.ha-servers.remote.last-scopes",
+			map[string]float64{"kea-primary": 1}, nil},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.half, func(t *testing.T) {
+			// Arrange
+			collector := collectorOf(fieldEdited(t, testCase.half, testCase.key, "x"))
+
+			// Act
+			families := promtest.Gather(t, collector)
+
+			// Assert
+			assertScopesServed(t, families, "kea-primary", testCase.local, testCase.partner)
+			if want := (keyRecorder{testCase.noted}); !slices.Equal(collector.Notes, want) {
+				t.Errorf("noted %q, want %q", collector.Notes, want)
 			}
 		})
 	}

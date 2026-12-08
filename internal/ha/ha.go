@@ -16,8 +16,7 @@ import (
 const listKey = "high-availability"
 
 // noter notes what the exporter cannot read in the HA list: a state it does
-// not know, or a partner's number of the wrong type, under the field it came
-// in.
+// not know, or a value of the wrong type, under the field it came in.
 type noter interface{ Note(key string) }
 
 // Describe sends every HA metric family.
@@ -31,8 +30,9 @@ func Describe(out chan<- *prometheus.Desc) {
 // status-get reply, reports. A missing or null list is no relationship, which
 // is how Kea reports a daemon without the HA hook. A list that does not
 // decode is returned as an error, and no HA metric is sent. A state the
-// exporter does not know is exported and noted to unhandled; a partner's
-// number of the wrong type is left out and noted to unhandled.
+// exporter does not know is exported and noted to unhandled; a value of the
+// wrong type in a field read on its own costs only its series and is noted
+// to unhandled.
 func Emit(out chan<- prometheus.Metric, arguments map[string]json.RawMessage, unhandled noter) error {
 	var relationships []relationship
 	if raw := arguments[listKey]; len(raw) > 0 {
