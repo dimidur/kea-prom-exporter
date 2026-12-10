@@ -1,16 +1,17 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 )
 
 // The server the process runs, without a socket: its listener, the server
@@ -124,12 +125,12 @@ var errAcceptFailed = errors.New("accept: too many open files")
 // where the server's own errors are logged.
 const serverErrorProbe = "accept failed"
 
-// assertServerErrorLogged fails the test unless logs holds serverErrorProbe at
-// level ERROR.
-func assertServerErrorLogged(t *testing.T, logs *bytes.Buffer) {
+// assertServerErrorLogged fails the test unless records holds serverErrorProbe
+// at level ERROR.
+func assertServerErrorLogged(t *testing.T, records *logtest.Records) {
 	t.Helper()
-	if !strings.Contains(logs.String(), `level=ERROR msg="`+serverErrorProbe) {
-		t.Errorf("log = %q, want the server's error at level ERROR on the given logger", logs.String())
+	if !records.Has(slog.LevelError, serverErrorProbe) {
+		t.Errorf("logged %+v, want the server's error at level ERROR on the given logger", records.All())
 	}
 }
 

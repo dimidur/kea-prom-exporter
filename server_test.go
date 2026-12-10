@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -121,7 +122,7 @@ func TestTheHTTPServerBoundsItsConnectionsAndLogsItsErrors(t *testing.T) {
 	// TLS handshakes) must reach the configured logger and level.
 
 	// Arrange
-	logger, logs := logtest.CapturingLogger(slog.LevelError)
+	logger, records := logtest.CapturingLogger(slog.LevelError)
 	const writeTimeout = 7 * time.Second
 
 	// Act
@@ -135,7 +136,7 @@ func TestTheHTTPServerBoundsItsConnectionsAndLogsItsErrors(t *testing.T) {
 	if server.WriteTimeout != writeTimeout {
 		t.Errorf("WriteTimeout = %v, want the %v given", server.WriteTimeout, writeTimeout)
 	}
-	assertServerErrorLogged(t, logs)
+	assertServerErrorLogged(t, records)
 }
 
 // failingCollector reports a collection error for its only metric.
@@ -156,7 +157,7 @@ func TestTheHTTPServerLogsWhyAScrapeFailed(t *testing.T) {
 	// Arrange
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(failingCollector{prometheus.NewDesc("failing", "Always fails.", nil, nil)})
-	logger, logs := logtest.CapturingLogger(slog.LevelInfo)
+	logger, records := logtest.CapturingLogger(slog.LevelInfo)
 	handler := newHTTPServer(reg, logger, time.Minute).Handler
 
 	// Act
@@ -166,8 +167,11 @@ func TestTheHTTPServerLogsWhyAScrapeFailed(t *testing.T) {
 	if response.Code != http.StatusInternalServerError {
 		t.Errorf("/metrics = %d, want 500 when gathering fails", response.Code)
 	}
-	if got := logs.String(); !strings.Contains(got, "collector exploded") || !strings.Contains(got, "level=ERROR") {
-		t.Errorf("log = %q, want the gather error at level ERROR", got)
+	gatherError := func(record logtest.Record) bool {
+		return record.Level == slog.LevelError && strings.Contains(record.Message, "collector exploded")
+	}
+	if !slices.ContainsFunc(records.All(), gatherError) {
+		t.Errorf("logged %+v, want the gather error at level ERROR", records.All())
 	}
 }
 
@@ -267,7 +271,7 @@ func TestServeUntilSignalShutsDownWithinTheGrace(t *testing.T) {
 
 	// Arrange
 	srv := newFakeServer()
-	logger, logs := logtest.CapturingLogger(slog.LevelInfo)
+	logger, records := logtest.CapturingLogger(slog.LevelInfo)
 	const grace = time.Minute
 	server := drainingServer{httpServer: srv, grace: grace, log: logger}
 	ctx := signalledContext(t)
@@ -292,8 +296,8 @@ func TestServeUntilSignalShutsDownWithinTheGrace(t *testing.T) {
 	if srv.shutdownDeadline.Before(before.Add(grace)) || srv.shutdownDeadline.After(after.Add(grace)) {
 		t.Errorf("Shutdown deadline %v is not the grace %v from the signal", srv.shutdownDeadline, grace)
 	}
-	if !strings.Contains(logs.String(), `level=INFO msg="shutting down" grace=1m0s`) {
-		t.Errorf("log = %q, want the shutdown and its grace on the given logger", logs.String())
+	if !records.Has(slog.LevelInfo, "shutting down", slog.Duration("grace", grace)) {
+		t.Errorf("logged %+v, want the shutdown and its grace on the given logger", records.All())
 	}
 	if !srv.serveReturned {
 		t.Error("serveUntilSignal returned while Serve was still running")
@@ -373,7 +377,7 @@ func TestServingEndsCleanWhenOnlyTheGraceExpired(t *testing.T) {
 			// Arrange
 			srv := newFakeServer()
 			srv.shutdownResult = testCase.shutdownResult
-			logger, logs := logtest.CapturingLogger(slog.LevelInfo)
+			logger, records := logtest.CapturingLogger(slog.LevelInfo)
 			server := drainingServer{httpServer: srv, grace: time.Second, log: logger}
 			ctx := signalledContext(t)
 
@@ -384,9 +388,10 @@ func TestServingEndsCleanWhenOnlyTheGraceExpired(t *testing.T) {
 			if !errors.Is(err, testCase.want) {
 				t.Errorf("serveUntilSignal = %v, want %v", err, testCase.want)
 			}
-			warned := strings.Contains(logs.String(), `level=WARN msg="shutdown grace expired with requests still in flight" grace=1s`)
+			warned := records.Has(slog.LevelWarn, "shutdown grace expired with requests still in flight",
+				slog.Duration("grace", time.Second))
 			if warned != testCase.wantWarning {
-				t.Errorf("grace-expired warning logged = %v, want %v; log = %q", warned, testCase.wantWarning, logs.String())
+				t.Errorf("grace-expired warning logged = %v, want %v; logged %+v", warned, testCase.wantWarning, records.All())
 			}
 		})
 	}

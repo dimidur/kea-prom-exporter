@@ -49,7 +49,7 @@ func TestEveryScraperLogsToTheRoundsLogger(t *testing.T) {
 	// would ignore both.
 
 	// Arrange
-	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
+	logger, records := logtest.CapturingLogger(slog.LevelDebug)
 	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{
 		"statistic-get-all": keatest.DriftedStatistics(t),
 		"status-get": keatest.DerivedArguments(t, keatest.StatusGet,
@@ -60,11 +60,11 @@ func TestEveryScraperLogsToTheRoundsLogger(t *testing.T) {
 	promtest.CollectAll(newCollector(kea, logger, clocktest.Stopped))
 
 	// Assert
-	statistics := slices.Sorted(slices.Values(statstest.LoggedUnhandled(logs.String())))
+	statistics := slices.Sorted(slices.Values(statstest.LoggedUnhandled(records)))
 	if want := slices.Sorted(slices.Values(keatest.FutureStatistics)); !slices.Equal(statistics, want) {
 		t.Errorf("the statistics scraper logged %q to the round's logger, want %q", statistics, want)
 	}
-	if fields := statustest.LoggedUnhandled(logs.String()); !slices.Equal(fields, []string{"dhcp-state"}) {
+	if fields := statustest.LoggedUnhandled(records); !slices.Equal(fields, []string{"dhcp-state"}) {
 		t.Errorf("the status scraper logged %q to the round's logger, want dhcp-state", fields)
 	}
 }

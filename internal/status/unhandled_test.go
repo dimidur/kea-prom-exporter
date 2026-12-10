@@ -19,7 +19,7 @@ func TestAnUnhandledFieldIsCountedAndLoggedOnce(t *testing.T) {
 	// so drift after a Kea upgrade is alertable without flooding the log.
 
 	// Arrange
-	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
+	logger, records := logtest.CapturingLogger(slog.LevelDebug)
 	arguments := derived(t, func(arguments map[string]any) { arguments["dhcp-state"] = "x" })
 	collector := collectorLoggingTo(logger, arguments)
 
@@ -31,7 +31,7 @@ func TestAnUnhandledFieldIsCountedAndLoggedOnce(t *testing.T) {
 	if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
 		t.Errorf("unhandled_status_fields = %v after two scrapes, want 1", got)
 	}
-	logged := statustest.LoggedUnhandled(logs.String())
+	logged := statustest.LoggedUnhandled(records)
 	if want := []string{"dhcp-state"}; !slices.Equal(logged, want) {
 		t.Errorf("logged %q, want %q once", logged, want)
 	}

@@ -111,15 +111,24 @@ func runToExit(t *testing.T, fake *fakeProcess, args ...string) int {
 	return receive(t, startRun(t, fake, "kea-prom-exporter", args...), "run to exit")
 }
 
-// logRecord is a JSON log record's level, message and error.
-type logRecord struct{ Level, Msg, Err string }
+// logRecord is a JSON log record's level, message, and the attributes the
+// process's own records carry.
+type logRecord struct {
+	Level, Msg, Err, Addr string
+	Grace                 time.Duration
+}
+
+// hasRecord reports whether any of records is at level with message msg.
+func hasRecord(records []logRecord, level, msg string) bool {
+	return slices.ContainsFunc(records, func(record logRecord) bool { return record.Level == level && record.Msg == msg })
+}
 
 // jsonLogRecords decodes each line of stderr as a JSON log record, failing
-// the test on a line that is not one.
+// the test on a line that is not one. Empty stderr holds no records.
 func jsonLogRecords(t *testing.T, stderr string) []logRecord {
 	t.Helper()
 	var records []logRecord
-	for _, line := range strings.Split(strings.TrimSpace(stderr), "\n") {
+	for line := range strings.Lines(stderr) {
 		var record logRecord
 		if err := json.Unmarshal([]byte(line), &record); err != nil {
 			t.Fatalf("log line %q is not JSON: %v", line, err)
@@ -191,12 +200,15 @@ func TestRunServesUntilASignalAndExitsCleanly(t *testing.T) {
 	// Arrange
 	fake := newFakeProcess(nil, nil)
 	fake.deliverSignal()
-	wantLogged := []string{"msg=listening addr=127.0.0.1:9547", `msg="shutting down" grace=7s`}
+	wantLogged := []logRecord{
+		{Level: "INFO", Msg: "listening", Addr: "127.0.0.1:9547"},
+		{Level: "INFO", Msg: "shutting down", Grace: 7 * time.Second},
+	}
 	wantListened := []string{"tcp :9999"}
 	wantSignals := []os.Signal{os.Interrupt, syscall.SIGTERM}
 
 	// Act
-	code := runToExit(t, fake, "--listen=:9999", "--kea-timeout=3s")
+	code := runToExit(t, fake, "--listen=:9999", "--kea-timeout=3s", "--log-format=json")
 
 	// Assert
 	fake.assertExited(t, code, exitOK)
@@ -206,14 +218,12 @@ func TestRunServesUntilASignalAndExitsCleanly(t *testing.T) {
 	if !slices.Equal(fake.signals, wantSignals) {
 		t.Errorf("shutdown signals = %v, want SIGINT and SIGTERM", fake.signals)
 	}
-	if fake.releases == 0 || strings.Contains(fake.logAtRelease, "shutting down") {
+	if fake.releases == 0 || hasRecord(jsonLogRecords(t, fake.logAtRelease), "INFO", "shutting down") {
 		t.Errorf("signal handling released %d times, first with stderr %q; want it released before shutting down",
 			fake.releases, fake.logAtRelease)
 	}
-	for _, line := range wantLogged {
-		if !strings.Contains(fake.stderr.String(), line) {
-			t.Errorf("stderr = %q, want %s", fake.stderr.String(), line)
-		}
+	if logged := jsonLogRecords(t, fake.stderr.String()); !slices.Equal(logged, wantLogged) {
+		t.Errorf("logged %+v, want %+v", logged, wantLogged)
 	}
 	if fake.stdout.Len() != 0 {
 		t.Errorf("stdout = %q, want nothing; logs belong on stderr", fake.stdout.String())
@@ -237,8 +247,7 @@ func TestRunServesMetricsFromTheConfiguredKea(t *testing.T) {
 		fmt.Sprintf("kea_scrape_duration_seconds %d", len(round)),
 		runtimeProbeSample,
 	}
-	wantLogged := []string{`level=ERROR msg="control command failed"`, "kea.test:8001", keatest.ErrNoKea.Error()}
-	exited := startRun(t, fake, "kea-prom-exporter", "--kea-url=http://kea.test:8001/")
+	exited := startRun(t, fake, "kea-prom-exporter", "--kea-url=http://kea.test:8001/", "--log-format=json")
 
 	// Act
 	body := scrapeMetrics(t, fake.listener.dial(t))
@@ -254,10 +263,12 @@ func TestRunServesMetricsFromTheConfiguredKea(t *testing.T) {
 			t.Errorf("/metrics = %q, want %s", body, want)
 		}
 	}
-	for _, want := range wantLogged {
-		if !strings.Contains(fake.stderr.String(), want) {
-			t.Errorf("stderr = %q, want %s from the configured Kea through the process's transport", fake.stderr.String(), want)
-		}
+	failed := func(record logRecord) bool {
+		return record.Level == "ERROR" && record.Msg == "control command failed" &&
+			strings.Contains(record.Err, "kea.test:8001") && strings.Contains(record.Err, keatest.ErrNoKea.Error())
+	}
+	if logged := jsonLogRecords(t, fake.stderr.String()); !slices.ContainsFunc(logged, failed) {
+		t.Errorf("logged %+v, want a failed command from the configured Kea through the process's transport", logged)
 	}
 }
 
@@ -515,6 +526,7 @@ func TestRunRefusesToStartWithoutWhatItNeeds(t *testing.T) {
 		adjust      func(*fakeProcess)
 		wantLog     string
 		wantCause   string
+		wantAddr    string
 		served      bool
 		tookSignals bool
 	}{
@@ -538,8 +550,9 @@ func TestRunRefusesToStartWithoutWhatItNeeds(t *testing.T) {
 					return nil, errors.New("bind: address already in use")
 				}
 			},
-			wantLog:     `could not listen" addr=:9999`,
+			wantLog:     "could not listen",
 			wantCause:   "address already in use",
+			wantAddr:    ":9999",
 			tookSignals: true,
 		},
 		{
@@ -562,18 +575,21 @@ func TestRunRefusesToStartWithoutWhatItNeeds(t *testing.T) {
 			}
 
 			// Act
-			code := runToExit(t, fake, testCase.args...)
+			code := runToExit(t, fake, slices.Concat(testCase.args, []string{"--log-format=json"})...)
 
 			// Assert
 			fake.assertExited(t, code, exitFailure)
-			if !strings.Contains(fake.stderr.String(), "level=ERROR msg=\""+testCase.wantLog) {
-				t.Errorf("stderr = %q, want an error saying %q", fake.stderr.String(), testCase.wantLog)
+			logged := jsonLogRecords(t, fake.stderr.String())
+			refusal := func(record logRecord) bool {
+				return record.Level == "ERROR" && record.Msg == testCase.wantLog &&
+					strings.Contains(record.Err, testCase.wantCause) && record.Addr == testCase.wantAddr
 			}
-			if !strings.Contains(fake.stderr.String(), testCase.wantCause) {
-				t.Errorf("stderr = %q, want the cause %q", fake.stderr.String(), testCase.wantCause)
+			if !slices.ContainsFunc(logged, refusal) {
+				t.Errorf("logged %+v, want an error saying %q with the cause %q and address %q",
+					logged, testCase.wantLog, testCase.wantCause, testCase.wantAddr)
 			}
-			if listening := strings.Contains(fake.stderr.String(), "msg=listening"); listening != testCase.served {
-				t.Errorf("listening line logged = %v, want %v; stderr = %q", listening, testCase.served, fake.stderr.String())
+			if listening := hasRecord(logged, "INFO", "listening"); listening != testCase.served {
+				t.Errorf("listening logged = %v, want %v; logged %+v", listening, testCase.served, logged)
 			}
 			if took := fake.signals != nil; took != testCase.tookSignals {
 				t.Errorf("signal handling taken = %v, want %v", took, testCase.tookSignals)
@@ -593,7 +609,7 @@ func TestTheMetricsServerServesOnTheListenerAndLogsToTheGivenLogger(t *testing.T
 	// /metrics.
 
 	// Arrange
-	logger, logs := logtest.CapturingLogger(slog.LevelError)
+	logger, records := logtest.CapturingLogger(slog.LevelError)
 	listener := newFakeListener()
 	settings := kea.Settings{Service: supportedService, Timeout: 3 * time.Second}
 	collector := newCollector(kea.NewClient(settings, keatest.StubTransport{Err: keatest.ErrNoKea}), logger, clocktest.Stopped)
@@ -617,7 +633,7 @@ func TestTheMetricsServerServesOnTheListenerAndLogsToTheGivenLogger(t *testing.T
 	if !strings.Contains(metrics, runtimeProbeSample) {
 		t.Errorf("/metrics = %q, want the runtime collectors' %s", metrics, runtimeProbeSample)
 	}
-	assertServerErrorLogged(t, logs)
+	assertServerErrorLogged(t, records)
 }
 
 func TestTheShutdownGraceCoversEveryCommandAtItsTimeout(t *testing.T) {

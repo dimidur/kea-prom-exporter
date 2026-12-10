@@ -20,7 +20,7 @@ func TestUnhandledStatisticsAreCountedAndLoggedOnce(t *testing.T) {
 
 	// Arrange: the supported Kea reports nothing unmapped, so the drift is the
 	// statistics a later release might add.
-	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
+	logger, records := logtest.CapturingLogger(slog.LevelDebug)
 	collector := collectorLoggingTo(logger, keatest.DriftedStatistics(t))
 	const scrapes = 3
 
@@ -35,7 +35,7 @@ func TestUnhandledStatisticsAreCountedAndLoggedOnce(t *testing.T) {
 	if counted != float64(len(keatest.FutureStatistics)) {
 		t.Errorf("kea_exporter_unhandled_statistics = %v, want %d, one per unknown key", counted, len(keatest.FutureStatistics))
 	}
-	logged := slices.Sorted(slices.Values(statstest.LoggedUnhandled(logs.String())))
+	logged := slices.Sorted(slices.Values(statstest.LoggedUnhandled(records)))
 	if want := slices.Sorted(slices.Values(keatest.FutureStatistics)); !slices.Equal(logged, want) {
 		t.Errorf("logged unhandled statistics %v over %d scrapes, want each of %v once", logged, scrapes, want)
 	}

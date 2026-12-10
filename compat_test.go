@@ -49,7 +49,7 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 	// reports.
 
 	// Arrange
-	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
+	logger, records := logtest.CapturingLogger(slog.LevelDebug)
 	collector := newCollector(kea.NewClient(compatSettings(t), http.DefaultTransport), logger, clocktest.Stopped)
 
 	// Act
@@ -78,7 +78,7 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 		if promtest.SumOf(families, "kea_up") != 1 {
 			t.Fatal("a control command failed, so Kea's statistics may not have been read; this property was not exercised")
 		}
-		unhandled := statstest.LoggedUnhandled(logs.String())
+		unhandled := statstest.LoggedUnhandled(records)
 		var unknown []string
 		for _, key := range unhandled {
 			if !slices.Contains(statstest.UnmappedStatistics, statstest.MaskIndexes(key)) {
@@ -103,7 +103,7 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 			t.Fatal("a control command failed, so Kea's status may not have been read; this property was not exercised")
 		}
 		if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 0 {
-			fields := statustest.LoggedUnhandled(logs.String())
+			fields := statustest.LoggedUnhandled(records)
 			t.Errorf("kea_exporter_unhandled_status_fields = %v; logged as unhandled: %v", got, fields)
 		}
 	})

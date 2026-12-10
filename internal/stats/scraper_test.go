@@ -225,7 +225,7 @@ func TestAMappedStatisticWithNoValueIsLeftOutNotUnhandled(t *testing.T) {
 			arguments := json.RawMessage(`{
 			  "subnet[1].assigned-addresses":` + testCase.samples + `,
 			  "subnet[1].total-addresses":[[256,"2026-08-02 20:04:57.754194"]]}`)
-			logger, logs := logtest.CapturingLogger(slog.LevelDebug)
+			logger, records := logtest.CapturingLogger(slog.LevelDebug)
 			collector := collectorLoggingTo(logger, arguments)
 			wantSeries := map[string]int{"kea_dhcp4_addresses_assigned": 0, "kea_dhcp4_addresses_capacity": 1}
 
@@ -241,8 +241,9 @@ func TestAMappedStatisticWithNoValueIsLeftOutNotUnhandled(t *testing.T) {
 			if got := promtest.SumOf(families, "kea_exporter_unhandled_statistics"); got != 0 {
 				t.Errorf("kea_exporter_unhandled_statistics = %v, want 0 for a mapped statistic with no value", got)
 			}
-			if !strings.Contains(logs.String(), `msg="statistic has no value; not exported this scrape" statistic=subnet[1].assigned-addresses`) {
-				t.Errorf("log = %q, want the missing value named at debug", logs.String())
+			if !records.Has(slog.LevelDebug, "statistic has no value; not exported this scrape",
+				slog.String("statistic", "subnet[1].assigned-addresses")) {
+				t.Errorf("logged %+v, want the missing value named at debug", records.All())
 			}
 		})
 	}
@@ -323,7 +324,7 @@ func TestOnlyAMappedStatisticHasItsValueRead(t *testing.T) {
 	  "subnet[1].total-addresses":[[121,"2026-08-02 20:04:57.754194"]],
 	  "subnet[1].assigned-addresses":[["text","2026-08-02 20:04:57.754194"]],
 	  "pkt4-received":[["text","2026-08-02 20:04:57.754194"]]}`)
-	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
+	logger, records := logtest.CapturingLogger(slog.LevelDebug)
 	collector := collectorLoggingTo(logger, arguments)
 	wantUnhandled := []string{"subnet[1].assigned-addresses"}
 
@@ -334,7 +335,7 @@ func TestOnlyAMappedStatisticHasItsValueRead(t *testing.T) {
 	if unhandled != float64(len(wantUnhandled)) {
 		t.Errorf("kea_exporter_unhandled_statistics = %v, want %d", unhandled, len(wantUnhandled))
 	}
-	if logged := statstest.LoggedUnhandled(logs.String()); !slices.Equal(logged, wantUnhandled) {
+	if logged := statstest.LoggedUnhandled(records); !slices.Equal(logged, wantUnhandled) {
 		t.Errorf("logged unhandled statistics %v, want %v", logged, wantUnhandled)
 	}
 }
@@ -390,7 +391,7 @@ func TestStatisticsNotExportedAreNotReportedAsUnmapped(t *testing.T) {
 	// else.
 
 	// Arrange
-	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
+	logger, records := logtest.CapturingLogger(slog.LevelDebug)
 	collector := collectorLoggingTo(logger, keatest.Arguments(t, keatest.StatisticGetAllWithFailures))
 	// The key set rather than the count: a count stays green when one key is
 	// reclassified and another appears. The capture has one subnet, so each
@@ -402,7 +403,7 @@ func TestStatisticsNotExportedAreNotReportedAsUnmapped(t *testing.T) {
 
 	// Assert
 	var got []string
-	for _, key := range statstest.LoggedUnhandled(logs.String()) {
+	for _, key := range statstest.LoggedUnhandled(records) {
 		got = append(got, statstest.MaskIndexes(key))
 	}
 	slices.Sort(got)

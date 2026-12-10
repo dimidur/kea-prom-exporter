@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -195,7 +194,7 @@ func TestPartialFailureIsVisible(t *testing.T) {
 	// When one command fails and the rest succeed, kea_up must be 0, since
 	// the alternative is reporting healthy while part of the metric set is
 	// missing. The per-command series and the log must blame the command that
-	// failed, not the one that worked, and the log line is an error, so
+	// failed, not the one that worked, and the log record is an error, so
 	// --log-level=error still shows it.
 	tests := []struct {
 		name             string
@@ -214,7 +213,7 @@ func TestPartialFailureIsVisible(t *testing.T) {
 			if testCase.failingIsFirst {
 				scrapers = []collect.Scraper{failing, working}
 			}
-			logger, logs := logtest.CapturingLogger(slog.LevelInfo)
+			logger, records := logtest.CapturingLogger(slog.LevelInfo)
 			collector := collect.New(&collecttest.Kea{}, scrapers, logger, clocktest.Stopped)
 
 			// Act
@@ -232,9 +231,11 @@ func TestPartialFailureIsVisible(t *testing.T) {
 			if errs[testCase.failing] != 1 || errs[testCase.working] != 0 || len(errs) != 2 {
 				t.Errorf("kea_scrape_errors_total = %v, want %s 1 and %s 0", errs, testCase.failing, testCase.working)
 			}
-			wantLine := `level=ERROR msg="control command failed" command=` + testCase.failing + ` err="` + errNoReply.Error() + `"`
-			if logged := logs.String(); !strings.Contains(logged, wantLine) || strings.Contains(logged, "command="+testCase.working) {
-				t.Errorf("log = %q, want %s, and nothing against %s", logged, wantLine, testCase.working)
+			kept := records.All()
+			if len(kept) != 1 || kept[0].Level != slog.LevelError || kept[0].Message != "control command failed" ||
+				kept[0].Attrs["command"].String() != testCase.failing || kept[0].Attrs["err"].String() != errNoReply.Error() {
+				t.Errorf("logged %+v, want one error blaming %s for %v, and nothing against %s",
+					kept, testCase.failing, errNoReply, testCase.working)
 			}
 		})
 	}

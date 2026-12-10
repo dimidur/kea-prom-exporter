@@ -3,7 +3,7 @@ package unhandled_test
 import (
 	"fmt"
 	"log/slog"
-	"strings"
+	"slices"
 	"sync"
 	"testing"
 
@@ -34,12 +34,13 @@ func metricValue(t *testing.T, metric prometheus.Metric) float64 {
 }
 
 func TestEachUnhandledKeyIsLoggedOnceAtDebug(t *testing.T) {
-	// A key costs one log line for the process lifetime, not one per scrape,
-	// and at debug: a newer Kea can report many keys this exporter does not
-	// read, and at info they would bury anything that matters on every start.
+	// A key costs one log record for the process lifetime, not one per
+	// scrape, and at debug: a newer Kea can report many keys this exporter
+	// does not read, and at info they would bury anything that matters on
+	// every start.
 
 	// Arrange
-	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
+	logger, records := logtest.CapturingLogger(slog.LevelDebug)
 	keys := keysLoggingTo(logger)
 
 	// Act
@@ -48,14 +49,11 @@ func TestEachUnhandledKeyIsLoggedOnceAtDebug(t *testing.T) {
 	}
 
 	// Assert
-	for _, key := range []string{"a", "b"} {
-		line := "level=DEBUG msg=\"unhandled test key\" key=" + key + "\n"
-		if lines := strings.Count(logs.String(), line); lines != 1 {
-			t.Errorf("%d debug lines naming %s, want 1:\n%s", lines, key, logs.String())
-		}
-	}
-	if lines := strings.Count(logs.String(), "\n"); lines != 2 {
-		t.Errorf("%d log lines for two keys, want 2:\n%s", lines, logs.String())
+	kept := records.All()
+	logged := records.Values("unhandled test key", "key")
+	allDebug := !slices.ContainsFunc(kept, func(record logtest.Record) bool { return record.Level != slog.LevelDebug })
+	if len(kept) != 2 || !allDebug || !slices.Equal(logged, []string{"a", "b"}) {
+		t.Errorf("logged %+v, want one debug record for a, then one for b", kept)
 	}
 }
 

@@ -85,7 +85,7 @@ func TestAMalformedPartOfTheServiceStateCostsOnlyItsSeries(t *testing.T) {
 	// names the key itself rather than all of dhcp-state.
 
 	// Arrange
-	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
+	logger, records := logtest.CapturingLogger(slog.LevelDebug)
 	collector := collectorLoggingTo(logger, derived(t, func(arguments map[string]any) {
 		objectAt(t, arguments, "dhcp-state")["disabled-by-user"] = "no"
 	}))
@@ -104,7 +104,7 @@ func TestAMalformedPartOfTheServiceStateCostsOnlyItsSeries(t *testing.T) {
 	if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
 		t.Errorf("unhandled_status_fields = %v, want 1", got)
 	}
-	logged := statustest.LoggedUnhandled(logs.String())
+	logged := statustest.LoggedUnhandled(records)
 	if want := []string{"dhcp-state.disabled-by-user"}; !slices.Equal(logged, want) {
 		t.Errorf("logged %q, want %q", logged, want)
 	}

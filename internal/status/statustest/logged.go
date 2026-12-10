@@ -4,7 +4,7 @@ package statustest
 
 // How the log names a status-get field the exporter could not read.
 //
-// One reason to change: the line logged for an unread field.
+// One reason to change: the record logged for an unread field.
 
 import "github.com/dimidur/kea-prom-exporter/internal/logtest"
 
@@ -12,8 +12,8 @@ import "github.com/dimidur/kea-prom-exporter/internal/logtest"
 // read, the first time it is seen.
 const unhandledMessage = "unhandled status field; extend the status-get reading to handle it"
 
-// LoggedUnhandled returns the field named on each line of logs that reports
-// one the exporter could not read, in the order logged.
-func LoggedUnhandled(logs string) []string {
-	return logtest.AttributeValues(logs, unhandledMessage, "field")
+// LoggedUnhandled returns the field named by each record that reports one
+// the exporter could not read, in the order logged.
+func LoggedUnhandled(records *logtest.Records) []string {
+	return records.Values(unhandledMessage, "field")
 }
