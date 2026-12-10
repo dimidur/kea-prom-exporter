@@ -1,4 +1,4 @@
-package ha
+package status
 
 import (
 	"encoding/json"
@@ -8,7 +8,7 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 )
 
-// Tests for identity.go: the labels that identify a relationship's series.
+// Tests for ha_identity.go: the labels that identify a relationship's series.
 
 func TestIdentityDerivesLabelsFromWhicheverNamesKeaGave(t *testing.T) {
 	// The capture-based tests only reach the arms of identity where Kea names
@@ -30,7 +30,7 @@ func TestIdentityDerivesLabelsFromWhicheverNamesKeaGave(t *testing.T) {
 		{"local sorts first", "alpha", "zulu", "alpha", "zulu"},
 		{"remote sorts first", "zulu", "alpha", "alpha", "alpha"},
 		// No remote block, as on a backup server (see partnerServer in
-		// payload.go): the local name is the only one.
+		// ha_payload.go): the local name is the only one.
 		{"remote block omitted", "solo", "-", "solo", "solo"},
 		// A remote block present but unnamed must behave like an omitted one.
 		// Falling through instead would yield min("solo", "") == "", which
@@ -129,7 +129,7 @@ kea_dhcp4_ha_partner_last_contact_seconds{peer="0",relationship="0"} 2`,
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			collector := collectorOf(json.RawMessage(testCase.status))
+			collector := haCollectorOf(json.RawMessage(testCase.status))
 
 			// Act: the whole set gathers, the StateSets' series included,
 			// which a duplicate series fails, whichever HA metric it is in...

@@ -1,50 +1,43 @@
-package stateset_test
+package status
 
 import (
 	"slices"
 	"testing"
 
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
-	"github.com/dimidur/kea-prom-exporter/internal/stateset"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// Tests for family.go: exporting a changing state as one series per state.
+// Tests for stateset.go: exporting a changing state as one series per state.
 
-// keyRecorder is a noter that records each key noted, in order.
-type keyRecorder []string
+// upDown is a StateSet of two known states.
+var upDown = newStateSet("test_state", "Test state.", "test.state", []string{"up", "down"})
 
-// Note records key.
-func (r *keyRecorder) Note(key string) { *r = append(*r, key) }
-
-// family is a StateSet of two known states.
-var family = stateset.NewFamily("test_state", "Test state.", "test.state", []string{"up", "down"})
-
-// collector is a prometheus.Collector that emits family once for current.
-// labelValues are the values of the family's own labels, those before
+// stateSetCollector is a prometheus.Collector that emits set once for
+// current. labelValues are the values of the set's own labels, those before
 // "state".
-type collector struct {
-	family      stateset.Family
+type stateSetCollector struct {
+	set         stateSet
 	current     string
 	notes       *keyRecorder
 	labelValues []string
 }
 
-// Describe sends the family.
-func (c collector) Describe(out chan<- *prometheus.Desc) { out <- c.family.Desc() }
+// Describe sends the set's family.
+func (c stateSetCollector) Describe(out chan<- *prometheus.Desc) { out <- c.set.descriptor() }
 
 // Collect emits current.
-func (c collector) Collect(out chan<- prometheus.Metric) {
-	c.family.Emit(out, c.current, c.notes, c.labelValues...)
+func (c stateSetCollector) Collect(out chan<- prometheus.Metric) {
+	c.set.emit(out, c.current, c.notes, c.labelValues...)
 }
 
-func TestTheLabelsOfAFamilyAreOnEverySeries(t *testing.T) {
+func TestTheLabelsOfAStateSetAreOnEverySeries(t *testing.T) {
 	// A state held per thing, such as per HA relationship, carries that
 	// thing's labels on every series, the unknown state's included, so each
 	// thing's states stay a set of their own.
 
 	// Arrange
-	peered := stateset.NewFamily("test_state", "Test state.", "test.state", []string{"up", "down"}, "peer")
+	peered := newStateSet("test_state", "Test state.", "test.state", []string{"up", "down"}, "peer")
 	notes := &keyRecorder{}
 	expected := `test_state{peer="a",state="down"} 0
 test_state{peer="a",state="draining"} 1
@@ -52,7 +45,7 @@ test_state{peer="a",state="up"} 0
 `
 
 	// Act
-	families := promtest.Gather(t, collector{family: peered, current: "draining", notes: notes, labelValues: []string{"a"}})
+	families := promtest.Gather(t, stateSetCollector{set: peered, current: "draining", notes: notes, labelValues: []string{"a"}})
 
 	// Assert
 	if got := promtest.Series(t, families, "test_state"); got != expected {
@@ -74,7 +67,7 @@ test_state{state="up"} 1
 `
 
 	// Act
-	families := promtest.Gather(t, collector{family: family, current: "up", notes: notes})
+	families := promtest.Gather(t, stateSetCollector{set: upDown, current: "up", notes: notes})
 
 	// Assert
 	if got := promtest.Series(t, families, "test_state"); got != expected {
@@ -98,7 +91,7 @@ test_state{state="up"} 0
 `
 
 	// Act
-	families := promtest.Gather(t, collector{family: family, current: "draining", notes: notes})
+	families := promtest.Gather(t, stateSetCollector{set: upDown, current: "draining", notes: notes})
 
 	// Assert
 	if got := promtest.Series(t, families, "test_state"); got != expected {
@@ -117,7 +110,7 @@ func TestAnEmptyStateSendsNothing(t *testing.T) {
 	notes := &keyRecorder{}
 
 	// Act
-	metrics := promtest.CollectAll(collector{family: family, current: "", notes: notes})
+	metrics := promtest.CollectAll(stateSetCollector{set: upDown, current: "", notes: notes})
 
 	// Assert
 	if len(metrics) != 0 || len(*notes) != 0 {
@@ -125,18 +118,18 @@ func TestAnEmptyStateSendsNothing(t *testing.T) {
 	}
 }
 
-func TestAFamilyKeepsTheStatesItWasMadeWith(t *testing.T) {
-	// The known states are part of the family's description, so a caller
-	// reusing its slice afterwards must not change what the family exports.
+func TestAStateSetKeepsTheStatesItWasMadeWith(t *testing.T) {
+	// The known states are part of the set's description, so a caller
+	// reusing its slice afterwards must not change what the set exports.
 
 	// Arrange
 	states := []string{"up", "down"}
-	kept := stateset.NewFamily("test_state", "Test state.", "test.state", states)
+	kept := newStateSet("test_state", "Test state.", "test.state", states)
 	states[0] = "changed"
 	notes := &keyRecorder{}
 
 	// Act
-	metrics := promtest.CollectAll(collector{family: kept, current: "up", notes: notes})
+	metrics := promtest.CollectAll(stateSetCollector{set: kept, current: "up", notes: notes})
 
 	// Assert
 	if len(metrics) != 2 || len(*notes) != 0 {
@@ -144,16 +137,15 @@ func TestAFamilyKeepsTheStatesItWasMadeWith(t *testing.T) {
 	}
 }
 
-func TestAFamilyKeepsTheLabelNamesItWasMadeWith(t *testing.T) {
-	// The label names are part of the family's description too. A slice
-	// with room to spare would otherwise share its array with the family's,
-	// so a caller appending to it afterwards would rename the family's
-	// labels.
+func TestAStateSetKeepsTheLabelNamesItWasMadeWith(t *testing.T) {
+	// The label names are part of the set's description too. A slice with
+	// room to spare would otherwise share its array with the set's, so a
+	// caller appending to it afterwards would rename the set's labels.
 
 	// Arrange
 	labelNames := make([]string, 1, 2)
 	labelNames[0] = "peer"
-	kept := stateset.NewFamily("test_state", "Test state.", "test.state", []string{"up", "down"}, labelNames...)
+	kept := newStateSet("test_state", "Test state.", "test.state", []string{"up", "down"}, labelNames...)
 	_ = append(labelNames, "zone")
 	notes := &keyRecorder{}
 	expected := `test_state{peer="a",state="down"} 0
@@ -161,7 +153,7 @@ test_state{peer="a",state="up"} 1
 `
 
 	// Act
-	families := promtest.Gather(t, collector{family: kept, current: "up", notes: notes, labelValues: []string{"a"}})
+	families := promtest.Gather(t, stateSetCollector{set: kept, current: "up", notes: notes, labelValues: []string{"a"}})
 
 	// Assert
 	if got := promtest.Series(t, families, "test_state"); got != expected {

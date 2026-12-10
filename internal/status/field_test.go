@@ -1,21 +1,13 @@
-package field_test
+package status
 
 import (
 	"encoding/json"
 	"slices"
 	"testing"
-
-	"github.com/dimidur/kea-prom-exporter/internal/field"
 )
 
-// Tests for read.go: reading one field of Kea's reply that may be missing or
+// Tests for field.go: reading one field of Kea's reply that may be missing or
 // malformed.
-
-// keyRecorder is a noter that records each key noted, in order.
-type keyRecorder []string
-
-// Note records key.
-func (r *keyRecorder) Note(key string) { *r = append(*r, key) }
 
 func TestAFieldIsReadOnlyWhenPresentAndOnlyMalformedIsNoted(t *testing.T) {
 	// Missing and null are how Kea leaves a value out, so neither is read
@@ -40,7 +32,7 @@ func TestAFieldIsReadOnlyWhenPresentAndOnlyMalformedIsNoted(t *testing.T) {
 			var notes keyRecorder
 
 			// Act
-			value, read := field.Read[float64](testCase.raw, "uptime", &notes)
+			value, read := readField[float64](testCase.raw, "uptime", &notes)
 
 			// Assert
 			if value != testCase.wantValue || read != testCase.wantRead {

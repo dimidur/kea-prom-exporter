@@ -32,27 +32,6 @@
     "internal/control/controltest/command.go": {
       "statements": 95
     },
-    "internal/field/read.go": {
-      "statements": 95
-    },
-    "internal/ha/emit.go": {
-      "statements": 95
-    },
-    "internal/ha/ha.go": {
-      "statements": 95
-    },
-    "internal/ha/identity.go": {
-      "statements": 95
-    },
-    "internal/ha/metrics.go": {
-      "statements": 95
-    },
-    "internal/ha/payload.go": {
-      "statements": 95
-    },
-    "internal/ha/scopes.go": {
-      "statements": 95
-    },
     "internal/kea/client.go": {
       "statements": 95
     },
@@ -86,9 +65,6 @@
     "internal/promtest/read.go": {
       "statements": 95
     },
-    "internal/stateset/family.go": {
-      "statements": 95
-    },
     "internal/stats/classify.go": {
       "statements": 95
     },
@@ -119,6 +95,27 @@
     "internal/status/boolean.go": {
       "statements": 95
     },
+    "internal/status/field.go": {
+      "statements": 95
+    },
+    "internal/status/ha.go": {
+      "statements": 95
+    },
+    "internal/status/ha_emit.go": {
+      "statements": 95
+    },
+    "internal/status/ha_identity.go": {
+      "statements": 95
+    },
+    "internal/status/ha_metrics.go": {
+      "statements": 95
+    },
+    "internal/status/ha_payload.go": {
+      "statements": 95
+    },
+    "internal/status/ha_scopes.go": {
+      "statements": 95
+    },
     "internal/status/metrics.go": {
       "statements": 95
     },
@@ -132,6 +129,9 @@
       "statements": 95
     },
     "internal/status/sockets.go": {
+      "statements": 95
+    },
+    "internal/status/stateset.go": {
       "statements": 95
     },
     "internal/status/statustest/logged.go": {

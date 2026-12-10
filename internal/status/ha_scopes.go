@@ -1,4 +1,4 @@
-package ha
+package status
 
 // Which scopes a relationship's scope series cover.
 //

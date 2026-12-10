@@ -1,9 +1,7 @@
-// Package ha is what the exporter exports from Kea's HA hook: whether it is
-// loaded, and each HA relationship as this peer sees it, its partner
-// included.
-package ha
+package status
 
-// The HA metric families.
+// The HA metric families: whether Kea's HA hook is loaded, and each HA
+// relationship as this peer sees it, its partner included.
 //
 // One reason to change: what the exporter calls the HA metrics, or how it
 // describes them.
@@ -11,13 +9,7 @@ package ha
 // Why the labels are derived the way they are is in
 // docs/explanation/metrics.md, under "HA relationship labels".
 
-import (
-	"github.com/dimidur/kea-prom-exporter/internal/stateset"
-	"github.com/prometheus/client_golang/prometheus"
-)
-
-// namespace prefixes the metric families that describe Kea's DHCPv4 service.
-const namespace = "kea_dhcp4"
+import "github.com/prometheus/client_golang/prometheus"
 
 // The values of scope_served's server label: this peer, or its partner.
 const (
@@ -34,18 +26,18 @@ func relationshipLabels(labelNames ...string) []string {
 }
 
 var (
-	// enabled describes the daemon, not any one relationship: it answers "is
-	// the HA hook loaded", which is still meaningful when there are no
+	// haEnabled describes the daemon, not any one relationship: it answers
+	// "is the HA hook loaded", which is still meaningful when there are no
 	// relationships to name. It is deliberately the only unlabelled HA
 	// metric.
-	enabled = prometheus.NewDesc(namespace+"_ha_enabled",
+	haEnabled = prometheus.NewDesc(namespace+"_ha_enabled",
 		"1 when Kea reports an HA relationship, 0 when the HA hook is not loaded.", nil, nil)
-	localState = stateset.NewFamily(namespace+"_ha_local_state",
+	localState = newStateSet(namespace+"_ha_local_state",
 		"HA state of this peer: 1 for the current state, 0 for the others. Absent while Kea reports an empty state, one it cannot name.",
-		localStateField, knownStates, relationshipLabels()...)
-	partnerState = stateset.NewFamily(namespace+"_ha_partner_state",
+		localStateField, knownHAStates, relationshipLabels()...)
+	partnerState = newStateSet(namespace+"_ha_partner_state",
 		"HA state of the partner as this peer last recorded it: 1 for the current state, 0 for the others. Absent until Kea has a state for the partner, because it reports an empty state until then.",
-		partnerStateField, knownStates, relationshipLabels()...)
+		partnerStateField, knownHAStates, relationshipLabels()...)
 	relationshipInfo = prometheus.NewDesc(namespace+"_ha_relationship_info",
 		"An HA relationship as this peer sees it: its mode, this peer's role and the partner's, empty without a partner (info-metric; value always 1).",
 		relationshipLabels("mode", "role", "partner_role"), nil)
@@ -76,10 +68,17 @@ var (
 		relationshipLabels("server", "scope"), nil)
 )
 
-// families is every HA metric family, in a fixed order.
-var families = []*prometheus.Desc{
-	enabled, localState.Desc(), partnerState.Desc(), relationshipInfo,
+// haFamilies is every HA metric family, in a fixed order.
+var haFamilies = []*prometheus.Desc{
+	haEnabled, localState.descriptor(), partnerState.descriptor(), relationshipInfo,
 	partnerLastContact, partnerInTouch, communicationInterrupted,
 	partnerClockSkew, partnerUnackedClients, partnerUnackedClientsLeft,
 	partnerConnectingClients, partnerAnalyzedPackets, scopeServed,
+}
+
+// describeHA sends every HA metric family.
+func describeHA(out chan<- *prometheus.Desc) {
+	for _, family := range haFamilies {
+		out <- family
+	}
 }

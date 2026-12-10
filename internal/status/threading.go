@@ -9,7 +9,6 @@ package status
 import (
 	"encoding/json"
 
-	"github.com/dimidur/kea-prom-exporter/internal/field"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -37,7 +36,7 @@ var queueWindows = []string{"10", "100", "1000"}
 // last three only while multi-threaded, so a single-threaded daemon has them
 // absent rather than 0. Each field is read on its own.
 func emitThreading(out chan<- prometheus.Metric, arguments map[string]json.RawMessage, unhandled noter) {
-	if enabled, ok := field.Read[bool](arguments[multiThreadingField], multiThreadingField, unhandled); ok {
+	if enabled, ok := readField[bool](arguments[multiThreadingField], multiThreadingField, unhandled); ok {
 		out <- prometheus.MustNewConstMetric(multiThreadingEnabled, prometheus.GaugeValue, boolToFloat64(enabled))
 	}
 	for _, size := range threadingSizes {
@@ -51,7 +50,7 @@ func emitThreading(out chan<- prometheus.Metric, arguments map[string]json.RawMe
 // the windows, so it sends nothing and is noted. A null average is one left
 // out, as a null field is, so its window sends nothing rather than a 0.
 func emitQueueAverages(out chan<- prometheus.Metric, raw json.RawMessage, unhandled noter) {
-	averages, ok := field.Read[[]*float64](raw, queueStatsField, unhandled)
+	averages, ok := readField[[]*float64](raw, queueStatsField, unhandled)
 	if !ok {
 		return
 	}

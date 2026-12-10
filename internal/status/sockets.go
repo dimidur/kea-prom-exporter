@@ -8,7 +8,6 @@ package status
 import (
 	"encoding/json"
 
-	"github.com/dimidur/kea-prom-exporter/internal/field"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -31,16 +30,16 @@ var knownSocketStates = []string{"ready", "retrying", "failed"}
 // their text, which is free-form and stays in Kea's log
 // (docs/explanation/metrics.md, "Socket and service health").
 func emitSockets(out chan<- prometheus.Metric, arguments map[string]json.RawMessage, unhandled noter) {
-	sockets, ok := field.Read[map[string]json.RawMessage](arguments[socketsField], socketsField, unhandled)
+	sockets, ok := readField[map[string]json.RawMessage](arguments[socketsField], socketsField, unhandled)
 	if !ok {
 		return
 	}
-	if status, ok := field.Read[string](sockets[socketsStatusKey], path(socketsField, socketsStatusKey), unhandled); ok {
-		socketsState.Emit(out, status, unhandled)
+	if status, ok := readField[string](sockets[socketsStatusKey], path(socketsField, socketsStatusKey), unhandled); ok {
+		socketsState.emit(out, status, unhandled)
 	}
 	var listed []string
 	if errorsField := sockets[socketsErrorsKey]; len(errorsField) > 0 {
-		// Unlike field.Read, null decodes here, to no errors.
+		// Unlike readField, null decodes here, to no errors.
 		if err := json.Unmarshal(errorsField, &listed); err != nil {
 			unhandled.Note(path(socketsField, socketsErrorsKey))
 			return

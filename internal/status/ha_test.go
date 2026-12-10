@@ -1,4 +1,4 @@
-package ha
+package status
 
 import (
 	"encoding/json"
@@ -9,10 +9,9 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 )
 
-// Tests for ha.go: the HA families, and the metrics the HA list of a
-// status-get reply yields.
+// Tests for ha.go: the metrics the HA list of a status-get reply yields.
 //
-// The hand-written payloads in this package's tests follow the constraints in
+// The hand-written payloads in the HA tests follow the constraints in
 // CONTRIBUTING.md, under "Tests without a Kea instance", except those marked
 // as defending against input Kea never sends.
 
@@ -22,17 +21,17 @@ func TestAnHAListThatDoesNotDecodeIsAnErrorAndNoMetric(t *testing.T) {
 	// scrape off as a server without the hook.
 
 	// Arrange
-	collector := collectorOf(json.RawMessage(`{"high-availability":"not-an-array"}`))
+	collector := haCollectorOf(json.RawMessage(`{"high-availability":"not-an-array"}`))
 
 	// Act
 	metrics := promtest.CollectAll(collector)
 
 	// Assert
-	if collector.Err == nil || !strings.Contains(collector.Err.Error(), "high-availability") {
-		t.Errorf("Emit error = %v, want the decode failure, naming the list", collector.Err)
+	if collector.err == nil || !strings.Contains(collector.err.Error(), "high-availability") {
+		t.Errorf("emitHA error = %v, want the decode failure, naming the list", collector.err)
 	}
 	if len(metrics) != 0 {
-		t.Errorf("Emit sent %d metrics for a list it could not read, want none", len(metrics))
+		t.Errorf("emitHA sent %d metrics for a list it could not read, want none", len(metrics))
 	}
 }
 
@@ -54,7 +53,7 @@ func TestHAHookAbsentIsDistinguishableFromScrapeFailure(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			collector := collectorOf(testCase.arguments)
+			collector := haCollectorOf(testCase.arguments)
 			expected := "kea_dhcp4_ha_enabled 0\n"
 
 			// Act
@@ -64,8 +63,8 @@ func TestHAHookAbsentIsDistinguishableFromScrapeFailure(t *testing.T) {
 			if got := promtest.Series(t, families, "kea_dhcp4_ha_enabled"); got != expected {
 				t.Errorf("ha_enabled:\n%s\nwant:\n%s", got, expected)
 			}
-			if collector.Err != nil {
-				t.Errorf("Emit error = %v with the HA hook absent, want none", collector.Err)
+			if collector.err != nil {
+				t.Errorf("emitHA error = %v with the HA hook absent, want none", collector.err)
 			}
 		})
 	}
@@ -76,7 +75,7 @@ func TestAPrimaryInTouchWithItsStandbyIsExportedAsReported(t *testing.T) {
 	// hot-standby pair, in touch with its standby.
 
 	// Arrange
-	collector := collectorOf(keatest.Arguments(t, keatest.StatusGet))
+	collector := haCollectorOf(keatest.Arguments(t, keatest.StatusGet))
 	expected := `kea_dhcp4_ha_communication_interrupted{peer="kea-standby",relationship="kea-primary"} 0
 kea_dhcp4_ha_enabled 1
 kea_dhcp4_ha_partner_in_touch{peer="kea-standby",relationship="kea-primary"} 1
@@ -94,8 +93,8 @@ kea_dhcp4_ha_relationship_info{mode="hot-standby",partner_role="standby",peer="k
 		"kea_dhcp4_ha_partner_last_contact_seconds"); got != expected {
 		t.Errorf("HA series:\n%s\nwant:\n%s", got, expected)
 	}
-	if collector.Err != nil {
-		t.Errorf("reading the healthy capture failed: %v", collector.Err)
+	if collector.err != nil {
+		t.Errorf("reading the healthy capture failed: %v", collector.err)
 	}
 }
 
@@ -107,7 +106,7 @@ func TestAPartnerInTouchAtAgeZeroIsExported(t *testing.T) {
 	// age-0-but-in-touch case is exactly what the in-touch gate was built for.
 
 	// Arrange
-	collector := collectorOf(keatest.Arguments(t, keatest.StatusGetStandby))
+	collector := haCollectorOf(keatest.Arguments(t, keatest.StatusGetStandby))
 	expected := `kea_dhcp4_ha_enabled 1
 kea_dhcp4_ha_partner_in_touch{peer="kea-primary",relationship="kea-primary"} 1
 kea_dhcp4_ha_partner_last_contact_seconds{peer="kea-primary",relationship="kea-primary"} 0

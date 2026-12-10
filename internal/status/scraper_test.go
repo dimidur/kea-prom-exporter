@@ -70,8 +70,8 @@ func TestTheClockIsReadOnceAfterTheReplyArrives(t *testing.T) {
 }
 
 func TestTheScraperSendsStatusGetAndReportsItsHAList(t *testing.T) {
-	// One status-get per scrape, whose HA list reaches the HA package: the
-	// primary capture reports one relationship.
+	// One status-get per scrape, whose HA list is read too: the primary
+	// capture reports one relationship.
 
 	// Arrange
 	collector := collectorOf(capture(t))
@@ -184,7 +184,7 @@ func TestUnhandledStatusFieldsIsZeroOnTheCaptures(t *testing.T) {
 }
 
 func TestAnHAStateTheExporterDoesNotKnowIsCountedWithTheFields(t *testing.T) {
-	// The HA package notes a state it does not know to the scraper's count,
+	// An HA state the exporter does not know is noted to the scraper's count,
 	// so one alert on the count covers the whole of status-get.
 
 	// Arrange
@@ -208,7 +208,7 @@ func TestAnHAStateTheExporterDoesNotKnowIsCountedWithTheFields(t *testing.T) {
 }
 
 func TestAMalformedPartnerCountIsCountedWithTheFields(t *testing.T) {
-	// A partner count the HA package cannot read costs only its own metric:
+	// A partner count that cannot be read costs only its own metric:
 	// the scrape does not fail, and the field is counted and logged with the
 	// fields that cannot be read.
 

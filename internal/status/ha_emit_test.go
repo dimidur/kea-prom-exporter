@@ -1,4 +1,4 @@
-package ha
+package status
 
 import (
 	"encoding/json"
@@ -12,12 +12,12 @@ import (
 	dto "github.com/prometheus/client_model/go"
 )
 
-// Tests for emit.go: which HA metrics a status payload yields, and when.
+// Tests for ha_emit.go: which HA metrics a status payload yields, and when.
 
 // onlyState is the set of every known HA state at 0 but current, at 1.
 func onlyState(current string) map[string]float64 {
 	set := map[string]float64{}
-	for _, state := range knownStates {
+	for _, state := range knownHAStates {
 		set[state] = 0
 	}
 	set[current] = 1
@@ -78,7 +78,7 @@ func TestEveryHARelationshipIsExported(t *testing.T) {
 	// one is exported, told apart by its labels.
 
 	// Arrange
-	collector := collectorOf(json.RawMessage(hub))
+	collector := haCollectorOf(json.RawMessage(hub))
 	expected := `kea_dhcp4_ha_communication_interrupted{peer="server1",relationship="server1"} 0
 kea_dhcp4_ha_communication_interrupted{peer="server3",relationship="server3"} 1
 kea_dhcp4_ha_partner_last_contact_seconds{peer="server1",relationship="server1"} 2
@@ -100,7 +100,7 @@ func TestEachRelationshipHasAStateSetOfItsOwn(t *testing.T) {
 	// relationship's state never reads as another's.
 
 	// Arrange
-	collector := collectorOf(json.RawMessage(hub))
+	collector := haCollectorOf(json.RawMessage(hub))
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -115,7 +115,7 @@ func TestEachRelationshipHasAStateSetOfItsOwn(t *testing.T) {
 			current[labels["relationship"]] = labels["state"]
 		}
 	}
-	if want := map[string]int{"server1": len(knownStates), "server3": len(knownStates)}; !maps.Equal(sizes, want) {
+	if want := map[string]int{"server1": len(knownHAStates), "server3": len(knownHAStates)}; !maps.Equal(sizes, want) {
 		t.Errorf("local_state series by relationship = %v, want %v", sizes, want)
 	}
 	if want := map[string]string{"server1": "hot-standby", "server3": "partner-down"}; !maps.Equal(current, want) {
@@ -141,7 +141,7 @@ func TestRelationshipLabelIsIdenticalFromBothPeers(t *testing.T) {
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			collector := collectorOf(keatest.Arguments(t, testCase.status))
+			collector := haCollectorOf(keatest.Arguments(t, testCase.status))
 
 			// The relationship label is the same string in both subtests;
 			// only peer flips. That is the property being pinned.
@@ -166,7 +166,7 @@ func TestHAStatesAreStateSets(t *testing.T) {
 	// and peer differ, so labels swapped between them show.
 
 	// Arrange
-	collector := collectorOf(keatest.Arguments(t, keatest.StatusGet))
+	collector := haCollectorOf(keatest.Arguments(t, keatest.StatusGet))
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -182,8 +182,8 @@ func TestHAStatesAreStateSets(t *testing.T) {
 			}
 		}
 	}
-	if len(collector.Notes) != 0 {
-		t.Errorf("noted %q for known states, want nothing", collector.Notes)
+	if len(collector.notes) != 0 {
+		t.Errorf("noted %q for known states, want nothing", collector.notes)
 	}
 }
 
@@ -200,7 +200,7 @@ func TestEveryStateKeaNamesIsAKnownState(t *testing.T) {
 	for _, state := range keaStates {
 		t.Run(state, func(t *testing.T) {
 			// Arrange
-			collector := collectorOf(fieldEdited(t, "local", "state", state))
+			collector := haCollectorOf(fieldEdited(t, "local", "state", state))
 
 			// Act
 			families := promtest.Gather(t, collector)
@@ -212,8 +212,8 @@ func TestEveryStateKeaNamesIsAKnownState(t *testing.T) {
 			if got := promtest.ValuesByLabel(families, "kea_dhcp4_ha_local_state", "state")[state]; got != 1 {
 				t.Errorf("local_state{state=%q} = %v, want 1", state, got)
 			}
-			if len(collector.Notes) != 0 {
-				t.Errorf("noted %q for a state Kea names, want nothing", collector.Notes)
+			if len(collector.notes) != 0 {
+				t.Errorf("noted %q for a state Kea names, want nothing", collector.notes)
 			}
 		})
 	}
@@ -232,7 +232,7 @@ func TestAnUnknownHAStateIsAnExtraSeries(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.half, func(t *testing.T) {
 			// Arrange
-			collector := collectorOf(fieldEdited(t, testCase.half, testCase.key, "future-state"))
+			collector := haCollectorOf(fieldEdited(t, testCase.half, testCase.key, "future-state"))
 
 			// Act
 			families := promtest.Gather(t, collector)
@@ -241,8 +241,8 @@ func TestAnUnknownHAStateIsAnExtraSeries(t *testing.T) {
 			if got := promtest.ValuesByLabel(families, testCase.family, "state"); !maps.Equal(got, onlyState("future-state")) {
 				t.Errorf("%s = %v, want the known states at 0 and future-state at 1", testCase.family, got)
 			}
-			if want := (keyRecorder{testCase.noted}); !slices.Equal(collector.Notes, want) {
-				t.Errorf("noted %q, want %q", collector.Notes, want)
+			if want := (keyRecorder{testCase.noted}); !slices.Equal(collector.notes, want) {
+				t.Errorf("noted %q, want %q", collector.notes, want)
 			}
 		})
 	}
@@ -254,7 +254,7 @@ func TestAnEmptyLocalStateKeepsTheRelationshipInfo(t *testing.T) {
 	// states, but the relationship itself is still there to see.
 
 	// Arrange
-	collector := collectorOf(fieldEdited(t, "local", "state", ""))
+	collector := haCollectorOf(fieldEdited(t, "local", "state", ""))
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -286,7 +286,7 @@ func TestRoleAndModeAreInTheRelationshipInfo(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			collector := collectorOf(testCase.status)
+			collector := haCollectorOf(testCase.status)
 
 			// Act
 			families := promtest.Gather(t, collector)
@@ -306,7 +306,7 @@ func TestPartnerStateIsOmittedWhenKeaReportsItEmpty(t *testing.T) {
 	// known states, so the family is withheld instead.
 
 	// Arrange
-	collector := collectorOf(json.RawMessage(beforeFirstHeartbeat))
+	collector := haCollectorOf(json.RawMessage(beforeFirstHeartbeat))
 
 	// Act
 	got := testutil.CollectAndCount(collector, "kea_dhcp4_ha_partner_state")
@@ -327,7 +327,7 @@ func TestUnavailablePartnerStateIsStillExported(t *testing.T) {
 
 	// Arrange: the partner-down capture, of the situation that produces this
 	// state.
-	collector := collectorOf(keatest.Arguments(t, keatest.StatusGetPartnerDown))
+	collector := haCollectorOf(keatest.Arguments(t, keatest.StatusGetPartnerDown))
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -340,14 +340,14 @@ func TestUnavailablePartnerStateIsStillExported(t *testing.T) {
 
 func TestBackupServerHasNoPartnerMetrics(t *testing.T) {
 	// Kea omits the remote half in passive-backup mode and on a backup server
-	// (see partnerServer in payload.go). Decoding it into a value struct would
-	// make that indistinguishable from a partner reporting zeroes, so the
-	// exporter would claim communication is fine with a partner that does not
-	// exist.
+	// (see partnerServer in ha_payload.go). Decoding it into a value struct
+	// would make that indistinguishable from a partner reporting zeroes, so
+	// the exporter would claim communication is fine with a partner that does
+	// not exist.
 	// Local state is still exported, labelled with the only name Kea gave.
 
 	// Arrange
-	collector := collectorOf(json.RawMessage(backupServer))
+	collector := haCollectorOf(json.RawMessage(backupServer))
 	partnerMetrics := append([]string{
 		"kea_dhcp4_ha_partner_in_touch",
 		"kea_dhcp4_ha_partner_state",
@@ -396,7 +396,7 @@ func TestABackupHasNoScopeSeries(t *testing.T) {
 	// serves none, so neither half has a scope to report.
 
 	// Arrange
-	collector := collectorOf(json.RawMessage(backupServer))
+	collector := haCollectorOf(json.RawMessage(backupServer))
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -421,7 +421,7 @@ func TestPartnerDownIsReported(t *testing.T) {
 	// least as many analyzed packets, and none left.
 
 	// Arrange
-	collector := collectorOf(keatest.Arguments(t, keatest.StatusGetPartnerDown))
+	collector := haCollectorOf(keatest.Arguments(t, keatest.StatusGetPartnerDown))
 	partner := map[string]float64{"kea-primary": 1}
 	age := map[string]float64{"kea-primary": 73}
 
@@ -440,8 +440,8 @@ func TestPartnerDownIsReported(t *testing.T) {
 	}
 	// Losing the partner is not a failed reading: the exporter is fine and the
 	// HA metrics are precisely how whoever runs it learns the pair is degraded.
-	if collector.Err != nil {
-		t.Errorf("Emit error = %v with the partner down, want none", collector.Err)
+	if collector.err != nil {
+		t.Errorf("emitHA error = %v with the partner down, want none", collector.err)
 	}
 }
 
@@ -451,7 +451,7 @@ func TestPartnerAgeIsAbsentUntilInTouch(t *testing.T) {
 	// state").
 
 	// Arrange
-	collector := collectorOf(json.RawMessage(beforeFirstHeartbeat))
+	collector := haCollectorOf(json.RawMessage(beforeFirstHeartbeat))
 	expected := `kea_dhcp4_ha_partner_in_touch{peer="b",relationship="a"} 0` + "\n"
 
 	// Act
@@ -510,7 +510,7 @@ func TestPartnerNumbersAreReported(t *testing.T) {
 	// rather than a gap.
 
 	// Arrange
-	collector := collectorOf(keatest.Arguments(t, keatest.StatusGet))
+	collector := haCollectorOf(keatest.Arguments(t, keatest.StatusGet))
 	zero := map[string]float64{"kea-standby": 0}
 
 	// Act
@@ -531,7 +531,7 @@ func TestPartnerDownReportsItsFailureDetectionCounts(t *testing.T) {
 	// counted as a field the exporter cannot read.
 
 	// Arrange
-	collector := collectorOf(keatest.Arguments(t, keatest.StatusGetPartnerDown))
+	collector := haCollectorOf(keatest.Arguments(t, keatest.StatusGetPartnerDown))
 	want := map[string]float64{
 		"kea_dhcp4_ha_partner_unacked_clients":      11,
 		"kea_dhcp4_ha_partner_unacked_clients_left": 0,
@@ -551,8 +551,8 @@ func TestPartnerDownReportsItsFailureDetectionCounts(t *testing.T) {
 	if got := promtest.FamilySize(families, clockSkewFamily); got != 0 {
 		t.Errorf("%s has %d series while Kea reports the skew as null, want none", clockSkewFamily, got)
 	}
-	if len(collector.Notes) != 0 {
-		t.Errorf("noted %q for a partner Kea reports as down, want nothing", collector.Notes)
+	if len(collector.notes) != 0 {
+		t.Errorf("noted %q for a partner Kea reports as down, want nothing", collector.notes)
 	}
 }
 
@@ -567,7 +567,7 @@ func TestUnackedClientsLeftCountsDownWhileCommunicationIsInterrupted(t *testing.
 	// unanswered, short of a failover.
 
 	// Arrange
-	collector := collectorOf(standbyCountingDown(t))
+	collector := haCollectorOf(standbyCountingDown(t))
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -584,7 +584,7 @@ func TestClockSkewIsSigned(t *testing.T) {
 	// both clocks beside it, so the partner's reads 42 s behind this one's.
 
 	// Arrange
-	collector := collectorOf(halvesEdited(t, keatest.StatusGet, func(_, partner map[string]any) {
+	collector := haCollectorOf(halvesEdited(t, keatest.StatusGet, func(_, partner map[string]any) {
 		partner["clock-skew"] = -42
 		partner["system-time"] = "2026-08-02 20:04:15"
 	}))
@@ -607,7 +607,7 @@ func TestPartnerNumbersWaitForAPartnerState(t *testing.T) {
 	// the same.
 
 	// Arrange
-	collector := collectorOf(json.RawMessage(beforeFirstHeartbeat))
+	collector := haCollectorOf(json.RawMessage(beforeFirstHeartbeat))
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -627,7 +627,7 @@ func TestAMalformedPartnerNumberCostsOnlyItself(t *testing.T) {
 	for _, testCase := range partnerNumberFields {
 		t.Run(testCase.field, func(t *testing.T) {
 			// Arrange
-			collector := collectorOf(fieldEdited(t, "remote", testCase.field, "x"))
+			collector := haCollectorOf(fieldEdited(t, "remote", testCase.field, "x"))
 			others := []string{
 				"kea_dhcp4_ha_partner_last_contact_seconds",
 				"kea_dhcp4_ha_partner_in_touch",
@@ -652,11 +652,11 @@ func TestAMalformedPartnerNumberCostsOnlyItself(t *testing.T) {
 					t.Errorf("%s has no series beside a malformed %s, want it exported", family, testCase.field)
 				}
 			}
-			if want := (keyRecorder{"high-availability.ha-servers.remote." + testCase.field}); !slices.Equal(collector.Notes, want) {
-				t.Errorf("noted %q, want %q", collector.Notes, want)
+			if want := (keyRecorder{"high-availability.ha-servers.remote." + testCase.field}); !slices.Equal(collector.notes, want) {
+				t.Errorf("noted %q, want %q", collector.notes, want)
 			}
-			if collector.Err != nil {
-				t.Errorf("Emit error = %v for a malformed %s, want none", collector.Err, testCase.field)
+			if collector.err != nil {
+				t.Errorf("emitHA error = %v for a malformed %s, want none", collector.err, testCase.field)
 			}
 		})
 	}
@@ -875,15 +875,15 @@ func TestPartnerScopesFollowWhatKeaRecordsOfThePartner(t *testing.T) {
 			for _, step := range steps {
 				t.Run(step.name, func(t *testing.T) {
 					// Arrange
-					collector := collectorOf(step.status)
+					collector := haCollectorOf(step.status)
 
 					// Act
 					families := promtest.Gather(t, collector)
 
 					// Assert
 					assertScopesServed(t, families, "kea-primary", step.local, step.partner)
-					if len(collector.Notes) != 0 {
-						t.Errorf("noted %q, want nothing", collector.Notes)
+					if len(collector.notes) != 0 {
+						t.Errorf("noted %q, want nothing", collector.notes)
 					}
 				})
 			}
@@ -899,7 +899,7 @@ func TestEachRelationshipHasItsOwnScopeCandidates(t *testing.T) {
 	// series.
 
 	// Arrange
-	collector := collectorOf(json.RawMessage(hub))
+	collector := haCollectorOf(json.RawMessage(hub))
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -930,15 +930,15 @@ func TestAReportedNameBeyondTheOwnersIsACandidateOfBothHalves(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.half, func(t *testing.T) {
 			// Arrange
-			collector := collectorOf(fieldEdited(t, testCase.half, testCase.key, testCase.scopes))
+			collector := haCollectorOf(fieldEdited(t, testCase.half, testCase.key, testCase.scopes))
 
 			// Act
 			families := promtest.Gather(t, collector)
 
 			// Assert
 			assertScopesServed(t, families, "kea-primary", testCase.local, testCase.partner)
-			if len(collector.Notes) != 0 {
-				t.Errorf("noted %q for a scope outside the pair, want nothing", collector.Notes)
+			if len(collector.notes) != 0 {
+				t.Errorf("noted %q for a scope outside the pair, want nothing", collector.notes)
 			}
 		})
 	}
@@ -952,7 +952,7 @@ func TestAReportedCandidateIsOneSeries(t *testing.T) {
 	// labels would fail the whole scrape.
 
 	// Arrange
-	collector := collectorOf(fieldEdited(t, "local", "scopes", []string{"kea-primary", "kea-primary"}))
+	collector := haCollectorOf(fieldEdited(t, "local", "scopes", []string{"kea-primary", "kea-primary"}))
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -977,15 +977,15 @@ func TestMalformedScopesCostOnlyTheirSeries(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.half, func(t *testing.T) {
 			// Arrange
-			collector := collectorOf(fieldEdited(t, testCase.half, testCase.key, "x"))
+			collector := haCollectorOf(fieldEdited(t, testCase.half, testCase.key, "x"))
 
 			// Act
 			families := promtest.Gather(t, collector)
 
 			// Assert
 			assertScopesServed(t, families, "kea-primary", testCase.local, testCase.partner)
-			if want := (keyRecorder{testCase.noted}); !slices.Equal(collector.Notes, want) {
-				t.Errorf("noted %q, want %q", collector.Notes, want)
+			if want := (keyRecorder{testCase.noted}); !slices.Equal(collector.notes, want) {
+				t.Errorf("noted %q, want %q", collector.notes, want)
 			}
 		})
 	}

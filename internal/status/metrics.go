@@ -6,10 +6,7 @@ package status
 // One reason to change: what the exporter calls the daemon's health metrics,
 // or how it describes them.
 
-import (
-	"github.com/dimidur/kea-prom-exporter/internal/stateset"
-	"github.com/prometheus/client_golang/prometheus"
-)
+import "github.com/prometheus/client_golang/prometheus"
 
 const (
 	// namespace prefixes the metric families that describe Kea's DHCPv4
@@ -21,7 +18,7 @@ const (
 )
 
 var (
-	socketsState = stateset.NewFamily(namespace+"_sockets_state",
+	socketsState = newStateSet(namespace+"_sockets_state",
 		"State of the daemon's DHCP sockets, all of them together: 1 for the current state, 0 for the others.",
 		path(socketsField, socketsStatusKey), knownSocketStates)
 	socketsErrors = prometheus.NewDesc(namespace+"_sockets_errors",
@@ -57,7 +54,7 @@ var unhandledFields = prometheus.NewDesc(exporterNamespace+"_unhandled_status_fi
 // healthFamilies is every family status-get's own fields are exported as, and
 // the unhandled count, in a fixed order.
 var healthFamilies = []*prometheus.Desc{
-	socketsState.Desc(), socketsErrors, serviceEnabled, serviceDisabledBy,
+	socketsState.descriptor(), socketsErrors, serviceEnabled, serviceDisabledBy,
 	startTime, configLoadTime,
 	multiThreadingEnabled, threadPoolSize, packetQueueCapacity, packetQueueLengthAverage,
 	unhandledFields,

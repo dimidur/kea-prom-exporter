@@ -1,11 +1,11 @@
-package ha
+package status
 
 import (
 	"slices"
 	"testing"
 )
 
-// Tests for scopes.go: which scopes a relationship's scope series cover.
+// Tests for ha_scopes.go: which scopes a relationship's scope series cover.
 
 func TestOnlyAPrimaryOrSecondaryOwnsAScope(t *testing.T) {
 	// Kea gives a primary and a secondary a scope of their own name, and a

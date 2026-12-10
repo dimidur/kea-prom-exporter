@@ -1,6 +1,7 @@
-package ha
+package status
 
-// The shape of the HA hook's part of Kea's status-get reply.
+// The shape of the HA hook's part of Kea's status-get reply, and the nil-safe
+// accessors over it.
 //
 // One reason to change: the HA hook's response shape.
 
@@ -9,10 +10,10 @@ import "encoding/json"
 // The paths of each half and of the fields read from it, without the list's
 // index: one path for the field, whichever relationship it is in.
 const (
-	localHalfPath                  = listKey + ".ha-servers.local"
+	localHalfPath                  = haListField + ".ha-servers.local"
 	localStateField                = localHalfPath + ".state"
 	localScopesField               = localHalfPath + ".scopes"
-	partnerHalfPath                = listKey + ".ha-servers.remote"
+	partnerHalfPath                = haListField + ".ha-servers.remote"
 	partnerStateField              = partnerHalfPath + ".last-state"
 	partnerScopesField             = partnerHalfPath + ".last-scopes"
 	partnerClockSkewField          = partnerHalfPath + ".clock-skew"
@@ -22,17 +23,17 @@ const (
 	partnerAnalyzedPacketsField    = partnerHalfPath + ".analyzed-packets"
 )
 
-// stateUnavailable is the state Kea records for a partner it failed to
+// haStateUnavailable is the HA state Kea records for a partner it failed to
 // reach.
-const stateUnavailable = "unavailable"
+const haStateUnavailable = "unavailable"
 
-// knownStates are the HA states Kea knows, in the order Kea lists them
+// knownHAStates are the HA states Kea knows, in the order Kea lists them
 // (ha_service_states.cc).
-var knownStates = []string{
+var knownHAStates = []string{
 	"backup", "communication-recovery", "hot-standby", "load-balancing",
 	"in-maintenance", "partner-down", "partner-in-maintenance",
 	"passive-backup", "ready", "syncing", "terminated", "waiting",
-	stateUnavailable,
+	haStateUnavailable,
 }
 
 // localServer is the local half of a relationship. Kea sets server-name even
@@ -84,4 +85,14 @@ func (r relationship) partnerRole() string {
 		return ""
 	}
 	return r.HAServers.Remote.Role
+}
+
+// lastScopes reads the scopes Kea last recorded partner serving, noting a
+// list of the wrong type to unhandled; read is false when there is none to
+// read. A nil partner, the remote half Kea omits, has none.
+func (partner *partnerServer) lastScopes(unhandled noter) (scopes []string, read bool) {
+	if partner == nil {
+		return nil, false
+	}
+	return readField[[]string](partner.LastScopes, partnerScopesField, unhandled)
 }

@@ -9,7 +9,6 @@ package status
 import (
 	"encoding/json"
 
-	"github.com/dimidur/kea-prom-exporter/internal/field"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -44,13 +43,13 @@ var disableReasons = []disableReason{
 
 // flagHolds reads a reason Kea reports as a boolean.
 func flagHolds(raw json.RawMessage, name string, unhandled noter) (holding, read bool) {
-	return field.Read[bool](raw, name, unhandled)
+	return readField[bool](raw, name, unhandled)
 }
 
 // originsHold reads a reason Kea reports as a list of origins, which holds
 // while the list is not empty.
 func originsHold(raw json.RawMessage, name string, unhandled noter) (holding, read bool) {
-	list, read := field.Read[[]json.RawMessage](raw, name, unhandled)
+	list, read := readField[[]json.RawMessage](raw, name, unhandled)
 	return len(list) > 0, read
 }
 
@@ -59,11 +58,11 @@ func originsHold(raw json.RawMessage, name string, unhandled noter) (holding, re
 // Kea's own globally-disabled, so a disable the exporter cannot explain still
 // shows. Absent dhcp-state sends nothing.
 func emitService(out chan<- prometheus.Metric, arguments map[string]json.RawMessage, unhandled noter) {
-	state, ok := field.Read[map[string]json.RawMessage](arguments[serviceField], serviceField, unhandled)
+	state, ok := readField[map[string]json.RawMessage](arguments[serviceField], serviceField, unhandled)
 	if !ok {
 		return
 	}
-	if disabled, ok := field.Read[bool](state[globallyDisabledKey], path(serviceField, globallyDisabledKey), unhandled); ok {
+	if disabled, ok := readField[bool](state[globallyDisabledKey], path(serviceField, globallyDisabledKey), unhandled); ok {
 		out <- prometheus.MustNewConstMetric(serviceEnabled, prometheus.GaugeValue, boolToFloat64(!disabled))
 	}
 	for _, reason := range disableReasons {

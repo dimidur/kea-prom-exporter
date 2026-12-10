@@ -111,8 +111,8 @@ about: a fixture that encodes what you believe instead of what the daemon does.
 
 The same carve-out covers
 `internal/kea/keatest/testdata/status-get-partner-down.json`, derived from the
-standby capture, and the inline `status-get` payloads in the tests of
-`internal/ha/`, for HA topologies that cannot be captured either: a downed
+standby capture, and the inline `status-get` payloads in the HA tests of
+`internal/status/`, for HA topologies that cannot be captured either: a downed
 partner, a backup server, and a hub with several relationships. **Check them
 against what Kea accepts before trusting them**: a payload the daemon would
 reject makes a test that passes while proving nothing. These constraints are
@@ -230,9 +230,9 @@ have a name ending in `test`: CI refuses a binary that imports one.
 - **A new metric starts where its value is read:** a statistic with an entry
   in one of the tables in [`internal/stats/mapping.go`](internal/stats/mapping.go),
   whose comments list the code it also needs; a `status-get` field in
-  [`internal/status`](internal/status), or in [`internal/ha`](internal/ha) for
-  the HA list. Either way it also needs an entry in `metricContract`, with its
-  type, and a row in [docs/reference/metrics.md](docs/reference/metrics.md).
+  [`internal/status`](internal/status), in its `ha_` files for the HA list.
+  Either way it also needs an entry in `metricContract`, with its type, and a
+  row in [docs/reference/metrics.md](docs/reference/metrics.md).
 - **`Collect` can run concurrently.** The Prometheus collector contract allows
   it, even though the server here makes overlapping scrapes share one call.
   Per-collector state must be safe under that: the scrape error counter is

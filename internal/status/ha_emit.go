@@ -1,4 +1,4 @@
-package ha
+package status
 
 // Which HA metrics a status payload yields, and when.
 //
@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"slices"
 
-	"github.com/dimidur/kea-prom-exporter/internal/field"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -19,7 +18,7 @@ import (
 func emitRelationships(out chan<- prometheus.Metric, relationships []relationship, unhandled noter) {
 	// An absent HA hook and a failed status-get would both show up as missing
 	// HA metrics. An explicit 0 distinguishes them without reading logs.
-	out <- prometheus.MustNewConstMetric(enabled, prometheus.GaugeValue, boolToFloat64(len(relationships) > 0))
+	out <- prometheus.MustNewConstMetric(haEnabled, prometheus.GaugeValue, boolToFloat64(len(relationships) > 0))
 
 	ids := identities(relationships)
 	for i, reported := range relationships {
@@ -30,7 +29,7 @@ func emitRelationships(out chan<- prometheus.Metric, relationships []relationshi
 // emitRelationship sends the metrics for reported, one HA relationship,
 // labelled with id, noting what it cannot read to unhandled.
 func emitRelationship(out chan<- prometheus.Metric, reported relationship, id identity, unhandled noter) {
-	localState.Emit(out, reported.HAServers.Local.State, unhandled, id.relationship, id.peer)
+	localState.emit(out, reported.HAServers.Local.State, unhandled, id.relationship, id.peer)
 
 	// Kea reports the first relationship's ha-mode in every entry, which is
 	// harmless only because Kea requires them all to match
@@ -59,7 +58,7 @@ func emitPartner(out chan<- prometheus.Metric, partner *partnerServer, id identi
 		out <- prometheus.MustNewConstMetric(
 			partnerLastContact, prometheus.GaugeValue, partner.Age, id.relationship, id.peer)
 		for _, number := range partnerNumbers {
-			emitNumber(out, partner, number, id, unhandled)
+			emitPartnerNumber(out, partner, number, id, unhandled)
 		}
 	}
 	out <- prometheus.MustNewConstMetric(
@@ -69,7 +68,7 @@ func emitPartner(out chan<- prometheus.Metric, partner *partnerServer, id identi
 	// reports until it has a partner state: the same condition as the
 	// in-touch gate above (docs/explanation/metrics.md, "Partner metrics
 	// before Kea has a partner state").
-	partnerState.Emit(out, partner.LastState, unhandled, id.relationship, id.peer)
+	partnerState.emit(out, partner.LastState, unhandled, id.relationship, id.peer)
 
 	out <- prometheus.MustNewConstMetric(communicationInterrupted, prometheus.GaugeValue,
 		boolToFloat64(partner.CommunicationInterrupted), id.relationship, id.peer)
@@ -83,7 +82,7 @@ func emitPartner(out chan<- prometheus.Metric, partner *partnerServer, id identi
 // unhandled under its path.
 func emitScopes(out chan<- prometheus.Metric, reported relationship, id identity, unhandled noter) {
 	local := reported.HAServers.Local
-	localScopes, localRead := field.Read[[]string](local.Scopes, localScopesField, unhandled)
+	localScopes, localRead := readField[[]string](local.Scopes, localScopesField, unhandled)
 	partner := reported.HAServers.Remote
 	partnerScopes, partnerRead := partner.lastScopes(unhandled)
 
@@ -97,22 +96,12 @@ func emitScopes(out chan<- prometheus.Metric, reported relationship, id identity
 	}
 }
 
-// lastScopes reads the scopes Kea last recorded partner serving, noting a
-// list of the wrong type to unhandled; read is false when there is none to
-// read. A nil partner, the remote half Kea omits, has none.
-func (partner *partnerServer) lastScopes(unhandled noter) (scopes []string, read bool) {
-	if partner == nil {
-		return nil, false
-	}
-	return field.Read[[]string](partner.LastScopes, partnerScopesField, unhandled)
-}
-
 // recordIsCurrent reports whether what Kea recorded of partner still holds:
 // Kea has a state for it, its last exchange with it did not fail, and
 // communication with it is not interrupted. A nil partner, the remote half
 // Kea omits, has no record.
 func (partner *partnerServer) recordIsCurrent() bool {
-	return partner != nil && partner.InTouch && partner.LastState != stateUnavailable && !partner.CommunicationInterrupted
+	return partner != nil && partner.InTouch && partner.LastState != haStateUnavailable && !partner.CommunicationInterrupted
 }
 
 // emitServed sends one scope_served series per candidate, labelled with id
@@ -147,19 +136,12 @@ var partnerNumbers = []partnerNumber{
 		func(partner *partnerServer) json.RawMessage { return partner.AnalyzedPackets }},
 }
 
-// emitNumber sends the number in source's field of partner as source's
-// family, labelled with id. A number Kea leaves out sends nothing, and a
-// value that is not a number is noted to unhandled under the field's path.
-func emitNumber(out chan<- prometheus.Metric, partner *partnerServer, source partnerNumber, id identity, unhandled noter) {
-	if number, ok := field.Read[float64](source.in(partner), source.path, unhandled); ok {
+// emitPartnerNumber sends the number in source's field of partner as
+// source's family, labelled with id. A number Kea leaves out sends nothing,
+// and a value that is not a number is noted to unhandled under the field's
+// path.
+func emitPartnerNumber(out chan<- prometheus.Metric, partner *partnerServer, source partnerNumber, id identity, unhandled noter) {
+	if number, ok := readField[float64](source.in(partner), source.path, unhandled); ok {
 		out <- prometheus.MustNewConstMetric(source.family, prometheus.GaugeValue, number, id.relationship, id.peer)
 	}
-}
-
-// boolToFloat64 is 1 when value holds and 0 when it does not.
-func boolToFloat64(value bool) float64 {
-	if value {
-		return 1
-	}
-	return 0
 }

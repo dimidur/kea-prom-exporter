@@ -1,5 +1,5 @@
 // Package status scrapes Kea's status-get: one call whose reply carries both
-// Kea's report on the daemon and the HA hook's report, read by internal/ha.
+// Kea's report on the daemon and the HA hook's report, and exports both.
 package status
 
 // Sending status-get and handing its reply to what reads it.
@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/control"
-	"github.com/dimidur/kea-prom-exporter/internal/ha"
 	"github.com/dimidur/kea-prom-exporter/internal/unhandled"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -46,7 +45,7 @@ func (Scraper) Describe(out chan<- *prometheus.Desc) {
 	for _, family := range healthFamilies {
 		out <- family
 	}
-	ha.Describe(out)
+	describeHA(out)
 }
 
 // Scrape sends status-get and the metrics its reply yields. It returns the
@@ -62,7 +61,7 @@ func (s Scraper) Scrape(ctx context.Context, statusGet control.Command, out chan
 	}
 	// Kea's times are as of its reply, which has just arrived.
 	now := s.now()
-	haErr := ha.Emit(out, arguments, s.unhandled)
+	haErr := emitHA(out, arguments, s.unhandled)
 	emitSockets(out, arguments, s.unhandled)
 	emitService(out, arguments, s.unhandled)
 	emitTimes(out, arguments, now, s.unhandled)

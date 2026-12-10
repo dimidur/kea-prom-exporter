@@ -1,4 +1,4 @@
-package ha
+package status
 
 // The labels that identify a relationship's series.
 //
