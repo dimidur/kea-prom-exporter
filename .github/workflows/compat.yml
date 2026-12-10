@@ -68,7 +68,7 @@ jobs:
 
       - name: compatibility test
         id: test
-        run: '"${RUNNER_TEMP}/compat.test" -test.run "^TestCompat$" -test.count=1 -test.v'
+        run: '"${RUNNER_TEMP}/compat.test" -test.run "^TestARealKeaMeetsWhatTheExporterDependsOn$" -test.count=1 -test.v'
 
       - name: save Kea's log and replies
         id: save

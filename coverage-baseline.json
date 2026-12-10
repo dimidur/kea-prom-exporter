@@ -77,6 +77,12 @@
     "internal/logtest/logs.go": {
       "statements": 95
     },
+    "internal/promtest/describe.go": {
+      "statements": 95
+    },
+    "internal/promtest/drain.go": {
+      "statements": 95
+    },
     "internal/promtest/read.go": {
       "statements": 95
     },

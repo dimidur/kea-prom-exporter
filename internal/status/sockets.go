@@ -26,7 +26,7 @@ var knownSocketStates = []string{"ready", "retrying", "failed"}
 // emitSockets sends the sockets' state and error count from the sockets field
 // of arguments: one status for all of the daemon's sockets, and the errors
 // Kea collects from every interface. Kea lists errors only when the sockets
-// are not ready, so a list it leaves out, or sends as null, is 0 errors.
+// are not ready, so a list left out is 0 errors, and so is a null one.
 // Absent sockets send nothing. The error count is the number of errors, not
 // their text, which is free-form and stays in Kea's log
 // (docs/explanation/metrics.md, "Socket and service health").

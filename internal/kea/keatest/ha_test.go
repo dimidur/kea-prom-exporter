@@ -7,7 +7,8 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/tbtest"
 )
 
-// Tests for ha.go: finding a server's half of an HA relationship.
+// Tests for ha.go: finding a server's half of an HA relationship, and a list
+// whose relationships name no server.
 
 // hub is status-get's arguments, decoded into maps, of a hub in two
 // hot-standby relationships, each server named apart.
@@ -78,5 +79,35 @@ func TestHAServerFailsTheTestWithoutThatHalf(t *testing.T) {
 				t.Errorf("HAServer returned %v and failed %d times, want nil and a failure", server, len(recorder.Failures))
 			}
 		})
+	}
+}
+
+func TestUnnamedRelationshipsAreTwoThatNameNoServer(t *testing.T) {
+	// Two relationships with no server-name in either half are what make
+	// their labels collide.
+
+	// Arrange
+	var arguments struct {
+		HighAvailability []struct {
+			Servers map[string]map[string]any `json:"ha-servers"`
+		} `json:"high-availability"`
+	}
+
+	// Act
+	err := json.Unmarshal(UnnamedRelationships(), &arguments)
+
+	// Assert
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got := len(arguments.HighAvailability); got != 2 {
+		t.Errorf("%d relationships, want 2", got)
+	}
+	for _, relationship := range arguments.HighAvailability {
+		for half, server := range relationship.Servers {
+			if name, named := server["server-name"]; named {
+				t.Errorf("the %s server is named %v, want no name", half, name)
+			}
+		}
 	}
 }

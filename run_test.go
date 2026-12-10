@@ -358,15 +358,15 @@ func TestRunMakesTheConfiguredLoggerTheProcessWideOne(t *testing.T) {
 
 	// Act
 	code := runToExit(t, fake, "--log-format=json", "--log-level=warn")
-
-	// Assert
-	fake.assertExited(t, code, exitOK)
-	if len(fake.adopted) != 1 {
-		t.Fatalf("adopted %d loggers, want the configured one once", len(fake.adopted))
+	if code != exitOK || len(fake.adopted) != 1 {
+		t.Fatalf("exit %d with %d adopted loggers, want %d and the configured one once; stderr = %q",
+			code, len(fake.adopted), exitOK, fake.stderr.String())
 	}
 	fake.stderr.Reset()
 	fake.adopted[0].Info("below the configured level")
 	fake.adopted[0].Warn(probe)
+
+	// Assert
 	records := jsonLogRecords(t, fake.stderr.String())
 	if len(records) != 1 || records[0].Msg != probe {
 		t.Errorf("adopted logger wrote %q, want only the warning, as JSON on stderr", fake.stderr.String())
@@ -600,19 +600,23 @@ func TestTheMetricsServerServesOnTheListenerAndLogsToTheGivenLogger(t *testing.T
 
 	// Act
 	server := newMetricsServer(settings, collector, []prometheus.Collector{runtimeProbe()}, listener, logger)
+	served, ok := server.httpServer.(listeningServer)
+	if !ok {
+		t.Fatalf("the server serves %#v, want an http.Server", server.httpServer)
+	}
+	metrics := serve(served.Handler, "/metrics").Body.String()
+	served.ErrorLog.Print(serverErrorProbe)
 
 	// Assert
-	served, ok := server.httpServer.(listeningServer)
-	if !ok || served.listener != listener {
-		t.Fatalf("the server serves %#v, want an http.Server on the given listener", server.httpServer)
+	if served.listener != listener {
+		t.Error("the server does not serve on the given listener")
 	}
 	if server.log != logger {
 		t.Error("the server does not log to the given logger")
 	}
-	if metrics := serve(served.Handler, "/metrics").Body.String(); !strings.Contains(metrics, runtimeProbeSample) {
+	if !strings.Contains(metrics, runtimeProbeSample) {
 		t.Errorf("/metrics = %q, want the runtime collectors' %s", metrics, runtimeProbeSample)
 	}
-	served.ErrorLog.Print(serverErrorProbe)
 	assertServerErrorLogged(t, logs)
 }
 

@@ -55,7 +55,13 @@ func derived(t *testing.T, edit func(arguments map[string]any)) json.RawMessage 
 	return keatest.DerivedArguments(t, keatest.StatusGet, edit)
 }
 
-// objectAt returns the object at key in arguments.
-func objectAt(arguments map[string]any, key string) map[string]any {
-	return arguments[key].(map[string]any)
+// objectAt returns the object at key in arguments. Arguments without one
+// there fail the test.
+func objectAt(t testing.TB, arguments map[string]any, key string) map[string]any {
+	t.Helper()
+	object, ok := arguments[key].(map[string]any)
+	if !ok {
+		t.Fatalf("no object at %s in the arguments", key)
+	}
+	return object
 }

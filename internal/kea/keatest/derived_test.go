@@ -1,6 +1,7 @@
 package keatest
 
 import (
+	"bytes"
 	"encoding/json"
 	"testing"
 
@@ -36,8 +37,14 @@ func TestDerivedArgumentsAreTheCaptureEdited(t *testing.T) {
 	if string(got["sockets"]) != `{"errors":["a"],"status":"failed"}` {
 		t.Errorf("sockets = %s, want the edited value", got["sockets"])
 	}
-	if string(got["uptime"]) != string(captured["uptime"]) {
-		t.Errorf("uptime = %s, want the captured %s", got["uptime"], captured["uptime"])
+	// Kea writes these averages as 1.0, a text a float64 would re-encode
+	// as 1.
+	var queue bytes.Buffer
+	if err := json.Compact(&queue, captured["packet-queue-statistics"]); err != nil {
+		t.Fatalf("compact the captured queue statistics: %v", err)
+	}
+	if string(got["packet-queue-statistics"]) != queue.String() {
+		t.Errorf("packet-queue-statistics = %s, want the captured %s", got["packet-queue-statistics"], queue.String())
 	}
 }
 

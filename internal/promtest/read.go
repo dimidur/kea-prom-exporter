@@ -1,5 +1,6 @@
-// Package promtest reads what Prometheus collectors yield: the families one
-// scrape gathers, their series, labels and values.
+// Package promtest reads what Prometheus collectors yield and describe: the
+// families one scrape gathers, their series, labels and values, and the names
+// of the families a collector describes.
 package promtest
 
 // Reading gathered metrics: a scrape's families, their series, labels and
@@ -37,25 +38,13 @@ func Gather(t testing.TB, sources ...prometheus.Collector) []*dto.MetricFamily {
 	return families
 }
 
-// CollectAll runs source.Collect with a reader already draining the channel,
-// and returns everything it emitted. Collect writes synchronously, so a
-// buffered channel with no concurrent reader deadlocks the moment the metric
-// count exceeds the buffer, and the failure is a hung test with no output, not
-// an assertion. Sizing a buffer "big enough" only moves the cliff.
+// CollectAll runs source.Collect with a reader draining the channel, and
+// returns everything it emitted. Collect writes synchronously, so a buffered
+// channel with no concurrent reader deadlocks the moment the metric count
+// exceeds the buffer, and the failure is a hung test with no output, not an
+// assertion. Sizing a buffer "big enough" only moves the cliff.
 func CollectAll(source prometheus.Collector) []prometheus.Metric {
-	metrics := make(chan prometheus.Metric)
-	var collected []prometheus.Metric
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for metric := range metrics {
-			collected = append(collected, metric)
-		}
-	}()
-	source.Collect(metrics)
-	close(metrics)
-	<-done
-	return collected
+	return drain(source.Collect)
 }
 
 // SumGathered gathers source once and totals every sample of the family

@@ -2,7 +2,6 @@ package main
 
 import (
 	"maps"
-	"regexp"
 	"slices"
 	"testing"
 
@@ -175,26 +174,15 @@ func TestDescribeSendsEveryFamilyOfTheContractOnce(t *testing.T) {
 
 	// Arrange
 	sources := []prometheus.Collector{newCollector(nil, logtest.QuietLogger, clocktest.Stopped), buildInfoGauge(testBuild)}
-	fqName := regexp.MustCompile(`fqName: "([^"]+)"`)
 
 	// Act
-	sent := make(chan *prometheus.Desc)
-	go func() {
-		for _, source := range sources {
-			source.Describe(sent)
-		}
-		close(sent)
-	}()
-	described := map[string]int{}
-	for desc := range sent {
-		match := fqName.FindStringSubmatch(desc.String())
-		if match == nil {
-			t.Fatalf("no fqName in descriptor %s", desc)
-		}
-		described[match[1]]++
-	}
+	names := promtest.DescribedNames(t, sources...)
 
 	// Assert
+	described := map[string]int{}
+	for _, name := range names {
+		described[name]++
+	}
 	for name := range metricContract {
 		if count := described[name]; count != 1 {
 			t.Errorf("%s is described %d times, want once", name, count)

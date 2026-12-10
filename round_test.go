@@ -146,9 +146,9 @@ func TestMetricNamesSatisfyPromlint(t *testing.T) {
 
 func TestCollectDoesNotDependOnAChannelBuffer(t *testing.T) {
 	// Collect must complete against an UNBUFFERED channel, which is what a
-	// registry Gather gives it. This builds the channel itself rather than
-	// calling promtest.CollectAll: routing through the helper under test cannot
-	// demonstrate anything about the helper.
+	// registry Gather gives it. Collect runs apart from the test rather than
+	// through promtest.CollectAll, so a Collect that blocks fails after
+	// testWait instead of hanging the test.
 
 	// Arrange
 	collector := newCollector(healthyKea(t), logtest.QuietLogger, clocktest.Stopped)
@@ -156,7 +156,7 @@ func TestCollectDoesNotDependOnAChannelBuffer(t *testing.T) {
 	// regression. emittedToday is what the real captures produce today;
 	// raise it when metrics are added, since a floor below today's count
 	// silently tolerates losing them.
-	const emittedToday = 54
+	const emittedToday = 104
 	metrics := make(chan prometheus.Metric)
 	done := make(chan int, 1)
 	go func() {
@@ -168,8 +168,10 @@ func TestCollectDoesNotDependOnAChannelBuffer(t *testing.T) {
 	}()
 
 	// Act
-	collector.Collect(metrics)
-	close(metrics)
+	go func() {
+		collector.Collect(metrics)
+		close(metrics)
+	}()
 	count := receive(t, done, "Collect to complete against an unbuffered channel")
 
 	// Assert
@@ -207,17 +209,11 @@ func TestConcurrentScrapesAreRaceFree(t *testing.T) {
 func TestAnHALabelCollisionDoesNotCostTheStatistics(t *testing.T) {
 	// A registry fails a whole scrape on a duplicate series, so the HA
 	// package keeps colliding relationships apart; otherwise one HA oddity
-	// would take the statistics with it. Kea refuses a configuration that
-	// produces this input, but it is defended against anyway
-	// (docs/explanation/metrics.md, "Defensive choices").
+	// would take the statistics with it.
 
-	// Arrange: two unnamed relationships, which arrive at the same labels.
+	// Arrange
 	kea := healthyKea(t)
-	kea.Replies["status-get"] = json.RawMessage(`{"high-availability":[
-	  {"ha-mode":"hot-standby","ha-servers":{"local":{"role":"primary","state":"hot-standby"},
-	   "remote":{"age":1,"communication-interrupted":false,"in-touch":true}}},
-	  {"ha-mode":"hot-standby","ha-servers":{"local":{"role":"primary","state":"waiting"},
-	   "remote":{"age":2,"communication-interrupted":false,"in-touch":true}}}]}`)
+	kea.Replies["status-get"] = keatest.UnnamedRelationships()
 	collector := newCollector(kea, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act

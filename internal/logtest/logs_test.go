@@ -2,16 +2,17 @@ package logtest
 
 import (
 	"log/slog"
+	"math"
 	"slices"
 	"strings"
 	"testing"
 )
 
-// Tests for logs.go: a logger that records text, and reading it back.
+// Tests for logs.go: a logger that writes nothing, a logger that records
+// text, and reading it back.
 
-func TestTheCapturingLoggerKeepsWhatIsAtItsLevelAndTheQuietOneNothing(t *testing.T) {
-	// The capturing logger keeps what is at its level and above, and the
-	// quiet logger writes nowhere.
+func TestTheCapturingLoggerKeepsWhatIsAtItsLevel(t *testing.T) {
+	// The capturing logger keeps what is at its level and above.
 
 	// Arrange
 	logger, logs := CapturingLogger(slog.LevelInfo)
@@ -19,14 +20,31 @@ func TestTheCapturingLoggerKeepsWhatIsAtItsLevelAndTheQuietOneNothing(t *testing
 	// Act
 	logger.Debug("below the level")
 	logger.Info("at the level")
-	QuietLogger.Error("never written")
 
 	// Assert
 	if !strings.Contains(logs.String(), "at the level") || strings.Contains(logs.String(), "below the level") {
 		t.Errorf("captured %q, want the info line only", logs.String())
 	}
-	if strings.Contains(logs.String(), "never written") {
-		t.Error("the quiet logger wrote to the capturing logger's buffer")
+}
+
+func TestTheQuietLoggerIsOffAtEveryLevel(t *testing.T) {
+	// The quiet logger writes nowhere: a test that does not read the log
+	// keeps its output free of the code's log lines.
+
+	// Arrange
+	levels := []slog.Level{math.MinInt, slog.LevelDebug, slog.LevelError, math.MaxInt}
+
+	// Act
+	var enabled []slog.Level
+	for _, level := range levels {
+		if QuietLogger.Enabled(t.Context(), level) {
+			enabled = append(enabled, level)
+		}
+	}
+
+	// Assert
+	if len(enabled) > 0 {
+		t.Errorf("the quiet logger is enabled at %v, want it off at every level", enabled)
 	}
 }
 

@@ -52,13 +52,13 @@ func TestEachDisableReasonIsReported(t *testing.T) {
 		{"user", "disabled-by-user", true},
 		{"local-command", "disabled-by-local-command", []any{1001}},
 		{"remote-command", "disabled-by-remote-command", []any{2001}},
-		{"db-connection", "disabled-by-db-connection", []any{3000}},
+		{"db-connection", "disabled-by-db-connection", []any{3003}},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.reason, func(t *testing.T) {
 			// Arrange
 			collector := collectorOf(derived(t, func(arguments map[string]any) {
-				state := objectAt(arguments, "dhcp-state")
+				state := objectAt(t, arguments, "dhcp-state")
 				state["globally-disabled"] = true
 				state[testCase.key] = testCase.value
 			}))
@@ -87,7 +87,7 @@ func TestAMalformedPartOfTheServiceStateCostsOnlyItsSeries(t *testing.T) {
 	// Arrange
 	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
 	collector := collectorLoggingTo(logger, derived(t, func(arguments map[string]any) {
-		objectAt(arguments, "dhcp-state")["disabled-by-user"] = "no"
+		objectAt(t, arguments, "dhcp-state")["disabled-by-user"] = "no"
 	}))
 
 	// Act

@@ -51,7 +51,7 @@ func TestSocketStateAndErrorsAreReported(t *testing.T) {
 		t.Run(testCase.state, func(t *testing.T) {
 			// Arrange
 			collector := collectorOf(derived(t, func(arguments map[string]any) {
-				sockets := objectAt(arguments, "sockets")
+				sockets := objectAt(t, arguments, "sockets")
 				sockets["status"] = testCase.state
 				sockets["errors"] = testCase.errors
 			}))
@@ -77,7 +77,7 @@ func TestAnUnknownSocketStateIsAnExtraSeries(t *testing.T) {
 
 	// Arrange
 	collector := collectorOf(derived(t, func(arguments map[string]any) {
-		objectAt(arguments, "sockets")["status"] = "draining"
+		objectAt(t, arguments, "sockets")["status"] = "draining"
 	}))
 
 	// Act
@@ -96,33 +96,33 @@ func TestAnUnknownSocketStateIsAnExtraSeries(t *testing.T) {
 func TestUnreadableSocketsCostOnlyTheSeriesTheyFeed(t *testing.T) {
 	// Absent sockets are left out, not reported as a state; sockets of the
 	// wrong shape, or a malformed part of them, cost only the series they
-	// feed, and are counted as unhandled. A null error list is no list,
-	// which Kea sends only when there are no errors: 0, and nothing counted.
+	// feed, and are counted as unhandled. A null error list, which Kea never
+	// sends, reads as no list: 0, and nothing counted.
 	tests := []struct {
 		name          string
-		edit          func(arguments map[string]any)
+		edit          func(t testing.TB, arguments map[string]any)
 		wantStates    int
 		wantErrors    int
 		wantUnhandled float64
 	}{
-		{"absent", func(arguments map[string]any) { delete(arguments, "sockets") }, 0, 0, 0},
-		{"not an object", func(arguments map[string]any) { arguments["sockets"] = "x" }, 0, 0, 1},
-		{"a status of the wrong type", func(arguments map[string]any) {
-			objectAt(arguments, "sockets")["status"] = 1
+		{"absent", func(_ testing.TB, arguments map[string]any) { delete(arguments, "sockets") }, 0, 0, 0},
+		{"not an object", func(_ testing.TB, arguments map[string]any) { arguments["sockets"] = "x" }, 0, 0, 1},
+		{"a status of the wrong type", func(t testing.TB, arguments map[string]any) {
+			objectAt(t, arguments, "sockets")["status"] = 1
 		}, 0, 1, 1},
-		{"errors of the wrong type", func(arguments map[string]any) {
-			sockets := objectAt(arguments, "sockets")
+		{"errors of the wrong type", func(t testing.TB, arguments map[string]any) {
+			sockets := objectAt(t, arguments, "sockets")
 			sockets["status"] = "failed"
 			sockets["errors"] = "x"
 		}, 3, 0, 1},
-		{"null errors", func(arguments map[string]any) {
-			objectAt(arguments, "sockets")["errors"] = nil
+		{"null errors", func(t testing.TB, arguments map[string]any) {
+			objectAt(t, arguments, "sockets")["errors"] = nil
 		}, 3, 1, 0},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			collector := collectorOf(derived(t, testCase.edit))
+			collector := collectorOf(derived(t, func(arguments map[string]any) { testCase.edit(t, arguments) }))
 
 			// Act
 			families := promtest.Gather(t, collector)

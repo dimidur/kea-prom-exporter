@@ -45,30 +45,55 @@ func byType() fixedCollector {
 	}
 }
 
-func TestReadersSeeEverySeriesOfAFamily(t *testing.T) {
-	// A test reads a family as its total, its number of series, its series
-	// by label, or the metrics one collection sent.
+func TestReadersSeeEverySeriesOfAGatheredFamily(t *testing.T) {
+	// A test reads a gathered family as its total, its number of series or
+	// its series by label; a family the scrape did not send reads as empty.
+
+	// Arrange
+	families := Gather(t, byType())
+
+	// Act
+	total, absentTotal := SumOf(families, "test_total"), SumOf(families, "absent_total")
+	size, absentSize := FamilySize(families, "test_total"), FamilySize(families, "absent_total")
+	byLabel := ValuesByLabel(families, "test_total", "type")
+
+	// Assert
+	if total != 5 || absentTotal != 0 {
+		t.Errorf("SumOf = %v, and %v for an absent family, want 5 and 0", total, absentTotal)
+	}
+	if size != 2 || absentSize != 0 {
+		t.Errorf("FamilySize = %d, and %d for an absent family, want 2 and 0", size, absentSize)
+	}
+	if byLabel["a"] != 2 || byLabel["b"] != 3 || len(byLabel) != 2 {
+		t.Errorf("ValuesByLabel = %v, want a:2 b:3", byLabel)
+	}
+}
+
+func TestSumGatheredTotalsAFamilyOfOneScrape(t *testing.T) {
+	// A test totals one family of a source without gathering it first.
 
 	// Arrange
 	source := byType()
 
 	// Act
-	families := Gather(t, source)
+	got := SumGathered(t, source, "test_total")
 
 	// Assert
-	if got := SumGathered(t, source, "test_total"); got != 5 {
+	if got != 5 {
 		t.Errorf("SumGathered = %v, want 5", got)
 	}
-	if got := ValuesByLabel(families, "test_total", "type"); got["a"] != 2 || got["b"] != 3 || len(got) != 2 {
-		t.Errorf("ValuesByLabel = %v, want a:2 b:3", got)
-	}
-	if got := SumOf(families, "absent_total"); got != 0 {
-		t.Errorf("SumOf an absent family = %v, want 0", got)
-	}
-	if size, absent := FamilySize(families, "test_total"), FamilySize(families, "absent_total"); size != 2 || absent != 0 {
-		t.Errorf("FamilySize = %d, and %d for an absent family, want 2 and 0", size, absent)
-	}
+}
+
+func TestCollectAllReturnsEveryMetricInTheOrderSent(t *testing.T) {
+	// A test reads the metrics one collection sent, unsorted by a registry.
+
+	// Arrange
+	source := byType()
+
+	// Act
 	collected := CollectAll(source)
+
+	// Assert
 	var last dto.Metric
 	if len(collected) != 2 || collected[1].Write(&last) != nil || SampleValue(&last) != 3 {
 		t.Errorf("CollectAll = %d metrics, want both series in order", len(collected))

@@ -40,11 +40,11 @@ func TestEachUnhandledKeyIsLoggedOnceAtDebug(t *testing.T) {
 
 	// Arrange
 	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
-	unhandled := keysLoggingTo(logger)
+	keys := keysLoggingTo(logger)
 
 	// Act
 	for _, key := range []string{"a", "b", "a"} {
-		unhandled.Note(key)
+		keys.Note(key)
 	}
 
 	// Assert
@@ -65,14 +65,14 @@ func TestTheUnhandledGaugeCountsDistinctKeys(t *testing.T) {
 	// level to discover.
 
 	// Arrange
-	unhandled := keysLoggingTo(logtest.QuietLogger)
+	keys := keysLoggingTo(logtest.QuietLogger)
 	for _, key := range []string{"a", "b", "a"} {
-		unhandled.Note(key)
+		keys.Note(key)
 	}
 	counted := make(chan prometheus.Metric, 1)
 
 	// Act
-	unhandled.Emit(counted)
+	keys.Emit(counted)
 
 	// Assert
 	if got := metricValue(t, <-counted); got != 2 {
@@ -86,24 +86,24 @@ func TestConcurrentNotesCountEveryKeyOnce(t *testing.T) {
 	// lost shows in the gauge.
 
 	// Arrange
-	unhandled := keysLoggingTo(logtest.QuietLogger)
-	const keys = 16
+	keys := keysLoggingTo(logtest.QuietLogger)
+	const distinctKeys = 16
 
 	// Act
 	var noting sync.WaitGroup
 	for scraper := range 4 {
 		noting.Go(func() {
-			for key := range keys {
-				unhandled.Note(fmt.Sprintf("key-%d", (key+scraper)%keys))
+			for key := range distinctKeys {
+				keys.Note(fmt.Sprintf("key-%d", (key+scraper)%distinctKeys))
 			}
 		})
 	}
 	noting.Wait()
 	counted := make(chan prometheus.Metric, 1)
-	unhandled.Emit(counted)
+	keys.Emit(counted)
 
 	// Assert
-	if got := metricValue(t, <-counted); got != keys {
-		t.Errorf("gauge = %v after concurrent notes, want %d distinct keys", got, keys)
+	if got := metricValue(t, <-counted); got != distinctKeys {
+		t.Errorf("gauge = %v after concurrent notes, want %d distinct keys", got, distinctKeys)
 	}
 }

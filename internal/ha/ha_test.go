@@ -13,7 +13,8 @@ import (
 // status-get reply yields.
 //
 // The hand-written payloads in this package's tests follow the constraints in
-// CONTRIBUTING.md, under "Tests without a Kea instance".
+// CONTRIBUTING.md, under "Tests without a Kea instance", except those marked
+// as defending against input Kea never sends.
 
 func TestAnHAListThatDoesNotDecodeIsAnErrorAndNoMetric(t *testing.T) {
 	// A high-availability list that does not decode is a broken reply, not an
@@ -39,19 +40,21 @@ func TestHAHookAbsentIsDistinguishableFromScrapeFailure(t *testing.T) {
 	// No relationships, whether the high-availability key is missing, null
 	// or an empty list, means the hook is not loaded. That must be an
 	// explicit 0, not silence, or it is indistinguishable from status-get
-	// having failed; and it is not an error, or the scrape would fail.
+	// having failed; and it is not an error, or the scrape would fail. Kea
+	// leaves the key out; the null and empty lists defend against input Kea
+	// never sends.
 	tests := []struct {
-		name   string
-		status string
+		name      string
+		arguments json.RawMessage
 	}{
-		{"no high-availability key", `{"pid":1,"uptime":10}`},
-		{"a null high-availability list", `{"high-availability":null}`},
-		{"an empty high-availability list", `{"high-availability":[]}`},
+		{"no high-availability key", keatest.Arguments(t, keatest.StatusGetNoHA)},
+		{"a null high-availability list", json.RawMessage(`{"high-availability":null}`)},
+		{"an empty high-availability list", json.RawMessage(`{"high-availability":[]}`)},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			collector := collectorOf(json.RawMessage(testCase.status))
+			collector := collectorOf(testCase.arguments)
 			expected := "kea_dhcp4_ha_enabled 0\n"
 
 			// Act
@@ -68,7 +71,7 @@ func TestHAHookAbsentIsDistinguishableFromScrapeFailure(t *testing.T) {
 	}
 }
 
-func TestTheHealthyCaptureYieldsItsHARelationship(t *testing.T) {
+func TestAPrimaryInTouchWithItsStandbyIsExportedAsReported(t *testing.T) {
 	// The values the HA list of a real Kea capture yields: the primary of a
 	// hot-standby pair, in touch with its standby.
 
@@ -96,7 +99,7 @@ kea_dhcp4_ha_relationship_info{mode="hot-standby",partner_role="standby",peer="k
 	}
 }
 
-func TestStandbyPeerFromALiveCapture(t *testing.T) {
+func TestAPartnerInTouchAtAgeZeroIsExported(t *testing.T) {
 	// Captured from the standby of a live hot-standby pair. Its scopes list
 	// is empty, and remote.age is 0 while in-touch is true, which is what a
 	// healthy just-contacted partner looks like, not a never-contacted one.

@@ -43,7 +43,7 @@ func compatSettings(t *testing.T) kea.Settings {
 	}
 }
 
-func TestCompat(t *testing.T) {
+func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 	// One scrape of the Kea under test, held to each property the exporter
 	// depends on. Each subtest is one property; its name is what a failure
 	// reports.

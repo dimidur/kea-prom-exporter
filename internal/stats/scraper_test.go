@@ -81,7 +81,7 @@ func leaseCounterExposition(t *testing.T, values map[string]float64) string {
 	return text.String()
 }
 
-func TestTheHealthyCaptureYieldsItsSubnetsAndLeaseCounters(t *testing.T) {
+func TestSubnetsAndLeaseCountersAreExportedAtTheirExactValues(t *testing.T) {
 	// The values the scraper derives from a real Kea capture. Exact values, not
 	// "the family is non-empty": a presence check passes for a mislabelled
 	// aggregate, such as pkt4-sent emitted as type="sent" beside the real
@@ -217,14 +217,14 @@ func TestAMappedStatisticWithNoValueIsLeftOutNotUnhandled(t *testing.T) {
 		name, samples string
 	}{
 		{"empty sample list", `[]`},
-		{"null value", `[[null,"2026-08-02 20:04:57"]]`},
+		{"null value", `[[null,"2026-08-02 20:04:57.754194"]]`},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
 			arguments := json.RawMessage(`{
 			  "subnet[1].assigned-addresses":` + testCase.samples + `,
-			  "subnet[1].total-addresses":[[256,"2026-08-02 20:04:57"]]}`)
+			  "subnet[1].total-addresses":[[256,"2026-08-02 20:04:57.754194"]]}`)
 			logger, logs := logtest.CapturingLogger(slog.LevelDebug)
 			collector := collectorLoggingTo(logger, arguments)
 			wantSeries := map[string]int{"kea_dhcp4_addresses_assigned": 0, "kea_dhcp4_addresses_capacity": 1}
@@ -256,13 +256,13 @@ func TestRemovedSubnetsLeaveOutTheirAssignedGauge(t *testing.T) {
 
 	// Arrange: subnet 1 configured, subnet 2 removed with leases remaining.
 	arguments := json.RawMessage(`{
-	  "subnet[1].total-addresses":[[121,"2026-08-02 20:04:57"]],
-	  "subnet[1].assigned-addresses":[[23,"2026-08-02 20:04:57"]],
-	  "subnet[1].declined-addresses":[[1,"2026-08-02 20:04:57"]],
-	  "subnet[2].assigned-addresses":[["text","2026-08-02 20:04:57"]],
-	  "subnet[2].declined-addresses":[[3,"2026-08-02 20:04:57"]],
-	  "subnet[2].reclaimed-leases":[[4,"2026-08-02 20:04:57"]],
-	  "subnet[2].v4-lease-reuses":[[7,"2026-08-02 20:04:57"]]}`)
+	  "subnet[1].total-addresses":[[121,"2026-08-02 20:04:57.754194"]],
+	  "subnet[1].assigned-addresses":[[23,"2026-08-02 20:04:57.754194"]],
+	  "subnet[1].declined-addresses":[[1,"2026-08-02 20:04:57.754194"]],
+	  "subnet[2].assigned-addresses":[["text","2026-08-02 20:04:57.754194"]],
+	  "subnet[2].declined-addresses":[[3,"2026-08-02 20:04:57.754194"]],
+	  "subnet[2].reclaimed-leases":[[4,"2026-08-02 20:04:57.754194"]],
+	  "subnet[2].v4-lease-reuses":[[7,"2026-08-02 20:04:57.754194"]]}`)
 	collector := collectorOf(arguments)
 
 	// Act
@@ -293,9 +293,9 @@ func TestNoConfiguredSubnetLeavesOutEveryAssignedGauge(t *testing.T) {
 
 	// Arrange
 	arguments := json.RawMessage(`{
-	  "subnet[3].assigned-addresses":[[5,"2026-08-02 20:04:57"]],
-	  "subnet[3].declined-addresses":[[2,"2026-08-02 20:04:57"]],
-	  "pkt4-received":[[10,"2026-08-02 20:04:57"]]}`)
+	  "subnet[3].assigned-addresses":[[5,"2026-08-02 20:04:57.754194"]],
+	  "subnet[3].declined-addresses":[[2,"2026-08-02 20:04:57.754194"]],
+	  "pkt4-received":[[10,"2026-08-02 20:04:57.754194"]]}`)
 	collector := collectorOf(arguments)
 
 	// Act
@@ -320,9 +320,9 @@ func TestOnlyAMappedStatisticHasItsValueRead(t *testing.T) {
 
 	// Arrange
 	arguments := json.RawMessage(`{
-	  "subnet[1].total-addresses":[[121,"2026-08-02 20:04:57"]],
-	  "subnet[1].assigned-addresses":[["text","2026-08-02 20:04:57"]],
-	  "pkt4-received":[["text","2026-08-02 20:04:57"]]}`)
+	  "subnet[1].total-addresses":[[121,"2026-08-02 20:04:57.754194"]],
+	  "subnet[1].assigned-addresses":[["text","2026-08-02 20:04:57.754194"]],
+	  "pkt4-received":[["text","2026-08-02 20:04:57.754194"]]}`)
 	logger, logs := logtest.CapturingLogger(slog.LevelDebug)
 	collector := collectorLoggingTo(logger, arguments)
 	wantUnhandled := []string{"subnet[1].assigned-addresses"}
@@ -346,9 +346,9 @@ func TestAMalformedSubnetKeyDoesNotFailTheScrape(t *testing.T) {
 
 	// Arrange
 	arguments := json.RawMessage(`{
-	  "subnet[1].total-addresses":[[121,"2026-08-02 20:04:57"]],
-	  "subnet[1].assigned-addresses":[[23,"2026-08-02 20:04:57"]],
-	  "subnet[1]_assigned-addresses":[[23,"2026-08-02 20:04:57"]]}`)
+	  "subnet[1].total-addresses":[[121,"2026-08-02 20:04:57.754194"]],
+	  "subnet[1].assigned-addresses":[[23,"2026-08-02 20:04:57.754194"]],
+	  "subnet[1]_assigned-addresses":[[23,"2026-08-02 20:04:57.754194"]]}`)
 	collector := collectorOf(arguments)
 
 	// Act

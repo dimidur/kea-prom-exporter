@@ -64,22 +64,12 @@ func TestDescribeSendsTheRoundsOwnFamiliesThenEachScrapers(t *testing.T) {
 	family := prometheus.NewDesc("scraper_family", "A scraper's family.", nil, nil)
 	collector := collect.New(nil, []collect.Scraper{describingScraper{fakeScraper{name: "first"}, family}},
 		logtest.QuietLogger, clocktest.Stopped)
-	want := []string{"kea_up", "kea_command_up", "kea_scrape_errors_total", "kea_scrape_duration_seconds", "scraper_family"}
 
 	// Act
-	sent := make(chan *prometheus.Desc, len(want)+1)
-	collector.Describe(sent)
-	close(sent)
+	described := promtest.DescribedNames(t, collector)
 
 	// Assert
-	var described []string
-	for desc := range sent {
-		for _, name := range want {
-			if strings.Contains(desc.String(), `fqName: "`+name+`"`) {
-				described = append(described, name)
-			}
-		}
-	}
+	want := []string{"kea_up", "kea_command_up", "kea_scrape_errors_total", "kea_scrape_duration_seconds", "scraper_family"}
 	if !slices.Equal(described, want) {
 		t.Errorf("Describe sent %v, want %v", described, want)
 	}

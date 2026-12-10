@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 )
 
@@ -73,12 +74,8 @@ func TestCollidingIdentitiesStayDistinct(t *testing.T) {
 	}{
 		{
 			// Both unnamed everywhere.
-			name: "no names at all",
-			status: `{"high-availability":[
-			  {"ha-mode":"hot-standby","ha-servers":{"local":{"role":"primary","state":"hot-standby"},
-			   "remote":{"age":1,"communication-interrupted":false,"in-touch":true}}},
-			  {"ha-mode":"hot-standby","ha-servers":{"local":{"role":"primary","state":"waiting"},
-			   "remote":{"age":2,"communication-interrupted":false,"in-touch":true}}}]}`,
+			name:   "no names at all",
+			status: string(keatest.UnnamedRelationships()),
 			want: `kea_dhcp4_ha_partner_last_contact_seconds{peer="",relationship=""} 1
 kea_dhcp4_ha_partner_last_contact_seconds{peer="",relationship="#1"} 2`,
 		},

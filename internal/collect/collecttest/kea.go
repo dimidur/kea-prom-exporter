@@ -25,9 +25,8 @@ type Call struct {
 // Kea is a collect.Caller that answers each command with the arguments
 // Replies holds for it. A command with no reply fails with an error naming
 // the command, and any command fails with its context's error once that is
-// done. Every call is
-// recorded with what its context held, and passed to OnCall when that is
-// set. Call is safe for concurrent use.
+// done. Every call is recorded with what its context held, and passed to
+// OnCall when that is set. Call is safe for concurrent use.
 type Kea struct {
 	Replies map[string]json.RawMessage
 	OnCall  func(command string)

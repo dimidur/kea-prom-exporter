@@ -21,7 +21,7 @@ func DriftedStatistics(t testing.TB) json.RawMessage {
 	t.Helper()
 	statistics := Statistics[json.RawMessage](t, StatisticGetAll)
 	for _, key := range FutureStatistics {
-		statistics[key] = json.RawMessage(`[[1,"2026-08-02 20:04:57"]]`)
+		statistics[key] = json.RawMessage(`[[1,"2026-08-02 20:04:57.754194"]]`)
 	}
 	// Marshal cannot fail: every value is a raw message that decoded.
 	arguments, _ := json.Marshal(statistics)
