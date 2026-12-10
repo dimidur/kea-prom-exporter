@@ -19,24 +19,11 @@ import (
 // namespace prefixes the metric families that describe Kea's DHCPv4 service.
 const namespace = "kea_dhcp4"
 
-// stateUnavailable is the state Kea records for a partner it failed to
-// reach.
-const stateUnavailable = "unavailable"
-
 // The values of scope_served's server label: this peer, or its partner.
 const (
 	serverLocal   = "local"
 	serverPartner = "partner"
 )
-
-// states are the HA states Kea knows, in the order Kea lists them
-// (ha_service_states.cc).
-var states = []string{
-	"backup", "communication-recovery", "hot-standby", "load-balancing",
-	"in-maintenance", "partner-down", "partner-in-maintenance",
-	"passive-backup", "ready", "syncing", "terminated", "waiting",
-	stateUnavailable,
-}
 
 // relationshipLabels is the label names relationship and peer, the pair that
 // identifies a relationship, followed by labelNames.
@@ -55,10 +42,10 @@ var (
 		"1 when Kea reports an HA relationship, 0 when the HA hook is not loaded.", nil, nil)
 	localState = stateset.NewFamily(namespace+"_ha_local_state",
 		"HA state of this peer: 1 for the current state, 0 for the others. Absent while Kea reports an empty state, one it cannot name.",
-		localStateField, states, relationshipLabels()...)
+		localStateField, knownStates, relationshipLabels()...)
 	partnerState = stateset.NewFamily(namespace+"_ha_partner_state",
 		"HA state of the partner as this peer last recorded it: 1 for the current state, 0 for the others. Absent until Kea has a state for the partner, because it reports an empty state until then.",
-		partnerStateField, states, relationshipLabels()...)
+		partnerStateField, knownStates, relationshipLabels()...)
 	relationshipInfo = prometheus.NewDesc(namespace+"_ha_relationship_info",
 		"An HA relationship as this peer sees it: its mode, this peer's role and the partner's, empty without a partner (info-metric; value always 1).",
 		relationshipLabels("mode", "role", "partner_role"), nil)

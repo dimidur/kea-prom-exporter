@@ -17,7 +17,7 @@ import (
 // onlyState is the set of every known HA state at 0 but current, at 1.
 func onlyState(current string) map[string]float64 {
 	set := map[string]float64{}
-	for _, state := range states {
+	for _, state := range knownStates {
 		set[state] = 0
 	}
 	set[current] = 1
@@ -115,7 +115,7 @@ func TestEachRelationshipHasAStateSetOfItsOwn(t *testing.T) {
 			current[labels["relationship"]] = labels["state"]
 		}
 	}
-	if want := map[string]int{"server1": len(states), "server3": len(states)}; !maps.Equal(sizes, want) {
+	if want := map[string]int{"server1": len(knownStates), "server3": len(knownStates)}; !maps.Equal(sizes, want) {
 		t.Errorf("local_state series by relationship = %v, want %v", sizes, want)
 	}
 	if want := map[string]string{"server1": "hot-standby", "server3": "partner-down"}; !maps.Equal(current, want) {

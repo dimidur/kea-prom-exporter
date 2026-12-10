@@ -2,8 +2,7 @@ package ha
 
 // The shape of the HA hook's part of Kea's status-get reply.
 //
-// One reason to change: the HA hook's response shape, which Kea versions
-// separately from the core statistics.
+// One reason to change: the HA hook's response shape.
 
 import "encoding/json"
 
@@ -22,6 +21,19 @@ const (
 	partnerConnectingClientsField  = partnerHalfPath + ".connecting-clients"
 	partnerAnalyzedPacketsField    = partnerHalfPath + ".analyzed-packets"
 )
+
+// stateUnavailable is the state Kea records for a partner it failed to
+// reach.
+const stateUnavailable = "unavailable"
+
+// knownStates are the HA states Kea knows, in the order Kea lists them
+// (ha_service_states.cc).
+var knownStates = []string{
+	"backup", "communication-recovery", "hot-standby", "load-balancing",
+	"in-maintenance", "partner-down", "partner-in-maintenance",
+	"passive-backup", "ready", "syncing", "terminated", "waiting",
+	stateUnavailable,
+}
 
 // localServer is the local half of a relationship. Kea sets server-name even
 // in the modes where it omits the remote half. The scopes stay raw, to be
