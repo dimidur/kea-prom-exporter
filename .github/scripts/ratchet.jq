@@ -38,9 +38,6 @@ def measures:
 # floor_at is the floor that coverage of the input sets under settings $s.
 def floor_at($s): [ ([. - $s.buffer, $s.cap] | min), $s.minimum ] | max | round2;
 
-# required is the coverage the input, a recorded floor or null, asks for.
-def required($s): [ (. // 0), $s.minimum ] | max;
-
 # sync brings the base in step with $run, a floored run: each measure of the
 # run without a floor gets its floor, the floors of the files in $gone and of
 # exempt files are dropped, and a floor outside the minimum and the cap is
@@ -74,12 +71,12 @@ def raise($s; $run):
 		       | .changes += ["raise \($measure.name) \($old)% -> \($candidate)%"]
 		  else . end);
 
-# shortfalls lists each measure of $run below what its floor in the base
-# requires.
-def shortfalls($s; $run):
+# shortfalls lists each measure of $run below its floor in the base, a base
+# synced with $run, which holds a floor of at least the minimum for each.
+def shortfalls($run):
 	.base as $base
 	| [ $run | measures
-	    | .at as $at | ($base | getpath($at) | required($s)) as $floor
+	    | .at as $at | ($base | getpath($at)) as $floor
 	    | select(.value + tolerance < $floor)
 	    | "  \(.name) \(.value | round2)% < required \($floor)%" ];
 

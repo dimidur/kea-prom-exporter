@@ -28,13 +28,13 @@ jobs:
   test:
     runs-on: ubuntu-latest
     env:
-      # A push to main here, not on a fork: the only runs that raise the
+      # A push to main here, not on a fork: the only runs that update the
       # floors and publish the coverage badge.
       MAIN_PUSH: >-
         ${{ github.event_name == 'push' && github.ref == 'refs/heads/main'
         && github.repository == 'dimidur/kea-prom-exporter' }}
     outputs:
-      floors-changed: ${{ steps.raise.outputs.changed }}
+      floors-changed: ${{ steps.update.outputs.changed }}
       coverage: ${{ steps.measure.outputs.coverage }}
     steps:
       # No token left in the checkout: this job runs the dependencies' code.
@@ -93,24 +93,24 @@ jobs:
           CGO_ENABLED=0 go build -trimpath -ldflags="-s -w"
           -o /tmp/kea-prom-exporter .
 
-      # A package whose name ends in "test" holds fakes and fixtures for the
-      # tests, and no other package may take such a name. The compiler lets
-      # production code import one, so this refuses a binary that does.
+      # CONTRIBUTING.md, "Test style": a package named "...test" is test
+      # support, and the compiler would let the binary import one.
       - name: the binary imports no test-support package
         run: |
           deps="$(go list -deps .)"
-          if grep -E '^github\.com/dimidur/kea-prom-exporter/.*test$' <<<"${deps}"; then
+          module="$(go list -m)"
+          if grep -F "${module}/" <<<"${deps}" | grep -E 'test$'; then
             echo "::error::the exporter imports a test-support package"
             exit 1
           fi
 
       # Last, so only a green job on main updates the floors. The changed
-      # baseline goes to raise-floors, which commits it.
+      # baseline goes to update-floors, which commits it.
       - name: update the coverage floors
-        id: raise
+        id: update
         if: env.MAIN_PUSH == 'true'
         run: .github/scripts/coverage-ratchet.sh bump --reuse >> "${GITHUB_OUTPUT}"
-      - if: steps.raise.outputs.changed == 'true'
+      - if: steps.update.outputs.changed == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: coverage-baseline
@@ -128,7 +128,7 @@ jobs:
   # The coverage bot commits the updated floors to main. Why it does so from a
   # job of its own: docs/explanation/project.md, "Coverage is held to a
   # ratchet".
-  raise-floors:
+  update-floors:
     needs: test
     if: needs.test.outputs.floors-changed == 'true'
     runs-on: ubuntu-latest

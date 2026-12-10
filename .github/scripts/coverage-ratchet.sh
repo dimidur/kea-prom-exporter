@@ -7,10 +7,8 @@
 # The rules, and the settings' defaults, are in ratchet.jq beside this
 # script.
 #
-# The baseline is in step with a run when every file the run measured and the
-# total have a floor, no floor is of a file that no longer exists or is
-# exempt, and every floor lies between the minimum and the cap. A file with no
-# statements is not in the run, and keeps its floor while it exists.
+# When the baseline is in step with a run: docs/explanation/project.md, "The
+# floors are of the files that exist".
 #
 # Usage:
 #   .github/scripts/coverage-ratchet.sh [check|sync|seed|bump|total] [--reuse]
@@ -197,7 +195,7 @@ ratchet_check() {
 	changes="$(changes_of "${synced}" "    ")"
 	# shellcheck disable=SC2016 # the $ names are jq's, not the shell's
 	shortfalls="$(ratchet_jq -r --slurpfile current "${current}" \
-		'include "ratchet"; (.base | settings) as $s | shortfalls($s; $current[0] | floored($s)) | join("\n")' <<<"${synced}")"
+		'include "ratchet"; (.base | settings) as $s | shortfalls($current[0] | floored($s)) | join("\n")' <<<"${synced}")"
 	if [[ -n "${changes}" || -n "${shortfalls}" ]]; then
 		echo "coverage ratchet FAILED:"
 		if [[ -n "${changes}" ]]; then

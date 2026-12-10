@@ -50,17 +50,17 @@ the cap and the buffer below are settings in `coverage-baseline.json`.
   `exempt`, which takes it out of the per-file floors; the total still
   counts it.
 - **The floors are of the files that exist.** A change that adds a file,
-  removes one, or leaves a floor outside the minimum and the cap fails the
-  check until it carries the baseline the ratchet's `sync` writes for it: the
-  new file's floor, the removed file's dropped, the stray floor moved to the
-  nearer bound. Otherwise a file moved or added would go unguarded until the
-  next merge, a floor of a file that is gone would bind nothing, and a
-  lowered cap would bind only floors raised after it. A file with no
-  statements is not measured, and keeps its floor while it exists, as the
-  bot below requires.
-- **Only `main` raises them.** After a merge, `main` raises the floors once its
-  test job is green, so a raised floor only ever reflects merged code. Apart
-  from the `sync` a change that adds or removes a file carries, a pull
+  removes one, makes one exempt, or leaves a floor outside the minimum and the
+  cap fails the check until it carries the baseline the ratchet's `sync`
+  writes for it: the new file's floor, the removed or exempt file's dropped,
+  the stray floor moved to the nearer bound. Otherwise a file moved or added
+  would go unguarded until the next merge, a floor of a file that is gone or
+  exempt would bind nothing, and a lowered cap would bind only floors raised
+  after it. A file with no statements is not measured, and keeps its floor
+  while it exists, as the bot below requires.
+- **Only `main` updates them.** After a merge, `main` updates the floors once
+  its test job is green, so an updated floor only ever reflects merged code.
+  Apart from the `sync` a change that adds or removes a file carries, a pull
   request leaves the floors alone; editing them needs a strong reason, stated
   for review. The check itself never writes the baseline, so what a change
   carries is what was reviewed.

@@ -224,7 +224,7 @@ assert_check_against_floor() {
 @test "ratchet check: a baseline out of step with the run fails, and stays as it is" {
 	# A change that adds or removes a file carries the baseline sync writes
 	# for it, so the floors are never of files that no longer exist and no
-	# file goes unguarded until main raises them. The check only says so.
+	# file goes unguarded until main updates them. The check only says so.
 
 	# Arrange
 	ratchet_repo
