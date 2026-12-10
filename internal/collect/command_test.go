@@ -1,4 +1,4 @@
-package control_test
+package collect_test
 
 import (
 	"encoding/json"
@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dimidur/kea-prom-exporter/internal/control"
-	"github.com/dimidur/kea-prom-exporter/internal/control/controltest"
+	"github.com/dimidur/kea-prom-exporter/internal/collect"
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 )
 
 // Tests for command.go: decoding the reply of a command sent through a
@@ -17,10 +17,10 @@ func TestAReplyArrivesDecodedAsTheTypeAsked(t *testing.T) {
 	// A reply read through Send arrives decoded as the type Send is given.
 
 	// Arrange
-	command := controltest.StubCommand{Command: "status-get", Arguments: json.RawMessage(`{"pid":7}`)}
+	command := collecttest.StubCommand{Command: "status-get", Arguments: json.RawMessage(`{"pid":7}`)}
 
 	// Act
-	got, err := control.Send[struct{ PID int }](t.Context(), command)
+	got, err := collect.Send[struct{ PID int }](t.Context(), command)
 
 	// Assert
 	if err != nil || got.PID != 7 {
@@ -34,10 +34,10 @@ func TestAFailedCommandIsReportedAsItIs(t *testing.T) {
 
 	// Arrange
 	failure := errors.New(`kea call "status-get": refused`)
-	command := controltest.StubCommand{Command: "status-get", Err: failure}
+	command := collecttest.StubCommand{Command: "status-get", Err: failure}
 
 	// Act
-	_, err := control.Send[struct{}](t.Context(), command)
+	_, err := collect.Send[struct{}](t.Context(), command)
 
 	// Assert
 	if err != failure {
@@ -51,10 +51,10 @@ func TestAReplyThatDoesNotDecodeNamesItsCommand(t *testing.T) {
 	// decoder's reason.
 
 	// Arrange
-	command := controltest.StubCommand{Command: "status-get", Arguments: json.RawMessage(`{"pid":"seven"}`)}
+	command := collecttest.StubCommand{Command: "status-get", Arguments: json.RawMessage(`{"pid":"seven"}`)}
 
 	// Act
-	_, err := control.Send[struct{ PID int }](t.Context(), command)
+	_, err := collect.Send[struct{ PID int }](t.Context(), command)
 
 	// Assert
 	var typeErr *json.UnmarshalTypeError

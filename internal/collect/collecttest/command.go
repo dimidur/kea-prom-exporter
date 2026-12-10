@@ -1,5 +1,4 @@
-// Package controltest provides a stub of control.Command.
-package controltest
+package collecttest
 
 // A control command whose reply is set in advance.
 //
@@ -10,7 +9,7 @@ import (
 	"encoding/json"
 )
 
-// StubCommand is a control.Command named Command whose Send returns
+// StubCommand is a collect.Command named Command whose Send returns
 // Arguments, or fails with Err when that is set.
 type StubCommand struct {
 	Command   string

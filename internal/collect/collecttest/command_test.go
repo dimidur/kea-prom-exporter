@@ -1,4 +1,4 @@
-package controltest
+package collecttest
 
 import (
 	"encoding/json"

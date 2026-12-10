@@ -10,8 +10,6 @@ import (
 	"encoding/json"
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect"
-	"github.com/dimidur/kea-prom-exporter/internal/control"
-	"github.com/dimidur/kea-prom-exporter/internal/control/controltest"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -20,14 +18,14 @@ import (
 // returned.
 type ScraperCollector struct {
 	Scraper collect.Scraper
-	Command control.Command
+	Command collect.Command
 	Err     error
 }
 
 // NewScraperCollector returns a ScraperCollector that runs scraper on its
 // own, its command stubbed to return arguments.
 func NewScraperCollector(scraper collect.Scraper, arguments json.RawMessage) *ScraperCollector {
-	return &ScraperCollector{Scraper: scraper, Command: controltest.StubCommand{Command: scraper.Command(), Arguments: arguments}}
+	return &ScraperCollector{Scraper: scraper, Command: StubCommand{Command: scraper.Command(), Arguments: arguments}}
 }
 
 // Describe sends the scraper's families.

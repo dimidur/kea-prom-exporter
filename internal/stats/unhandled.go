@@ -7,12 +7,12 @@ package stats
 import (
 	"log/slog"
 
-	"github.com/dimidur/kea-prom-exporter/internal/unhandled"
+	"github.com/dimidur/kea-prom-exporter/internal/collect"
 )
 
 // newUnhandled returns a count of the statistics that cannot be read, each
 // logged to log the first time it is noted.
-func newUnhandled(log *slog.Logger) *unhandled.Keys {
-	return unhandled.NewKeys(unhandledStatistics, log,
+func newUnhandled(log *slog.Logger) *collect.UnhandledKeys {
+	return collect.NewUnhandledKeys(unhandledStatistics, log,
 		"unhandled statistic; extend the statistics mapping to handle it", "statistic")
 }

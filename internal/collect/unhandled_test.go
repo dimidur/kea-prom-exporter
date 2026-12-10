@@ -1,4 +1,4 @@
-package unhandled_test
+package collect_test
 
 import (
 	"fmt"
@@ -7,19 +7,19 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
-	"github.com/dimidur/kea-prom-exporter/internal/unhandled"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 )
 
-// Tests for keys.go: noting, logging and counting what Kea reports that the
-// exporter cannot read.
+// Tests for unhandled.go: noting, logging and counting what Kea reports that
+// the exporter cannot read.
 
-// keysLoggingTo returns Keys logging to logger.
-func keysLoggingTo(logger *slog.Logger) *unhandled.Keys {
-	return unhandled.NewKeys(prometheus.NewDesc("test_unhandled", "Test unhandled keys.", nil, nil),
+// unhandledKeysLoggingTo returns UnhandledKeys logging to logger.
+func unhandledKeysLoggingTo(logger *slog.Logger) *collect.UnhandledKeys {
+	return collect.NewUnhandledKeys(prometheus.NewDesc("test_unhandled", "Test unhandled keys.", nil, nil),
 		logger, "unhandled test key", "key")
 }
 
@@ -41,7 +41,7 @@ func TestEachUnhandledKeyIsLoggedOnceAtDebug(t *testing.T) {
 
 	// Arrange
 	logger, records := logtest.CapturingLogger(slog.LevelDebug)
-	keys := keysLoggingTo(logger)
+	keys := unhandledKeysLoggingTo(logger)
 
 	// Act
 	for _, key := range []string{"a", "b", "a"} {
@@ -63,7 +63,7 @@ func TestTheUnhandledGaugeCountsDistinctKeys(t *testing.T) {
 	// level to discover.
 
 	// Arrange
-	keys := keysLoggingTo(logtest.QuietLogger)
+	keys := unhandledKeysLoggingTo(logtest.QuietLogger)
 	for _, key := range []string{"a", "b", "a"} {
 		keys.Note(key)
 	}
@@ -84,7 +84,7 @@ func TestConcurrentNotesCountEveryKeyOnce(t *testing.T) {
 	// lost shows in the gauge.
 
 	// Arrange
-	keys := keysLoggingTo(logtest.QuietLogger)
+	keys := unhandledKeysLoggingTo(logtest.QuietLogger)
 	const distinctKeys = 16
 
 	// Act

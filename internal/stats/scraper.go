@@ -11,8 +11,7 @@ import (
 	"encoding/json"
 	"log/slog"
 
-	"github.com/dimidur/kea-prom-exporter/internal/control"
-	"github.com/dimidur/kea-prom-exporter/internal/unhandled"
+	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -22,7 +21,7 @@ const cmdStatisticGetAll = "statistic-get-all"
 // Scraper scrapes statistic-get-all: where what it cannot read is noted,
 // and where it logs. Make one with NewScraper; the zero value is not usable.
 type Scraper struct {
-	unhandled *unhandled.Keys
+	unhandled *collect.UnhandledKeys
 	log       *slog.Logger
 }
 
@@ -47,10 +46,10 @@ func (Scraper) Describe(out chan<- *prometheus.Desc) {
 // reports, then the count of statistics it could not read, whether the
 // command succeeded or not. It returns the error if the command failed or its
 // reply did not decode.
-func (s Scraper) Scrape(ctx context.Context, statisticGetAll control.Command, out chan<- prometheus.Metric) error {
+func (s Scraper) Scrape(ctx context.Context, statisticGetAll collect.Command, out chan<- prometheus.Metric) error {
 	defer s.unhandled.Emit(out)
 	// Kea returns: {"<stat-name>": [[value, "timestamp"], ...]}.
-	stats, err := control.Send[map[string]json.RawMessage](ctx, statisticGetAll)
+	stats, err := collect.Send[map[string]json.RawMessage](ctx, statisticGetAll)
 	if err != nil {
 		return err
 	}

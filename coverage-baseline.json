@@ -20,16 +20,19 @@
     "internal/collect/collector.go": {
       "statements": 95
     },
+    "internal/collect/collecttest/command.go": {
+      "statements": 95
+    },
     "internal/collect/collecttest/kea.go": {
       "statements": 95
     },
     "internal/collect/collecttest/scraper.go": {
       "statements": 95
     },
-    "internal/control/command.go": {
+    "internal/collect/command.go": {
       "statements": 95
     },
-    "internal/control/controltest/command.go": {
+    "internal/collect/unhandled.go": {
       "statements": 95
     },
     "internal/kea/client.go": {
@@ -147,9 +150,6 @@
       "statements": 95
     },
     "internal/tbtest/recording.go": {
-      "statements": 95
-    },
-    "internal/unhandled/keys.go": {
       "statements": 95
     },
     "logging.go": {

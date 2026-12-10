@@ -1,6 +1,4 @@
-// Package control decodes the reply of a control command sent through a
-// Command.
-package control
+package collect
 
 // What a control command bound to its Kea provides, and how its reply is
 // decoded.

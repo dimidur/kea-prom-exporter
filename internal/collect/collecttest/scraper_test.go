@@ -6,8 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/dimidur/kea-prom-exporter/internal/control"
-	"github.com/dimidur/kea-prom-exporter/internal/control/controltest"
+	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -25,7 +24,7 @@ func (s sendingScraper) Command() string { return s.name }
 func (sendingScraper) Describe(chan<- *prometheus.Desc) {}
 
 // Scrape sends the command and returns its error.
-func (sendingScraper) Scrape(ctx context.Context, command control.Command, _ chan<- prometheus.Metric) error {
+func (sendingScraper) Scrape(ctx context.Context, command collect.Command, _ chan<- prometheus.Metric) error {
 	_, err := command.Send(ctx)
 	return err
 }
@@ -36,7 +35,7 @@ func TestAScraperCollectorRunsOneScraperAsARegistryDoes(t *testing.T) {
 
 	// Arrange
 	collector := NewScraperCollector(sendingScraper{name: "first"}, json.RawMessage(`{}`))
-	failing := &ScraperCollector{Scraper: sendingScraper{name: "first"}, Command: controltest.StubCommand{Err: errors.New("no reply")}}
+	failing := &ScraperCollector{Scraper: sendingScraper{name: "first"}, Command: StubCommand{Err: errors.New("no reply")}}
 
 	// Act
 	families := promtest.Gather(t, collector)

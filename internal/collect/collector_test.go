@@ -13,7 +13,6 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
 	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
-	"github.com/dimidur/kea-prom-exporter/internal/control"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/prometheus/client_golang/prometheus"
@@ -40,7 +39,7 @@ func (s fakeScraper) Command() string { return s.name }
 func (fakeScraper) Describe(chan<- *prometheus.Desc) {}
 
 // Scrape sends the command and returns err, whatever Kea answers.
-func (s fakeScraper) Scrape(ctx context.Context, command control.Command, _ chan<- prometheus.Metric) error {
+func (s fakeScraper) Scrape(ctx context.Context, command collect.Command, _ chan<- prometheus.Metric) error {
 	_, _ = command.Send(ctx)
 	return s.err
 }
@@ -182,7 +181,7 @@ type flakyScraper struct {
 }
 
 // Scrape fails while failures remain.
-func (s *flakyScraper) Scrape(_ context.Context, _ control.Command, _ chan<- prometheus.Metric) error {
+func (s *flakyScraper) Scrape(_ context.Context, _ collect.Command, _ chan<- prometheus.Metric) error {
 	if s.failures > 0 {
 		s.failures--
 		return errNoReply

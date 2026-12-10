@@ -1,5 +1,6 @@
 // Package collecttest provides a collect.Caller that answers each command
-// from a table, and a collector that runs one collect.Scraper on its own.
+// from a table, a collect.Command whose reply is set in advance, and a
+// collector that runs one collect.Scraper on its own.
 package collecttest
 
 // A Kea that answers each command from a table.

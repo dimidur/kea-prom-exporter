@@ -8,7 +8,6 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
 	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
-	"github.com/dimidur/kea-prom-exporter/internal/control"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/prometheus/client_golang/prometheus"
@@ -32,7 +31,7 @@ func (s *recordingScraper) Command() string { return s.name }
 func (s *recordingScraper) Describe(chan<- *prometheus.Desc) {}
 
 // Scrape sends the command and records what it was sent as and got back.
-func (s *recordingScraper) Scrape(ctx context.Context, command control.Command, _ chan<- prometheus.Metric) error {
+func (s *recordingScraper) Scrape(ctx context.Context, command collect.Command, _ chan<- prometheus.Metric) error {
 	s.sentAs = command.Name()
 	arguments, err := command.Send(ctx)
 	s.arguments = arguments

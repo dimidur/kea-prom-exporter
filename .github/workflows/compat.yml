@@ -16,7 +16,6 @@ name: compat
       - fake_process_test.go
       - internal/clocktest/**
       - internal/collect/collecttest/**
-      - internal/control/controltest/**
       - internal/kea/keatest/**
       - internal/logtest/**
       - internal/promtest/**

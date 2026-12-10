@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
-	"github.com/dimidur/kea-prom-exporter/internal/control/controltest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
@@ -369,7 +368,7 @@ func TestTheUnhandledCountOutlivesAFailedStatisticGetAll(t *testing.T) {
 	// Arrange: one scrape that sees the drift, then Kea stops answering.
 	collector := collectorOf(keatest.DriftedStatistics(t))
 	promtest.CollectAll(collector)
-	collector.Command = controltest.StubCommand{Command: cmdStatisticGetAll, Err: errors.New("no reply")}
+	collector.Command = collecttest.StubCommand{Command: cmdStatisticGetAll, Err: errors.New("no reply")}
 
 	// Act
 	families := promtest.Gather(t, collector)
