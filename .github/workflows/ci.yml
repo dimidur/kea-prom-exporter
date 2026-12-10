@@ -289,7 +289,7 @@ jobs:
             go.mod
             go.sum
       - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       # The commit-msg hook's commitlint, and what it depends on, which
       # Renovate moves only with commitlint itself. The tools module has no
       # packages but its tools, which the pattern `tool` names.
