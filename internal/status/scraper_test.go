@@ -89,13 +89,12 @@ func TestTheScraperSendsStatusGetAndReportsItsHAList(t *testing.T) {
 }
 
 func TestStatusGetDecodeErrorFailsTheScrape(t *testing.T) {
-	// A status-get whose arguments do not decode is a broken scrape, not an
-	// absent HA hook. Swallowing the error would report kea_up 1 with no HA
-	// metrics, indistinguishable from the hook not being loaded. Arguments
-	// that are not an object fail the same way as an HA list that is not a
-	// list, even with readable health fields beside it. The unhandled count
-	// is still sent, so an alert on it keeps its series through a failed
-	// scrape.
+	// A status-get whose arguments do not decode is a broken scrape.
+	// Swallowing the error would report kea_up 1 for a reply whose HA state
+	// could not be read. Arguments that are not an object, and an HA list
+	// that is not a list, both fail the command, and the error names
+	// status-get. The unhandled count is still sent, so an alert on it keeps
+	// its series through a failed scrape.
 	tests := []struct {
 		name      string
 		arguments func(t *testing.T) json.RawMessage
@@ -121,6 +120,43 @@ func TestStatusGetDecodeErrorFailsTheScrape(t *testing.T) {
 				t.Errorf("%d unhandled_status_fields series after a failed scrape, want 1", got)
 			}
 		})
+	}
+}
+
+func TestAnHAListThatDoesNotDecodeKeepsTheDaemonHealth(t *testing.T) {
+	// An HA list that does not decode fails the command, and no HA metric
+	// is sent, but the daemon's health fields beside it are exported as on
+	// any scrape.
+
+	// Arrange: every family the healthy capture yields apart from the HA ones.
+	const haPrefix = "kea_dhcp4_ha_"
+	var others []string
+	for _, family := range promtest.Gather(t, collectorOf(capture(t))) {
+		if !strings.HasPrefix(family.GetName(), haPrefix) {
+			others = append(others, family.GetName())
+		}
+	}
+	if len(others) == 0 {
+		t.Fatal("the healthy capture yields no family besides the HA ones")
+	}
+	collector := collectorOf(derived(t, func(arguments map[string]any) { arguments["high-availability"] = "not-a-list" }))
+
+	// Act
+	families := promtest.Gather(t, collector)
+
+	// Assert
+	if collector.Err == nil || !strings.Contains(collector.Err.Error(), "decode status-get arguments") {
+		t.Errorf("Scrape error = %v, want the decode failure attributed to status-get", collector.Err)
+	}
+	for _, family := range others {
+		if got := promtest.FamilySize(families, family); got == 0 {
+			t.Errorf("%s has no series beside an HA list that does not decode, want it exported", family)
+		}
+	}
+	for _, family := range families {
+		if strings.HasPrefix(family.GetName(), haPrefix) {
+			t.Errorf("%s exported from an HA list that does not decode, want no HA metric", family.GetName())
+		}
 	}
 }
 

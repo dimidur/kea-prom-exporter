@@ -129,10 +129,14 @@ null, is left out and not counted: that is how Kea reports a value it does not
 have. The sockets' error list is the one field whose absence is a value: Kea
 lists errors only when the sockets are not ready, so no list, or a null one, is
 0 errors. The HA list is the exception the other way: one that does not decode
-fails the command, since an HA metric read from half a list would misreport a
-pair. Inside the list, the fields a later Kea might reshape without changing
-the list are read one by one like the health fields, so a value of the wrong
-type costs only its own series and is counted.
+fails the command and sends no HA metric, since an HA metric read from half a
+list would misreport a pair. The daemon's health fields beside it are still
+sent: the list is decoded apart from them, so a change in its shape costs only
+the HA metrics, and an upgrade that reshapes the HA report is when the
+daemon's own health is most worth seeing. Inside the list, the fields a later
+Kea might reshape without changing the list are read one by one like the
+health fields, so a value of the wrong type costs only its own series and is
+counted.
 
 The count has its own family rather than joining
 `kea_exporter_unhandled_statistics`, whose name and baseline are about

@@ -50,8 +50,10 @@ func (Scraper) Describe(out chan<- *prometheus.Desc) {
 }
 
 // Scrape sends status-get and the metrics its reply yields. It returns the
-// error if the command failed or its reply could not be read; a health field
-// that cannot be read costs only its own metrics, and is counted.
+// error if the command failed or its reply could not be read. A health field
+// that cannot be read costs only its own metrics, and is counted; an HA list
+// that cannot be read costs every HA metric and fails the command, but the
+// daemon's health fields are still sent.
 func (s Scraper) Scrape(ctx context.Context, statusGet control.Command, out chan<- prometheus.Metric) error {
 	defer s.unhandled.Emit(out)
 	arguments, err := control.Send[map[string]json.RawMessage](ctx, statusGet)
@@ -60,12 +62,13 @@ func (s Scraper) Scrape(ctx context.Context, statusGet control.Command, out chan
 	}
 	// Kea's times are as of its reply, which has just arrived.
 	now := s.now()
-	if err := ha.Emit(out, arguments, s.unhandled); err != nil {
-		return fmt.Errorf("decode %s arguments: %w", cmdStatusGet, err)
-	}
+	haErr := ha.Emit(out, arguments, s.unhandled)
 	emitSockets(out, arguments, s.unhandled)
 	emitService(out, arguments, s.unhandled)
 	emitTimes(out, arguments, now, s.unhandled)
 	emitThreading(out, arguments, s.unhandled)
+	if haErr != nil {
+		return fmt.Errorf("decode %s arguments: %w", cmdStatusGet, haErr)
+	}
 	return nil
 }

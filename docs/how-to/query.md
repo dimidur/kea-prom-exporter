@@ -163,8 +163,9 @@ abs(kea_dhcp4_ha_partner_clock_skew_seconds) > 15
 Kea stops measuring the skew while the partner is unavailable, so the series
 is absent then and this alert stays silent during a failover, by design.
 
-These series come from a successful `status-get`, so a failed scrape leaves
-them absent and each query above silent. Alert on `kea_up == 0` beside them.
+These series come from `status-get`, so a scrape that cannot read it leaves
+them absent and each query above silent; when only the HA list cannot be read,
+only the HA series are absent. Alert on `kea_up == 0` beside them.
 
 ## When a server restarted
 
