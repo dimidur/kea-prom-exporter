@@ -86,6 +86,30 @@ func TestMultiThreadingOffLeavesOutItsFields(t *testing.T) {
 	}
 }
 
+func TestANullQueueAverageLeavesOutOnlyItsWindow(t *testing.T) {
+	// Kea writes every average as a number; a null one, which it never sends,
+	// is defended against as a field left out: its window has no series
+	// rather than a confident 0, the others are still exported, and nothing
+	// is counted.
+
+	// Arrange
+	collector := collectorOf(derived(t, func(arguments map[string]any) {
+		arguments["packet-queue-statistics"] = []any{1.5, nil, 3.5}
+	}))
+
+	// Act
+	families := promtest.Gather(t, collector)
+
+	// Assert
+	want := map[string]float64{"10": 1.5, "1000": 3.5}
+	if got := promtest.ValuesByLabel(families, "kea_dhcp4_packet_queue_length_average", "window"); !maps.Equal(got, want) {
+		t.Errorf("packet_queue_length_average = %v, want %v", got, want)
+	}
+	if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 0 {
+		t.Errorf("unhandled_status_fields = %v, want 0", got)
+	}
+}
+
 func TestAQueueStatisticOfTheWrongShapeIsCounted(t *testing.T) {
 	// Kea sends one average per window, three in all. A list of another
 	// length, or of something other than numbers, cannot be matched to the

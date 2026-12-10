@@ -48,9 +48,10 @@ func emitThreading(out chan<- prometheus.Metric, arguments map[string]json.RawMe
 
 // emitQueueAverages sends the queue's average length over each window from
 // raw, the list of averages. A list of another length cannot be matched to
-// the windows, so it sends nothing and is noted.
+// the windows, so it sends nothing and is noted. A null average is one left
+// out, as a null field is, so its window sends nothing rather than a 0.
 func emitQueueAverages(out chan<- prometheus.Metric, raw json.RawMessage, unhandled noter) {
-	averages, ok := field.Read[[]float64](raw, queueStatsField, unhandled)
+	averages, ok := field.Read[[]*float64](raw, queueStatsField, unhandled)
 	if !ok {
 		return
 	}
@@ -59,6 +60,8 @@ func emitQueueAverages(out chan<- prometheus.Metric, raw json.RawMessage, unhand
 		return
 	}
 	for i, window := range queueWindows {
-		out <- prometheus.MustNewConstMetric(packetQueueLengthAverage, prometheus.GaugeValue, averages[i], window)
+		if average := averages[i]; average != nil {
+			out <- prometheus.MustNewConstMetric(packetQueueLengthAverage, prometheus.GaugeValue, *average, window)
+		}
 	}
 }

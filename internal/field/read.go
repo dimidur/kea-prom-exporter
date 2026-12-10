@@ -21,7 +21,9 @@ var null = []byte("null")
 // true only when the field is present and decodes. Missing or null is how Kea
 // leaves a value out, so it is neither read nor noted; a value that does not
 // decode is noted to unhandled under name. Decoding into an array fills a
-// short one with zeros, so Read does not check an array Value's length.
+// short one with zeros, so Read does not check an array Value's length, and a
+// null element decodes as its type's zero value, so a caller that must tell
+// a null element from a zero reads pointers.
 func Read[Value any](raw json.RawMessage, name string, unhandled noter) (Value, bool) {
 	var value Value
 	if len(raw) == 0 || bytes.Equal(raw, null) {
