@@ -51,16 +51,18 @@ Their versions are pinned under `.github/`; when reproducing a CI failure
 locally, run the pinned version rather than `@latest`.
 
 A change that drops statement coverage below a floor in
-`coverage-baseline.json`, or any Go file with statements or the total below
-the baseline's `minimum`, fails; add tests rather than lower a floor.
+`coverage-baseline.json`, or any Go file with statements, other than an
+exempt one, or the total below the baseline's `minimum`, fails; add tests
+rather than lower a floor.
 `.github/scripts/coverage-ratchet.sh` runs the same check locally. A change
 that adds, removes or moves a Go file with statements also fails it until the
 baseline matches: run `.github/scripts/coverage-ratchet.sh sync` and commit
 what it writes with the change.
 
-`main.go` is the application root and is exempt from the per-file floors, so
-it holds wiring only: logic belongs in `run.go` or a package under
-`internal/`, where its tests can reach it. Production code never carries
+`main.go`, the application root, is exempt
+([why](docs/explanation/project.md#coverage-is-held-to-a-ratchet)), so it
+holds wiring only: logic belongs in `run.go` or a package under `internal/`,
+where its tests can reach it. Production code never carries
 anything that exists only for a test, such as a variable a test swaps.
 
 Logic that decides what CI commits or publishes lives in `.github/scripts/`,
@@ -119,31 +121,30 @@ enforced at config time, not in the `status-get` response:
 - Server names must be unique across *all* relationships.
 - More than one relationship requires *every* one to be hot-standby.
 
-Fields of one partner also have to agree, as Kea writes them:
+Fields of one partner also have to agree, as Kea writes them. What Kea writes
+in the counts, the clock skew and the scopes, and when, is in the metrics
+explanation, under
+[Which peer counts failure detection](docs/explanation/metrics.md#which-peer-counts-failure-detection),
+[Partner metrics before Kea has a partner state](docs/explanation/metrics.md#partner-metrics-before-kea-has-a-partner-state)
+and [Scopes served](docs/explanation/metrics.md#scopes-served); a payload
+follows those, and also these:
 
 - With the partner in touch, `communication-interrupted: true` needs an `age`
   of at least `max-response-delay` divided by 1000 and rounded down (60 by
   default).
-- `unacked-clients-left` is `max-unacked-clients` (10 by default) minus
-  `unacked-clients`, plus one, while communication is interrupted and no more
-  than that many are unanswered, and 0 otherwise.
-- `clock-skew` and both halves' `system-time` are set together and nulled
-  together: null before the first successful heartbeat, and again once the
-  partner is unavailable.
-- `in-touch` is false only before the first heartbeat result, with `age` 0, an
-  empty `last-state`, and the local half serving no scopes, usually
-  `waiting` (`in-maintenance` if the partner sent `ha-maintenance-notify`);
+- Both halves' `system-time` are set and nulled with `clock-skew`.
+- `in-touch` is false only before the first heartbeat result, with the local
+  half serving no scopes, usually `waiting` (`in-maintenance` if the partner
+  sent `ha-maintenance-notify`);
   after a failed heartbeat the partner is in touch and `unavailable`.
-- `last-scopes` changes only on a successful heartbeat, so once the partner is
-  unavailable it keeps the scopes the partner last served. Kea keeps each name
-  once, drops empty ones, and lists them sorted.
-- The local `scopes` hold the names of primary and secondary servers: by
-  default this server's own when it is one of those (a standby or a backup
-  serves none), on failover every one of them, and after an `ha-scopes`
-  command any configured peer's.
-- A peer in `terminated` stops its heartbeat but keeps the partner's
-  `last-state`, `last-scopes` and `clock-skew` as last heard, with
-  communication interrupted once `max-response-delay` has passed.
+- Kea keeps each name in `last-scopes` once, drops empty ones, and lists them
+  sorted.
+- The local `scopes` are, by default, this server's own name when it is a
+  primary or a secondary, and every primary's and secondary's name on
+  failover.
+- A peer in `terminated` keeps the partner's `clock-skew` as last heard, as it
+  does the state and scopes, with communication interrupted once
+  `max-response-delay` has passed.
 
 Shape a new HA payload on the hub-and-spoke example in the Kea Administrator
 Reference Manual (ARM) and satisfy yourself the daemon would accept it.

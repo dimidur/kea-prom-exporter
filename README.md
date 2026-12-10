@@ -77,11 +77,13 @@ How-to:
   source, shutdown, Kubernetes, your own image.
 - [Scraping it](docs/how-to/scrape.md): Prometheus and Grafana Alloy.
 - [Querying the metrics](docs/how-to/query.md): PromQL that does not
-  double-count, and configured subnets only.
+  double-count, configured subnets only, and alerts on a server's health, HA
+  state and restarts.
 
 Reference:
 
-- [Metrics](docs/reference/metrics.md): every metric, its labels and meaning.
+- [Metrics](docs/reference/metrics.md): every metric, its type, labels and
+  meaning.
 - [Configuration](docs/reference/configuration.md): every flag and
   environment variable.
 

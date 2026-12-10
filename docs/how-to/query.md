@@ -1,8 +1,9 @@
 # Querying the metrics
 
-How to read the exporter's metrics in PromQL without double-counting, and how
-to keep to configured subnets. What each metric is, is in the
-[metric reference](../reference/metrics.md).
+How to read the exporter's metrics in PromQL: counting without
+double-counting, keeping to configured subnets, and alerting on whether a
+server is serving, its HA state and when it restarted. What each metric is, is
+in the [metric reference](../reference/metrics.md).
 
 ## Counting events without double-counting them
 
@@ -31,17 +32,10 @@ sum by (cause) (rate(kea_dhcp4_allocation_failures_by_cause_total[5m]))
 Despite what Kea's ARM says, that statistic is not the total: it is a peer of
 `no-pools`, counting failures after at least one allocation attempt.
 
-Several statistics are deliberately **not** exported (why is in
-[the metrics explanation](../explanation/metrics.md)):
-
-- the `pkt4-received` / `pkt4-sent` grand totals;
-- the server-wide `assigned-addresses` and `declined-addresses`;
-- the per-pool statistics;
-- `v4-allocation-fail-classes`;
-- the per-subnet `subnet[N].v4-allocation-fail*` keys: the allocation-failure
-  metrics are server-wide;
-- the server-wide `v4-lease-reuses` and `v4-reservation-conflicts`, the sums
-  of their per-subnet keys.
+Some Kea statistics are deliberately **not** exported: which ones, and why,
+is in the metrics explanation, under
+[allocation failures](../explanation/metrics.md#allocation-failures-are-two-metrics)
+and [totals](../explanation/metrics.md#totals-of-other-series-are-not-exported).
 
 **Dropped packets.** The reasons sum to the total:
 
@@ -160,8 +154,9 @@ before Kea logs anything, on the skew's size whichever clock is ahead:
 abs(kea_dhcp4_ha_partner_clock_skew_seconds) > 15
 ```
 
-Kea stops measuring the skew while the partner is unavailable, so the series
-is absent then and this alert stays silent during a failover, by design.
+The skew is absent while the partner is unavailable
+([why](../explanation/metrics.md#partner-metrics-before-kea-has-a-partner-state)),
+so this alert stays silent during a failover, by design.
 
 These series come from `status-get`, so a scrape that cannot read it leaves
 them absent and each query above silent; when only the HA list cannot be read,

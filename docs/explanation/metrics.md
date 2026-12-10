@@ -242,12 +242,17 @@ cleared it because the partner is unavailable.
 
 Kea counts only the traffic a peer does not serve itself, and only while
 communication is interrupted: that is how a peer judges whether its partner
-still answers its own clients. A standby in hot-standby, or either peer in
-load-balancing, produces the counts. A hot-standby primary normally serves all
-the traffic, so its counts stay 0 and its
-`kea_dhcp4_ha_partner_unacked_clients_left` reads `max-unacked-clients` plus
-one during an interruption; it takes over on the interruption alone. Narrowing
-its scopes with the `ha-scopes` command makes it count.
+still answers its own clients. Kea's `unacked-clients-left` is
+`max-unacked-clients` (10 by default) minus the clients left unanswered, plus
+one, while communication is interrupted and no more than that many are
+unanswered, and 0 otherwise.
+
+A standby in hot-standby, or either peer in load-balancing, produces the
+counts. A hot-standby primary normally serves all the traffic, so its counts
+stay 0 and its `kea_dhcp4_ha_partner_unacked_clients_left` reads
+`max-unacked-clients` plus one during an interruption; it takes over on the
+interruption alone. Narrowing its scopes with the `ha-scopes` command makes it
+count.
 
 ## Scopes served
 
