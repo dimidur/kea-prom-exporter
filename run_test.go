@@ -20,10 +20,8 @@ import (
 	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
-	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
-	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -601,93 +599,23 @@ func TestRunRefusesToStartWithoutWhatItNeeds(t *testing.T) {
 	}
 }
 
-func TestTheMetricsServerServesOnTheListenerAndLogsToTheGivenLogger(t *testing.T) {
-	// The exporter serves on the listener it is given, and the server's own
-	// errors (failed accepts, handler panics) and the shutdown messages must
-	// reach the logger that carries --log-level and --log-format; anywhere
-	// else they ignore both. The other collectors it is given are on
-	// /metrics.
+func TestRunGivesAZeroKeaTimeoutTheDefaultShutdownGrace(t *testing.T) {
+	// --kea-timeout=0 means the default command timeout, not none: the process
+	// hands the server the timeout each command really gets, so a shutdown
+	// still waits for the slowest scrape.
 
 	// Arrange
-	logger, records := logtest.CapturingLogger(slog.LevelError)
-	listener := newFakeListener()
-	settings := kea.Settings{Service: supportedService, Timeout: 3 * time.Second}
-	collector := newCollector(kea.NewClient(settings, keatest.StubTransport{Err: keatest.ErrNoKea}), logger, clocktest.Stopped)
+	fake := newFakeProcess(nil, nil)
+	fake.deliverSignal()
+	want := time.Duration(len(round))*kea.DefaultTimeout + time.Second
 
 	// Act
-	server := newMetricsServer(settings, collector, []prometheus.Collector{runtimeProbe()}, listener, logger)
-	served, ok := server.httpServer.(listeningServer)
-	if !ok {
-		t.Fatalf("the server serves %#v, want an http.Server", server.httpServer)
-	}
-	metrics := serve(served.Handler, "/metrics").Body.String()
-	served.ErrorLog.Print(serverErrorProbe)
+	code := runToExit(t, fake, "--kea-timeout=0", "--log-format=json")
 
 	// Assert
-	if served.listener != listener {
-		t.Error("the server does not serve on the given listener")
-	}
-	if server.log != logger {
-		t.Error("the server does not log to the given logger")
-	}
-	if !strings.Contains(metrics, runtimeProbeSample) {
-		t.Errorf("/metrics = %q, want the runtime collectors' %s", metrics, runtimeProbeSample)
-	}
-	assertServerErrorLogged(t, records)
-}
-
-func TestTheShutdownGraceCoversEveryCommandAtItsTimeout(t *testing.T) {
-	// A shutdown waits for the slowest scrape the settings allow, every
-	// command of the round running to its timeout, plus a second to write it
-	// out. A timeout left at zero is the default one, not no time at all.
-	tests := []struct {
-		name    string
-		timeout time.Duration
-		each    time.Duration
-	}{
-		{"configured", 3 * time.Second, 3 * time.Second},
-		{"left at zero", 0, kea.DefaultTimeout},
-	}
-	for _, testCase := range tests {
-		t.Run(testCase.name, func(t *testing.T) {
-			// Arrange
-			settings := kea.Settings{Service: supportedService, Timeout: testCase.timeout}
-			collector := newCollector(nil, logtest.QuietLogger, clocktest.Stopped)
-			want := time.Duration(len(round))*testCase.each + time.Second
-
-			// Act
-			server := newMetricsServer(settings, collector, nil, newFakeListener(), logtest.QuietLogger)
-
-			// Assert
-			if server.grace != want {
-				t.Errorf("grace = %v, want %v", server.grace, want)
-			}
-		})
-	}
-}
-
-func TestTheRegistryHoldsTheKeaCollectorAndTheExportersOwn(t *testing.T) {
-	// The registry is everything /metrics shows. A collector left out of it
-	// is a whole family of metrics that silently stops existing. Registering
-	// a second copy of each is refused exactly when the first is there, and
-	// only describes the collectors, so nothing is collected.
-
-	// Arrange
-	copies := []struct {
-		name      string
-		collector prometheus.Collector
-	}{
-		{"kea", newCollector(&collecttest.Kea{}, logtest.QuietLogger, clocktest.Stopped)},
-		{"build info", buildInfoGauge(testBuild)},
-		{"runtime", runtimeProbe()},
-	}
-
-	// Act
-	reg := newRegistry(newCollector(&collecttest.Kea{}, logtest.QuietLogger, clocktest.Stopped),
-		[]prometheus.Collector{buildInfoGauge(testBuild), runtimeProbe()})
-
-	// Assert
-	for _, second := range copies {
-		assertAlreadyRegistered(t, reg, second.name, second.collector)
+	fake.assertExited(t, code, exitOK)
+	shutdown := func(record logRecord) bool { return record.Msg == "shutting down" && record.Grace == want }
+	if logged := jsonLogRecords(t, fake.stderr.String()); !slices.ContainsFunc(logged, shutdown) {
+		t.Errorf("logged %+v, want shutting down with a grace of %v", logged, want)
 	}
 }

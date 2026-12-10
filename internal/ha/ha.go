@@ -15,8 +15,8 @@ import (
 // listKey is the key of status-get's arguments that holds the HA list.
 const listKey = "high-availability"
 
-// noter notes what the exporter cannot read in the HA list: a state it does
-// not know, or a value of the wrong type, under the field it came in.
+// noter notes what the exporter cannot read in the HA list, under the field
+// it came in.
 type noter interface{ Note(key string) }
 
 // Describe sends every HA metric family.

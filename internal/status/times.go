@@ -26,8 +26,8 @@ const (
 // (docs/explanation/metrics.md, "Times are timestamps"). A time Kea leaves
 // out, because it does not know it yet, sends nothing.
 func emitTimes(out chan<- prometheus.Metric, arguments map[string]json.RawMessage, now time.Time, unhandled noter) {
-	at := float64(now.Unix())
-	before := func(seconds float64) float64 { return at - seconds }
+	scrapeSecond := float64(now.Unix())
+	before := func(seconds float64) float64 { return scrapeSecond - seconds }
 	for _, reported := range []numberField{
 		{uptimeField, startTime, before},
 		{reloadField, configLoadTime, before},

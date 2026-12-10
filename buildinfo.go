@@ -1,8 +1,9 @@
 package main
 
-// The identity of the running binary: version, revision and Go version.
+// The identity of the running binary, version, revision and Go version, and
+// how it is reported: the line --version prints and kea_exporter_build_info.
 //
-// One reason to change: how a build is stamped.
+// One reason to change: the identity a build reports.
 
 import (
 	"fmt"

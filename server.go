@@ -1,6 +1,6 @@
 package main
 
-// Serving /metrics and draining on a signal.
+// Assembling the metrics server, serving /metrics and draining on a signal.
 //
 // One reason to change: how the exporter serves and shuts down.
 
@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
@@ -97,6 +98,22 @@ type drainingServer struct {
 	httpServer httpServer
 	grace      time.Duration
 	log        *slog.Logger
+}
+
+// newMetricsServer returns the server that serves collector and others on
+// listener, logging to logger, and that waits on shutdown for the slowest
+// scrape a round allows when each command may take commandTimeout.
+func newMetricsServer(commandTimeout time.Duration, collector *collect.Collector, others []prometheus.Collector, listener net.Listener, logger *slog.Logger) drainingServer {
+	reg := newRegistry(collector, others)
+	return newDrainingServer(reg, listener, logger, collector.MaxScrapeDuration(commandTimeout))
+}
+
+// newRegistry returns a registry holding collector and others.
+func newRegistry(collector prometheus.Collector, others []prometheus.Collector) *prometheus.Registry {
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(collector)
+	reg.MustRegister(others...)
+	return reg
 }
 
 // newDrainingServer returns a drainingServer serving reg on listener,

@@ -12,11 +12,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
+	"github.com/dimidur/kea-prom-exporter/internal/kea"
+	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// Tests for server.go: serving /metrics and draining on a signal.
+// Tests for server.go: assembling the metrics server, serving /metrics and
+// draining on a signal.
 
 // errShutdownFailed is a shutdown that fails to close its listener.
 var errShutdownFailed = errors.New("close listener: bad file descriptor")
@@ -394,5 +399,84 @@ func TestServingEndsCleanWhenOnlyTheGraceExpired(t *testing.T) {
 				t.Errorf("grace-expired warning logged = %v, want %v; logged %+v", warned, testCase.wantWarning, records.All())
 			}
 		})
+	}
+}
+
+func TestTheMetricsServerServesOnTheListenerAndLogsToTheGivenLogger(t *testing.T) {
+	// The exporter serves on the listener it is given, and the server's own
+	// errors (failed accepts, handler panics) and the shutdown messages must
+	// reach the logger that carries --log-level and --log-format; anywhere
+	// else they ignore both. The other collectors it is given are on
+	// /metrics.
+
+	// Arrange
+	logger, records := logtest.CapturingLogger(slog.LevelError)
+	listener := newFakeListener()
+	settings := kea.Settings{Service: supportedService, Timeout: 3 * time.Second}
+	collector := newCollector(kea.NewClient(settings, keatest.StubTransport{Err: keatest.ErrNoKea}), logger, clocktest.Stopped)
+
+	// Act
+	server := newMetricsServer(settings.CommandTimeout(), collector, []prometheus.Collector{runtimeProbe()}, listener, logger)
+	served, ok := server.httpServer.(listeningServer)
+	if !ok {
+		t.Fatalf("the server serves %#v, want an http.Server", server.httpServer)
+	}
+	metrics := serve(served.Handler, "/metrics").Body.String()
+	served.ErrorLog.Print(serverErrorProbe)
+
+	// Assert
+	if served.listener != listener {
+		t.Error("the server does not serve on the given listener")
+	}
+	if server.log != logger {
+		t.Error("the server does not log to the given logger")
+	}
+	if !strings.Contains(metrics, runtimeProbeSample) {
+		t.Errorf("/metrics = %q, want the runtime collectors' %s", metrics, runtimeProbeSample)
+	}
+	assertServerErrorLogged(t, records)
+}
+
+func TestTheShutdownGraceCoversEveryCommandAtItsTimeout(t *testing.T) {
+	// A shutdown waits for the slowest scrape a round allows, every command
+	// running to its timeout, plus a second to write it out.
+
+	// Arrange
+	const commandTimeout = 3 * time.Second
+	collector := newCollector(nil, logtest.QuietLogger, clocktest.Stopped)
+	want := time.Duration(len(round))*commandTimeout + time.Second
+
+	// Act
+	server := newMetricsServer(commandTimeout, collector, nil, newFakeListener(), logtest.QuietLogger)
+
+	// Assert
+	if server.grace != want {
+		t.Errorf("grace = %v, want %v", server.grace, want)
+	}
+}
+
+func TestTheRegistryHoldsTheKeaCollectorAndTheExportersOwn(t *testing.T) {
+	// The registry is everything /metrics shows. A collector left out of it
+	// is a whole family of metrics that silently stops existing. Registering
+	// a second copy of each is refused exactly when the first is there, and
+	// only describes the collectors, so nothing is collected.
+
+	// Arrange
+	copies := []struct {
+		name      string
+		collector prometheus.Collector
+	}{
+		{"kea", newCollector(&collecttest.Kea{}, logtest.QuietLogger, clocktest.Stopped)},
+		{"build info", buildInfoGauge(testBuild)},
+		{"runtime", runtimeProbe()},
+	}
+
+	// Act
+	reg := newRegistry(newCollector(&collecttest.Kea{}, logtest.QuietLogger, clocktest.Stopped),
+		[]prometheus.Collector{buildInfoGauge(testBuild), runtimeProbe()})
+
+	// Assert
+	for _, second := range copies {
+		assertAlreadyRegistered(t, reg, second.name, second.collector)
 	}
 }

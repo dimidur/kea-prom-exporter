@@ -14,8 +14,8 @@ import (
 )
 
 // emitRelationships sends the HA metrics that relationships report: whether
-// the HA hook is loaded, then each relationship's state, noting a state it
-// does not know, or a number or scope list of the wrong type, to unhandled.
+// the HA hook is loaded, then each relationship's state, noting what it
+// cannot read to unhandled.
 func emitRelationships(out chan<- prometheus.Metric, relationships []relationship, unhandled noter) {
 	// An absent HA hook and a failed status-get would both show up as missing
 	// HA metrics. An explicit 0 distinguishes them without reading logs.
@@ -28,8 +28,7 @@ func emitRelationships(out chan<- prometheus.Metric, relationships []relationshi
 }
 
 // emitRelationship sends the metrics for reported, one HA relationship,
-// labelled with id, noting a state it does not know, or a number or scope
-// list of the wrong type, to unhandled.
+// labelled with id, noting what it cannot read to unhandled.
 func emitRelationship(out chan<- prometheus.Metric, reported relationship, id identity, unhandled noter) {
 	localState.Emit(out, reported.HAServers.Local.State, unhandled, id.relationship, id.peer)
 
@@ -49,8 +48,8 @@ func emitRelationship(out chan<- prometheus.Metric, reported relationship, id id
 }
 
 // emitPartner sends the metrics describing a relationship's partner, as this
-// server last heard from it, labelled with id, noting a state it does not
-// know, or a number of the wrong type, to unhandled.
+// server last heard from it, labelled with id, noting what it cannot read to
+// unhandled.
 func emitPartner(out chan<- prometheus.Metric, partner *partnerServer, id identity, unhandled noter) {
 	// The age and the partner's numbers are emitted only once the partner is
 	// in touch, alongside an explicit in-touch signal

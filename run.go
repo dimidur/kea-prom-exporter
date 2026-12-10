@@ -1,7 +1,6 @@
 package main
 
-// The life of the process, from its command line to its exit code, and the
-// server it assembles to serve.
+// The life of the process, from its command line to its exit code.
 //
 // One reason to change: the process lifecycle, from the command line to the
 // exit code each outcome maps to.
@@ -19,7 +18,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -115,27 +113,11 @@ func runExporter(opts *options, proc process, logger *slog.Logger, build buildID
 	logger.Info("listening", "addr", listener.Addr().String())
 	collector := newCollector(kea.NewClient(settings, proc.keaTransport), logger, proc.now)
 	exporterCollectors := append([]prometheus.Collector{buildInfoGauge(build)}, proc.runtimeCollectors...)
-	server := newMetricsServer(settings, collector, exporterCollectors, listener, logger)
+	server := newMetricsServer(settings.CommandTimeout(), collector, exporterCollectors, listener, logger)
 
 	if err := server.serveUntilSignal(ctx, stop); err != nil {
 		logger.Error("http server failed", "err", err)
 		return exitFailure
 	}
 	return exitOK
-}
-
-// newMetricsServer returns the server that serves collector and others on
-// listener, logging to log, and that waits on shutdown for the slowest scrape
-// settings allow.
-func newMetricsServer(settings kea.Settings, collector *collect.Collector, others []prometheus.Collector, listener net.Listener, log *slog.Logger) drainingServer {
-	reg := newRegistry(collector, others)
-	return newDrainingServer(reg, listener, log, collector.MaxScrapeDuration(settings.CommandTimeout()))
-}
-
-// newRegistry returns a registry holding collector and others.
-func newRegistry(collector prometheus.Collector, others []prometheus.Collector) *prometheus.Registry {
-	reg := prometheus.NewRegistry()
-	reg.MustRegister(collector)
-	reg.MustRegister(others...)
-	return reg
 }
