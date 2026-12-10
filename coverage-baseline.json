@@ -83,6 +83,9 @@
     "internal/stateset/family.go": {
       "statements": 95
     },
+    "internal/stats/classify.go": {
+      "statements": 95
+    },
     "internal/stats/configured.go": {
       "statements": 95
     },
