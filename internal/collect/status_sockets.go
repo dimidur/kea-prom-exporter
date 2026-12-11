@@ -34,14 +34,15 @@ func emitSockets(out chan<- prometheus.Metric, arguments map[string]json.RawMess
 	if !ok {
 		return
 	}
-	if status, ok := readField[string](sockets[socketsStatusKey], fieldPath(socketsField, socketsStatusKey), unhandled); ok {
+	socketsNoter := pathNoter{field: socketsField, noter: unhandled}
+	if status, ok := readField[string](sockets[socketsStatusKey], socketsStatusKey, socketsNoter); ok {
 		socketsState.emit(out, status, unhandled)
 	}
 	var listed []string
 	if errorsField := sockets[socketsErrorsKey]; len(errorsField) > 0 {
 		// Unlike readField, null decodes here, to no errors.
 		if err := json.Unmarshal(errorsField, &listed); err != nil {
-			unhandled.Note(fieldPath(socketsField, socketsErrorsKey))
+			socketsNoter.Note(socketsErrorsKey)
 			return
 		}
 	}

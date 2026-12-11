@@ -353,7 +353,7 @@ func TestBackupServerHasNoPartnerMetrics(t *testing.T) {
 		"kea_dhcp4_ha_partner_state",
 		"kea_dhcp4_ha_communication_interrupted",
 		"kea_dhcp4_ha_partner_last_contact_seconds",
-	}, partnerNumberFamilies()...)
+	}, partnerMeasurementFamilies()...)
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -467,9 +467,9 @@ func TestPartnerAgeIsAbsentUntilInTouch(t *testing.T) {
 // clockSkewFamily is the family of the partner's clock skew.
 const clockSkewFamily = "kea_dhcp4_ha_partner_clock_skew_seconds"
 
-// partnerNumberFields are the partner's clock skew and failure-detection
+// partnerMeasurementFields are the partner's clock skew and failure-detection
 // counts: each field of the partner's half and the family it is exported as.
-var partnerNumberFields = []struct{ field, family string }{
+var partnerMeasurementFields = []struct{ field, family string }{
 	{"clock-skew", clockSkewFamily},
 	{"unacked-clients", "kea_dhcp4_ha_partner_unacked_clients"},
 	{"unacked-clients-left", "kea_dhcp4_ha_partner_unacked_clients_left"},
@@ -477,11 +477,11 @@ var partnerNumberFields = []struct{ field, family string }{
 	{"analyzed-packets", "kea_dhcp4_ha_partner_analyzed_packets"},
 }
 
-// partnerNumberFamilies returns the families of partnerNumberFields.
-func partnerNumberFamilies() []string {
-	families := make([]string, 0, len(partnerNumberFields))
-	for _, number := range partnerNumberFields {
-		families = append(families, number.family)
+// partnerMeasurementFamilies returns the families of partnerMeasurementFields.
+func partnerMeasurementFamilies() []string {
+	families := make([]string, 0, len(partnerMeasurementFields))
+	for _, measurement := range partnerMeasurementFields {
+		families = append(families, measurement.family)
 	}
 	return families
 }
@@ -504,7 +504,7 @@ func fieldEdited(t *testing.T, half, key string, value any) json.RawMessage {
 	})
 }
 
-func TestPartnerNumbersAreReported(t *testing.T) {
+func TestPartnerMeasurementsAreReported(t *testing.T) {
 	// A healthy pair reports every failure-detection count at 0 and a
 	// measured skew of 0; each is still a series, so a dashboard sees 0
 	// rather than a gap.
@@ -517,7 +517,7 @@ func TestPartnerNumbersAreReported(t *testing.T) {
 	families := promtest.Gather(t, collector)
 
 	// Assert
-	for _, family := range partnerNumberFamilies() {
+	for _, family := range partnerMeasurementFamilies() {
 		if got := promtest.ValuesByLabel(families, family, "peer"); !maps.Equal(got, zero) {
 			t.Errorf("%s by peer = %v, want %v", family, got, zero)
 		}
@@ -598,7 +598,7 @@ func TestClockSkewIsSigned(t *testing.T) {
 	}
 }
 
-func TestPartnerNumbersWaitForAPartnerState(t *testing.T) {
+func TestPartnerMeasurementsWaitForAPartnerState(t *testing.T) {
 	// The clock skew and the failure-detection counts are gated with the
 	// partner age, so the partner's series appear together
 	// (docs/explanation/metrics.md, "Partner metrics before Kea has a partner
@@ -613,18 +613,18 @@ func TestPartnerNumbersWaitForAPartnerState(t *testing.T) {
 	families := promtest.Gather(t, collector)
 
 	// Assert
-	for _, family := range partnerNumberFamilies() {
+	for _, family := range partnerMeasurementFamilies() {
 		if got := promtest.FamilySize(families, family); got != 0 {
 			t.Errorf("%s has %d series before Kea has a partner state, want none", family, got)
 		}
 	}
 }
 
-func TestAMalformedPartnerNumberCostsOnlyItself(t *testing.T) {
+func TestAMalformedPartnerMeasurementCostsOnlyItself(t *testing.T) {
 	// The clock skew or a count that Kea reports in a shape the exporter
 	// cannot read is left out and noted under its own path, and the
 	// partner's other metrics are still exported.
-	for _, testCase := range partnerNumberFields {
+	for _, testCase := range partnerMeasurementFields {
 		t.Run(testCase.field, func(t *testing.T) {
 			// Arrange
 			collector := haCollectorOf(fieldEdited(t, "remote", testCase.field, "x"))
@@ -634,7 +634,7 @@ func TestAMalformedPartnerNumberCostsOnlyItself(t *testing.T) {
 				"kea_dhcp4_ha_partner_state",
 				"kea_dhcp4_ha_communication_interrupted",
 			}
-			for _, family := range partnerNumberFamilies() {
+			for _, family := range partnerMeasurementFamilies() {
 				if family != testCase.family {
 					others = append(others, family)
 				}
@@ -717,10 +717,10 @@ func partnerRecordedUnavailable(local, partner map[string]any, age int) {
 // relationship, to what Kea records after a successful heartbeat to a partner
 // in state serving scopes: in touch and just heard from, communication not
 // interrupted, both clocks read at clock with no skew, and the partner's
-// numbers, which a successful heartbeat clears, at 0.
+// measurements, which a successful heartbeat clears, at 0.
 func partnerHeartbeatSucceeded(local, partner map[string]any, state string, scopes []string, clock string) {
-	for _, number := range partnerNumberFields {
-		partner[number.field] = 0
+	for _, measurement := range partnerMeasurementFields {
+		partner[measurement.field] = 0
 	}
 	partner["in-touch"] = true
 	partner["last-state"] = state

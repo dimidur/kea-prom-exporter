@@ -6,7 +6,6 @@ package collect
 // carries.
 
 import (
-	"encoding/json"
 	"slices"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -50,15 +49,16 @@ func emitRelationship(out chan<- prometheus.Metric, reported relationship, id id
 // server last heard from it, labelled with id, noting what it cannot read to
 // unhandled.
 func emitPartner(out chan<- prometheus.Metric, partner *partnerServer, id identity, unhandled noter) {
-	// The age and the partner's numbers are emitted only once the partner is
-	// in touch, alongside an explicit in-touch signal
+	// The age and the partner's measurements are emitted only once the
+	// partner is in touch, alongside an explicit in-touch signal
 	// (docs/explanation/metrics.md, "Partner metrics before Kea has a partner
 	// state").
 	if partner.InTouch {
 		out <- prometheus.MustNewConstMetric(
 			partnerLastContact, prometheus.GaugeValue, partner.Age, id.relationship, id.peer)
-		for _, number := range partnerNumbers {
-			emitPartnerNumber(out, partner, number, id, unhandled)
+		halfNoter := pathNoter{field: partnerHalfPath, noter: unhandled}
+		for _, measurement := range partnerMeasurements {
+			emitNumber(out, partner.RawFields, measurement, halfNoter, id.relationship, id.peer)
 		}
 	}
 	out <- prometheus.MustNewConstMetric(
@@ -113,35 +113,13 @@ func emitServed(out chan<- prometheus.Metric, server string, candidates, served 
 	}
 }
 
-// partnerNumber is a field of the partner's half that holds one number: its
-// path, the family it is exported as, and how to find it in a partner.
-type partnerNumber struct {
-	path   string
-	family *prometheus.Desc
-	in     func(partner *partnerServer) json.RawMessage
-}
-
-// partnerNumbers are the partner's clock skew and its failure-detection
-// counts.
-var partnerNumbers = []partnerNumber{
-	{partnerClockSkewField, partnerClockSkew,
-		func(partner *partnerServer) json.RawMessage { return partner.ClockSkew }},
-	{partnerUnackedClientsField, partnerUnackedClients,
-		func(partner *partnerServer) json.RawMessage { return partner.UnackedClients }},
-	{partnerUnackedClientsLeftField, partnerUnackedClientsLeft,
-		func(partner *partnerServer) json.RawMessage { return partner.UnackedClientsLeft }},
-	{partnerConnectingClientsField, partnerConnectingClients,
-		func(partner *partnerServer) json.RawMessage { return partner.ConnectingClients }},
-	{partnerAnalyzedPacketsField, partnerAnalyzedPackets,
-		func(partner *partnerServer) json.RawMessage { return partner.AnalyzedPackets }},
-}
-
-// emitPartnerNumber sends the number in source's field of partner as
-// source's family, labelled with id. A number Kea leaves out sends nothing,
-// and a value that is not a number is noted to unhandled under the field's
-// path.
-func emitPartnerNumber(out chan<- prometheus.Metric, partner *partnerServer, source partnerNumber, id identity, unhandled noter) {
-	if number, ok := readField[float64](source.in(partner), source.path, unhandled); ok {
-		out <- prometheus.MustNewConstMetric(source.family, prometheus.GaugeValue, number, id.relationship, id.peer)
-	}
+// partnerMeasurements are the fields of the partner's half that hold its
+// clock skew and its failure-detection counts, each exported as Kea reports
+// it.
+var partnerMeasurements = []numberField{
+	{"clock-skew", partnerClockSkew, asReported},
+	{"unacked-clients", partnerUnackedClients, asReported},
+	{"unacked-clients-left", partnerUnackedClientsLeft, asReported},
+	{"connecting-clients", partnerConnectingClients, asReported},
+	{"analyzed-packets", partnerAnalyzedPackets, asReported},
 }

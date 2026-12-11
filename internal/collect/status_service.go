@@ -62,11 +62,12 @@ func emitService(out chan<- prometheus.Metric, arguments map[string]json.RawMess
 	if !ok {
 		return
 	}
-	if disabled, ok := readField[bool](state[globallyDisabledKey], fieldPath(serviceField, globallyDisabledKey), unhandled); ok {
+	stateNoter := pathNoter{field: serviceField, noter: unhandled}
+	if disabled, ok := readField[bool](state[globallyDisabledKey], globallyDisabledKey, stateNoter); ok {
 		out <- prometheus.MustNewConstMetric(serviceEnabled, prometheus.GaugeValue, boolToFloat64(!disabled))
 	}
 	for _, reason := range disableReasons {
-		if holding, ok := reason.holds(state[reason.key], fieldPath(serviceField, reason.key), unhandled); ok {
+		if holding, ok := reason.holds(state[reason.key], reason.key, stateNoter); ok {
 			out <- prometheus.MustNewConstMetric(serviceDisabledBy, prometheus.GaugeValue, boolToFloat64(holding), reason.label)
 		}
 	}

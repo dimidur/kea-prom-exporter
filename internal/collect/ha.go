@@ -23,11 +23,9 @@ const haListField = "high-availability"
 // wrong type in a field read on its own costs only its series and is noted
 // to unhandled.
 func emitHA(out chan<- prometheus.Metric, arguments map[string]json.RawMessage, unhandled noter) error {
-	var relationships []relationship
-	if raw := arguments[haListField]; len(raw) > 0 {
-		if err := json.Unmarshal(raw, &relationships); err != nil {
-			return fmt.Errorf("%s: %w", haListField, err)
-		}
+	relationships, err := decodeRelationships(arguments[haListField])
+	if err != nil {
+		return fmt.Errorf("%s: %w", haListField, err)
 	}
 	emitRelationships(out, relationships, unhandled)
 	return nil

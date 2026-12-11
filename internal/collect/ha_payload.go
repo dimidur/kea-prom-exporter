@@ -1,26 +1,24 @@
 package collect
 
-// The shape of the HA hook's part of Kea's status-get reply, and the nil-safe
-// accessors over it.
+// The shape of the HA hook's part of Kea's status-get reply, how it is
+// decoded, and the nil-safe accessors over it.
 //
 // One reason to change: the HA hook's response shape.
 
-import "encoding/json"
+import (
+	"encoding/json"
+	jsonv2 "encoding/json/v2"
+)
 
 // The paths of each half and of the fields read from it, without the list's
 // index: one path for the field, whichever relationship it is in.
 const (
-	localHalfPath                  = haListField + ".ha-servers.local"
-	localStateField                = localHalfPath + ".state"
-	localScopesField               = localHalfPath + ".scopes"
-	partnerHalfPath                = haListField + ".ha-servers.remote"
-	partnerStateField              = partnerHalfPath + ".last-state"
-	partnerScopesField             = partnerHalfPath + ".last-scopes"
-	partnerClockSkewField          = partnerHalfPath + ".clock-skew"
-	partnerUnackedClientsField     = partnerHalfPath + ".unacked-clients"
-	partnerUnackedClientsLeftField = partnerHalfPath + ".unacked-clients-left"
-	partnerConnectingClientsField  = partnerHalfPath + ".connecting-clients"
-	partnerAnalyzedPacketsField    = partnerHalfPath + ".analyzed-packets"
+	localHalfPath      = haListField + ".ha-servers.local"
+	localStateField    = localHalfPath + ".state"
+	localScopesField   = localHalfPath + ".scopes"
+	partnerHalfPath    = haListField + ".ha-servers.remote"
+	partnerStateField  = partnerHalfPath + ".last-state"
+	partnerScopesField = partnerHalfPath + ".last-scopes"
 )
 
 // haStateUnavailable is the HA state Kea records for a partner it failed to
@@ -49,11 +47,12 @@ type localServer struct {
 // partnerServer is the remote half. A pointer, not a value: Kea omits it
 // entirely in passive-backup mode and on a backup server, and a zero-valued
 // struct is indistinguishable from a partner reporting empty strings and a
-// false in-touch. The failure-detection counts, the clock skew and the last
-// scopes stay raw, to be read one by one, so a value of the wrong type costs
-// only its own series (docs/explanation/metrics.md, "Status fields the
-// exporter cannot read"), and Kea writes the skew as null until it has
-// measured it and again once the partner is unavailable.
+// false in-touch. The last scopes stay raw, and so do the failure-detection
+// counts and the clock skew, in RawFields: each is read on its own, so a
+// value of the wrong type costs only its own series
+// (docs/explanation/metrics.md, "Status fields the exporter cannot read"),
+// and Kea writes the skew as null until it has measured it and again once
+// the partner is unavailable.
 type partnerServer struct {
 	Age                      float64         `json:"age"`
 	CommunicationInterrupted bool            `json:"communication-interrupted"`
@@ -61,12 +60,24 @@ type partnerServer struct {
 	LastState                string          `json:"last-state"`
 	Role                     string          `json:"role"`
 	ServerName               string          `json:"server-name"`
-	ClockSkew                json.RawMessage `json:"clock-skew"`
-	UnackedClients           json.RawMessage `json:"unacked-clients"`
-	UnackedClientsLeft       json.RawMessage `json:"unacked-clients-left"`
-	ConnectingClients        json.RawMessage `json:"connecting-clients"`
-	AnalyzedPackets          json.RawMessage `json:"analyzed-packets"`
 	LastScopes               json.RawMessage `json:"last-scopes"`
+	// RawFields holds, raw and by name, every member no field above takes:
+	// encoding/json/v2's embed option fills it.
+	RawFields map[string]json.RawMessage `json:",embed"`
+}
+
+// decodeRelationships decodes raw, status-get's HA list. A missing list is
+// no relationship. It decodes as json.Unmarshal does, with v1's options, but
+// by importing encoding/json/v2 directly: json.Unmarshal would honour
+// partnerServer's embed option too, but would silently ignore it in a build
+// with GOEXPERIMENT=nojsonv2, which this import makes fail instead.
+func decodeRelationships(raw json.RawMessage) ([]relationship, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var relationships []relationship
+	err := jsonv2.Unmarshal(raw, &relationships, json.DefaultOptionsV1())
+	return relationships, err
 }
 
 // relationship is one entry of status-get's high-availability list: one

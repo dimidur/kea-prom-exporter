@@ -21,10 +21,12 @@ type numberField struct {
 // asReported is the value of a number exported as Kea reports it.
 func asReported(number float64) float64 { return number }
 
-// emitNumber sends the number in source's field of arguments as source's
-// family. A number Kea leaves out sends nothing.
-func emitNumber(out chan<- prometheus.Metric, arguments map[string]json.RawMessage, source numberField, unhandled noter) {
-	if number, ok := readField[float64](arguments[source.name], source.name, unhandled); ok {
-		out <- prometheus.MustNewConstMetric(source.family, prometheus.GaugeValue, source.value(number))
+// emitNumber sends the number in fields[source.name] as source's family,
+// with labelValues as its label values. A number Kea leaves out sends
+// nothing, and a value that is not a number is noted to unhandled under
+// source.name.
+func emitNumber(out chan<- prometheus.Metric, fields map[string]json.RawMessage, source numberField, unhandled noter, labelValues ...string) {
+	if number, ok := readField[float64](fields[source.name], source.name, unhandled); ok {
+		out <- prometheus.MustNewConstMetric(source.family, prometheus.GaugeValue, source.value(number), labelValues...)
 	}
 }
