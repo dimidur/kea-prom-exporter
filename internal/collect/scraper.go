@@ -1,7 +1,7 @@
 // Package collect collects one round of metrics from Kea: it runs scrapers,
 // each sending one control command, turning its reply into metrics and
 // noting what in it the exporter cannot read, and reports on how the round
-// went.
+// went. It holds the scrapers too, one per Kea control command.
 package collect
 
 // The scraper: one Kea control command and the metrics its reply yields.

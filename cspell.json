@@ -84,8 +84,6 @@
     "slurpfile",
     "stateset",
     "staticcheck",
-    "statstest",
-    "statustest",
     "stripspace",
     "subtest",
     "tbtest",

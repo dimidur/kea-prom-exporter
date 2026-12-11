@@ -19,8 +19,6 @@ name: compat
       - internal/kea/keatest/**
       - internal/logtest/**
       - internal/promtest/**
-      - internal/stats/statstest/**
-      - internal/status/statustest/**
       - .github/compat/**
       - .github/workflows/compat.yml
 

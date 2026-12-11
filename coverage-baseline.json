@@ -14,6 +14,9 @@
     "internal/clocktest/clock.go": {
       "statements": 95
     },
+    "internal/collect/boolean.go": {
+      "statements": 95
+    },
     "internal/collect/caller.go": {
       "statements": 95
     },
@@ -26,10 +29,88 @@
     "internal/collect/collecttest/kea.go": {
       "statements": 95
     },
+    "internal/collect/collecttest/logged_statistics.go": {
+      "statements": 95
+    },
+    "internal/collect/collecttest/logged_status_fields.go": {
+      "statements": 95
+    },
     "internal/collect/collecttest/scraper.go": {
       "statements": 95
     },
+    "internal/collect/collecttest/unmapped_statistics.go": {
+      "statements": 95
+    },
     "internal/collect/command.go": {
+      "statements": 95
+    },
+    "internal/collect/field.go": {
+      "statements": 95
+    },
+    "internal/collect/ha.go": {
+      "statements": 95
+    },
+    "internal/collect/ha_emit.go": {
+      "statements": 95
+    },
+    "internal/collect/ha_identity.go": {
+      "statements": 95
+    },
+    "internal/collect/ha_metrics.go": {
+      "statements": 95
+    },
+    "internal/collect/ha_payload.go": {
+      "statements": 95
+    },
+    "internal/collect/ha_scopes.go": {
+      "statements": 95
+    },
+    "internal/collect/stateset.go": {
+      "statements": 95
+    },
+    "internal/collect/statistics_classify.go": {
+      "statements": 95
+    },
+    "internal/collect/statistics_configured.go": {
+      "statements": 95
+    },
+    "internal/collect/statistics_mapping.go": {
+      "statements": 95
+    },
+    "internal/collect/statistics_metrics.go": {
+      "statements": 95
+    },
+    "internal/collect/statistics_sample.go": {
+      "statements": 95
+    },
+    "internal/collect/statistics_scraper.go": {
+      "statements": 95
+    },
+    "internal/collect/statistics_unhandled.go": {
+      "statements": 95
+    },
+    "internal/collect/status_metrics.go": {
+      "statements": 95
+    },
+    "internal/collect/status_number.go": {
+      "statements": 95
+    },
+    "internal/collect/status_scraper.go": {
+      "statements": 95
+    },
+    "internal/collect/status_service.go": {
+      "statements": 95
+    },
+    "internal/collect/status_sockets.go": {
+      "statements": 95
+    },
+    "internal/collect/status_threading.go": {
+      "statements": 95
+    },
+    "internal/collect/status_times.go": {
+      "statements": 95
+    },
+    "internal/collect/status_unhandled.go": {
       "statements": 95
     },
     "internal/collect/unhandled.go": {
@@ -53,6 +134,9 @@
     "internal/kea/keatest/ha.go": {
       "statements": 95
     },
+    "internal/kea/keatest/samples.go": {
+      "statements": 95
+    },
     "internal/kea/keatest/transport.go": {
       "statements": 95
     },
@@ -66,87 +150,6 @@
       "statements": 95
     },
     "internal/promtest/read.go": {
-      "statements": 95
-    },
-    "internal/stats/classify.go": {
-      "statements": 95
-    },
-    "internal/stats/configured.go": {
-      "statements": 95
-    },
-    "internal/stats/mapping.go": {
-      "statements": 95
-    },
-    "internal/stats/metrics.go": {
-      "statements": 95
-    },
-    "internal/stats/sample.go": {
-      "statements": 95
-    },
-    "internal/stats/scraper.go": {
-      "statements": 95
-    },
-    "internal/stats/statstest/logged.go": {
-      "statements": 95
-    },
-    "internal/stats/statstest/unmapped.go": {
-      "statements": 95
-    },
-    "internal/stats/unhandled.go": {
-      "statements": 95
-    },
-    "internal/status/boolean.go": {
-      "statements": 95
-    },
-    "internal/status/field.go": {
-      "statements": 95
-    },
-    "internal/status/ha.go": {
-      "statements": 95
-    },
-    "internal/status/ha_emit.go": {
-      "statements": 95
-    },
-    "internal/status/ha_identity.go": {
-      "statements": 95
-    },
-    "internal/status/ha_metrics.go": {
-      "statements": 95
-    },
-    "internal/status/ha_payload.go": {
-      "statements": 95
-    },
-    "internal/status/ha_scopes.go": {
-      "statements": 95
-    },
-    "internal/status/metrics.go": {
-      "statements": 95
-    },
-    "internal/status/number.go": {
-      "statements": 95
-    },
-    "internal/status/scraper.go": {
-      "statements": 95
-    },
-    "internal/status/service.go": {
-      "statements": 95
-    },
-    "internal/status/sockets.go": {
-      "statements": 95
-    },
-    "internal/status/stateset.go": {
-      "statements": 95
-    },
-    "internal/status/statustest/logged.go": {
-      "statements": 95
-    },
-    "internal/status/threading.go": {
-      "statements": 95
-    },
-    "internal/status/times.go": {
-      "statements": 95
-    },
-    "internal/status/unhandled.go": {
       "statements": 95
     },
     "internal/tbtest/recording.go": {

@@ -34,9 +34,10 @@ func TestAMissingCaptureFailsTheTest(t *testing.T) {
 	// A misspelt capture name must fail the test that asked for it, at every
 	// helper that reads one, rather than hand it no data to pass on.
 	helpers := map[string]func(testing.TB){
-		"Reply":      func(tb testing.TB) { Reply(tb, "no-such-capture.json") },
-		"Arguments":  func(tb testing.TB) { Arguments(tb, "no-such-capture.json") },
-		"Statistics": func(tb testing.TB) { Statistics[json.RawMessage](tb, "no-such-capture.json") },
+		"Reply":       func(tb testing.TB) { Reply(tb, "no-such-capture.json") },
+		"Arguments":   func(tb testing.TB) { Arguments(tb, "no-such-capture.json") },
+		"Statistics":  func(tb testing.TB) { Statistics[json.RawMessage](tb, "no-such-capture.json") },
+		"NewestValue": func(tb testing.TB) { NewestValue(tb, "no-such-capture.json", "pkt4-sent") },
 	}
 	for name, read := range helpers {
 		t.Run(name, func(t *testing.T) {
@@ -149,39 +150,28 @@ func TestDropReasonsPartitionTheDropTotalOnEveryCapture(t *testing.T) {
 				"pkt4-service-disabled", "pkt4-admin-filtered", "pkt4-limit-exceeded",
 				"pkt4-rfc-violation", "pkt4-not-for-us", "pkt4-duplicate",
 			}
-			statistics := Statistics[[][]json.RawMessage](t, name)
-			value := func(key string) int {
-				samples, ok := statistics[key]
-				if !ok || len(samples) == 0 {
-					return 0
-				}
-				var count int
-				if err := json.Unmarshal(samples[0][0], &count); err != nil {
-					t.Fatalf("%s: %v", key, err)
-				}
-				return count
-			}
-			dropTotal := value("pkt4-receive-drop")
-			received := value("pkt4-received")
+			statistics := Statistics[json.RawMessage](t, name)
+			dropTotal := newestValue(t, statistics, name, "pkt4-receive-drop")
+			received := newestValue(t, statistics, name, "pkt4-received")
 
 			// Act
-			var summed int
+			var summed float64
 			for _, reason := range reasons {
-				summed += value(reason)
+				summed += newestValue(t, statistics, name, reason)
 			}
-			var typed int
+			var typed float64
 			for key := range statistics {
 				if key != "pkt4-received" && strings.HasPrefix(key, "pkt4-") && strings.HasSuffix(key, "-received") {
-					typed += value(key)
+					typed += newestValue(t, statistics, name, key)
 				}
 			}
 
 			// Assert
 			if summed != dropTotal {
-				t.Errorf("drop reasons sum to %d, pkt4-receive-drop is %d; they must agree", summed, dropTotal)
+				t.Errorf("drop reasons sum to %v, pkt4-receive-drop is %v; they must agree", summed, dropTotal)
 			}
 			if typed > received {
-				t.Errorf("typed counters sum to %d but only %d packets were received", typed, received)
+				t.Errorf("typed counters sum to %v but only %v packets were received", typed, received)
 			}
 		})
 	}

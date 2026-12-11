@@ -112,7 +112,7 @@ about: a fixture that encodes what you believe instead of what the daemon does.
 The same carve-out covers
 `internal/kea/keatest/testdata/status-get-partner-down.json`, derived from the
 standby capture, and the inline `status-get` payloads in the HA tests of
-`internal/status/`, for HA topologies that cannot be captured either: a downed
+`internal/collect/`, for HA topologies that cannot be captured either: a downed
 partner, a backup server, and a hub with several relationships. **Check them
 against what Kea accepts before trusting them**: a payload the daemon would
 reject makes a test that passes while proving nothing. These constraints are
@@ -163,8 +163,8 @@ does; its header lists the variables it and the test read, and the `env` block
 of `compat.yml` has their values.
 
 Mapping a statistic listed in `UnmappedStatistics`, in
-`internal/stats/statstest/unmapped.go`, means removing it from that list in the
-same change.
+`internal/collect/collecttest/unmapped_statistics.go`, means removing it from
+that list in the same change.
 
 A fix for a break the check found comes with a unit test that reproduces it,
 built from the replies the failing run saved as its `kea-replies` artifact.
@@ -202,7 +202,7 @@ func TestSomething(t *testing.T) {
     // Why this matters, in one or two lines.
 
     // Arrange
-    collector := collectorOf(keatest.Arguments(t, keatest.StatisticGetAll))
+    collector := statisticsCollectorOf(keatest.Arguments(t, keatest.StatisticGetAll))
 
     // Act
     families := promtest.Gather(t, collector)
@@ -228,9 +228,11 @@ have a name ending in `test`: CI refuses a binary that imports one.
 ## Things worth knowing before changing the collector
 
 - **A new metric starts where its value is read:** a statistic with an entry
-  in one of the tables in [`internal/stats/mapping.go`](internal/stats/mapping.go),
-  whose comments list the code it also needs; a `status-get` field in
-  [`internal/status`](internal/status), in its `ha_` files for the HA list.
+  in one of the tables in
+  [`internal/collect/statistics_mapping.go`](internal/collect/statistics_mapping.go),
+  whose comments list the code it also needs; a `status-get` field in the
+  `status_` files of [`internal/collect`](internal/collect), or its `ha_` files
+  for the HA list.
   Either way it also needs an entry in `metricContract`, with its type, and a
   row in [docs/reference/metrics.md](docs/reference/metrics.md).
 - **`Collect` can run concurrently.** The Prometheus collector contract allows

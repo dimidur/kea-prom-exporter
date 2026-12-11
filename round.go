@@ -10,8 +10,6 @@ import (
 	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect"
-	"github.com/dimidur/kea-prom-exporter/internal/stats"
-	"github.com/dimidur/kea-prom-exporter/internal/status"
 )
 
 // round is what a scrape round is made of: a constructor for each of its
@@ -19,8 +17,12 @@ import (
 // and one that reports times reads the scrape time from now. Its length is
 // the number of commands a scrape sends.
 var round = []func(log *slog.Logger, now func() time.Time) collect.Scraper{
-	func(log *slog.Logger, _ func() time.Time) collect.Scraper { return stats.NewScraper(log) },
-	func(log *slog.Logger, now func() time.Time) collect.Scraper { return status.NewScraper(log, now) },
+	func(log *slog.Logger, _ func() time.Time) collect.Scraper {
+		return collect.NewStatisticsScraper(log)
+	},
+	func(log *slog.Logger, now func() time.Time) collect.Scraper {
+		return collect.NewStatusScraper(log, now)
+	},
 }
 
 // newCollector returns the collector that scrapes caller with every scraper

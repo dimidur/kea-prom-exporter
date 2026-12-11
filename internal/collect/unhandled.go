@@ -16,9 +16,9 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// UnhandledKeys is one kind of key Kea reports that the exporter cannot
+// unhandledKeys is one kind of key Kea reports that the exporter cannot
 // read: the keys seen, each logged once, and the gauge that counts them.
-type UnhandledKeys struct {
+type unhandledKeys struct {
 	gauge              *prometheus.Desc
 	log                *slog.Logger
 	message, attribute string
@@ -30,15 +30,15 @@ type UnhandledKeys struct {
 	count atomic.Int64
 }
 
-// NewUnhandledKeys returns UnhandledKeys with no key seen, counting them in
+// newUnhandledKeys returns unhandledKeys with no key seen, counting them in
 // gauge and logging each to log the first time it is seen, as message with
 // the key under attribute.
-func NewUnhandledKeys(gauge *prometheus.Desc, log *slog.Logger, message, attribute string) *UnhandledKeys {
-	return &UnhandledKeys{gauge: gauge, log: log, message: message, attribute: attribute, seen: map[string]struct{}{}}
+func newUnhandledKeys(gauge *prometheus.Desc, log *slog.Logger, message, attribute string) *unhandledKeys {
+	return &unhandledKeys{gauge: gauge, log: log, message: message, attribute: attribute, seen: map[string]struct{}{}}
 }
 
 // Note records key, logging it the first time it is seen.
-func (k *UnhandledKeys) Note(key string) {
+func (k *unhandledKeys) Note(key string) {
 	if !k.firstSighting(key) {
 		return
 	}
@@ -50,7 +50,7 @@ func (k *UnhandledKeys) Note(key string) {
 
 // firstSighting adds key to the keys seen and reports whether it was not
 // already among them.
-func (k *UnhandledKeys) firstSighting(key string) bool {
+func (k *unhandledKeys) firstSighting(key string) bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if _, seen := k.seen[key]; seen {
@@ -63,6 +63,6 @@ func (k *UnhandledKeys) firstSighting(key string) bool {
 
 // Emit sends how many distinct keys have been noted since the exporter
 // started.
-func (k *UnhandledKeys) Emit(out chan<- prometheus.Metric) {
+func (k *unhandledKeys) Emit(out chan<- prometheus.Metric) {
 	out <- prometheus.MustNewConstMetric(k.gauge, prometheus.GaugeValue, float64(k.count.Load()))
 }

@@ -111,11 +111,3 @@ func emitCommandHealth(out chan<- prometheus.Metric, health *scraperHealth, err 
 	out <- prometheus.MustNewConstMetric(commandUp, prometheus.GaugeValue, boolToFloat64(err == nil), name)
 	out <- prometheus.MustNewConstMetric(scrapeErrors, prometheus.CounterValue, float64(count), name)
 }
-
-// boolToFloat64 is 1 when value holds and 0 when it does not.
-func boolToFloat64(value bool) float64 {
-	if value {
-		return 1
-	}
-	return 0
-}

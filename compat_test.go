@@ -16,11 +16,10 @@ import (
 	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
-	"github.com/dimidur/kea-prom-exporter/internal/stats/statstest"
-	"github.com/dimidur/kea-prom-exporter/internal/status/statustest"
 )
 
 // compatSettings are the settings for the Kea under test, from the
@@ -78,16 +77,16 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 		if promtest.SumOf(families, "kea_up") != 1 {
 			t.Fatal("a control command failed, so Kea's statistics may not have been read; this property was not exercised")
 		}
-		unhandled := statstest.LoggedUnhandled(records)
+		unhandled := collecttest.LoggedUnhandledStatistics(records)
 		var unknown []string
 		for _, key := range unhandled {
-			if !slices.Contains(statstest.UnmappedStatistics, statstest.MaskIndexes(key)) {
+			if !slices.Contains(collecttest.UnmappedStatistics, collecttest.MaskIndexes(key)) {
 				unknown = append(unknown, key)
 			}
 		}
 		slices.Sort(unknown)
 		if len(unknown) > 0 {
-			t.Errorf("statistics the exporter cannot export and does not list in statstest.UnmappedStatistics: %v", unknown)
+			t.Errorf("statistics the exporter cannot export and does not list in collecttest.UnmappedStatistics: %v", unknown)
 		}
 		// The check above reads the log, so it would pass with nothing logged.
 		// The gauge counts the same statistics; agreeing with it shows the log
@@ -103,7 +102,7 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 			t.Fatal("a control command failed, so Kea's status may not have been read; this property was not exercised")
 		}
 		if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 0 {
-			fields := statustest.LoggedUnhandled(records)
+			fields := collecttest.LoggedUnhandledStatusFields(records)
 			t.Errorf("kea_exporter_unhandled_status_fields = %v; logged as unhandled: %v", got, fields)
 		}
 	})

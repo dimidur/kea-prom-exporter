@@ -13,8 +13,6 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
-	"github.com/dimidur/kea-prom-exporter/internal/stats/statstest"
-	"github.com/dimidur/kea-prom-exporter/internal/status/statustest"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
@@ -60,11 +58,11 @@ func TestEveryScraperLogsToTheRoundsLogger(t *testing.T) {
 	promtest.CollectAll(newCollector(kea, logger, clocktest.Stopped))
 
 	// Assert
-	statistics := slices.Sorted(slices.Values(statstest.LoggedUnhandled(records)))
+	statistics := slices.Sorted(slices.Values(collecttest.LoggedUnhandledStatistics(records)))
 	if want := slices.Sorted(slices.Values(keatest.FutureStatistics)); !slices.Equal(statistics, want) {
 		t.Errorf("the statistics scraper logged %q to the round's logger, want %q", statistics, want)
 	}
-	if fields := statustest.LoggedUnhandled(records); !slices.Equal(fields, []string{"dhcp-state"}) {
+	if fields := collecttest.LoggedUnhandledStatusFields(records); !slices.Equal(fields, []string{"dhcp-state"}) {
 		t.Errorf("the status scraper logged %q to the round's logger, want dhcp-state", fields)
 	}
 }
@@ -208,7 +206,7 @@ func TestConcurrentScrapesAreRaceFree(t *testing.T) {
 
 func TestAnHALabelCollisionDoesNotCostTheStatistics(t *testing.T) {
 	// A registry fails a whole scrape on a duplicate series, so the HA
-	// package keeps colliding relationships apart; otherwise one HA oddity
+	// code keeps colliding relationships apart; otherwise one HA oddity
 	// would take the statistics with it.
 
 	// Arrange
