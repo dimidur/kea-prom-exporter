@@ -1,14 +1,12 @@
 package collect_test
 
 import (
-	"log/slog"
 	"maps"
 	"slices"
 	"testing"
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
-	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 )
 
@@ -79,14 +77,14 @@ func TestEachDisableReasonIsReported(t *testing.T) {
 }
 
 func TestAMalformedPartOfTheServiceStateCostsOnlyItsSeries(t *testing.T) {
-	// A part of dhcp-state of the wrong type is left out and counted, under
+	// A part of dhcp-state of the wrong type is left out and noted, under
 	// its path within dhcp-state; the rest of dhcp-state is still read. A Kea
 	// that changes one key then costs only that key's series, and the log
 	// names the key itself rather than all of dhcp-state.
 
 	// Arrange
-	logger, records := logtest.CapturingLogger(slog.LevelDebug)
-	collector := statusCollectorLoggingTo(logger, derivedStatus(t, func(arguments map[string]any) {
+	unhandled := &collecttest.KeyCounter{}
+	collector := statusCollectorNotingTo(unhandled, derivedStatus(t, func(arguments map[string]any) {
 		statusObjectAt(t, arguments, "dhcp-state")["disabled-by-user"] = "no"
 	}))
 
@@ -101,32 +99,29 @@ func TestAMalformedPartOfTheServiceStateCostsOnlyItsSeries(t *testing.T) {
 	if got := promtest.SumOf(families, "kea_dhcp4_service_enabled"); got != 1 {
 		t.Errorf("service_enabled = %v, want 1", got)
 	}
-	if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
-		t.Errorf("unhandled_status_fields = %v, want 1", got)
-	}
-	logged := collecttest.LoggedUnhandledStatusFields(records)
-	if want := []string{"dhcp-state.disabled-by-user"}; !slices.Equal(logged, want) {
-		t.Errorf("logged %q, want %q", logged, want)
+	if want := []string{"dhcp-state.disabled-by-user"}; !slices.Equal(unhandled.Keys, want) {
+		t.Errorf("noted %q, want %q", unhandled.Keys, want)
 	}
 }
 
 func TestAServiceStateKeaDoesNotReportOrCannotBeReadExportsNothing(t *testing.T) {
 	// Absent is left out, not reported as enabled or disabled; a dhcp-state
-	// that is not an object is left out too, and counted. Either guess would
+	// that is not an object is left out too, and noted. Either guess would
 	// tell whoever is paged that the service is up or down when Kea said
 	// neither.
 	tests := []struct {
 		name          string
 		edit          func(arguments map[string]any)
-		wantUnhandled float64
+		wantUnhandled []string
 	}{
-		{"absent", func(arguments map[string]any) { delete(arguments, "dhcp-state") }, 0},
-		{"not an object", func(arguments map[string]any) { arguments["dhcp-state"] = "x" }, 1},
+		{"absent", func(arguments map[string]any) { delete(arguments, "dhcp-state") }, nil},
+		{"not an object", func(arguments map[string]any) { arguments["dhcp-state"] = "x" }, []string{"dhcp-state"}},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			collector := statusCollectorOf(derivedStatus(t, testCase.edit))
+			unhandled := &collecttest.KeyCounter{}
+			collector := statusCollectorNotingTo(unhandled, derivedStatus(t, testCase.edit))
 
 			// Act
 			families := promtest.Gather(t, collector)
@@ -137,8 +132,8 @@ func TestAServiceStateKeaDoesNotReportOrCannotBeReadExportsNothing(t *testing.T)
 			if enabled != 0 || reasons != 0 {
 				t.Errorf("%d service_enabled and %d service_disabled_by series, want none", enabled, reasons)
 			}
-			if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != testCase.wantUnhandled {
-				t.Errorf("unhandled_status_fields = %v, want %v", got, testCase.wantUnhandled)
+			if !slices.Equal(unhandled.Keys, testCase.wantUnhandled) {
+				t.Errorf("noted %q, want %q", unhandled.Keys, testCase.wantUnhandled)
 			}
 		})
 	}

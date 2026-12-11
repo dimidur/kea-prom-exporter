@@ -19,39 +19,41 @@ import (
 // cmdStatusGet is Kea's control command that returns the daemon's status.
 const cmdStatusGet = "status-get"
 
-// StatusScraper scrapes status-get. Make one with NewStatusScraper; the zero
+// statusScraper scrapes status-get. Make one with newStatusScraper; the zero
 // value is not usable.
-type StatusScraper struct {
+type statusScraper struct {
 	// unhandled counts the fields of the reply that cannot be read, and the
 	// states that are not known, the HA list's included.
-	unhandled *unhandledKeys
+	unhandled unhandledCounter
 	// now reads the time Kea's times are reported relative to.
 	now func() time.Time
 }
 
-// NewStatusScraper returns the status-get scraper, logging each field it
-// cannot read to log, once, and reading the time from now.
-func NewStatusScraper(log *slog.Logger, now func() time.Time) StatusScraper {
-	return StatusScraper{unhandled: newUnhandledStatusFieldKeys(log), now: now}
+// newStatusScraper returns the status-get scraper, counting each field it
+// cannot read in unhandled and reading the time from now.
+func newStatusScraper(unhandled unhandledCounter, now func() time.Time) statusScraper {
+	return statusScraper{unhandled: unhandled, now: now}
 }
 
 // Command is the control command this scraper sends.
-func (StatusScraper) Command() string { return cmdStatusGet }
+func (statusScraper) Command() string { return cmdStatusGet }
 
-// Describe sends every metric family the scraper exports.
-func (StatusScraper) Describe(out chan<- *prometheus.Desc) {
+// Describe sends every metric family the scraper exports, its count of what
+// it cannot read included.
+func (s statusScraper) Describe(out chan<- *prometheus.Desc) {
 	for _, family := range daemonFamilies {
 		out <- family
 	}
+	s.unhandled.Describe(out)
 	describeHA(out)
 }
 
-// Scrape sends status-get and the metrics its reply yields. It returns the
-// error if the command failed or its reply could not be read. A health field
-// that cannot be read costs only its own metrics, and is counted; an HA list
-// that cannot be read costs every HA metric and fails the command, but the
-// daemon's health fields are still sent.
-func (s StatusScraper) Scrape(ctx context.Context, statusGet Command, out chan<- prometheus.Metric) error {
+// Scrape sends status-get and the metrics its reply yields, logging to log.
+// It returns the error if the command failed or its reply could not be
+// read. A health field that cannot be read costs only its own metrics, and
+// is counted; an HA list that cannot be read costs every HA metric and fails
+// the command, but the daemon's health fields are still sent.
+func (s statusScraper) Scrape(ctx context.Context, statusGet Command, out chan<- prometheus.Metric, log *slog.Logger) error {
 	defer s.unhandled.Emit(out)
 	arguments, err := Send[map[string]json.RawMessage](ctx, statusGet)
 	if err != nil {
@@ -59,11 +61,12 @@ func (s StatusScraper) Scrape(ctx context.Context, statusGet Command, out chan<-
 	}
 	// Kea's times are as of its reply, which has just arrived.
 	now := s.now()
-	haErr := emitHA(out, arguments, s.unhandled)
-	emitSockets(out, arguments, s.unhandled)
-	emitService(out, arguments, s.unhandled)
-	emitTimes(out, arguments, now, s.unhandled)
-	emitThreading(out, arguments, s.unhandled)
+	fieldNoter := unhandledStatusFieldNoter(s.unhandled, log)
+	haErr := emitHA(out, arguments, fieldNoter)
+	emitSockets(out, arguments, fieldNoter)
+	emitService(out, arguments, fieldNoter)
+	emitTimes(out, arguments, now, fieldNoter)
+	emitThreading(out, arguments, fieldNoter)
 	if haErr != nil {
 		return fmt.Errorf("decode %s arguments: %w", cmdStatusGet, haErr)
 	}

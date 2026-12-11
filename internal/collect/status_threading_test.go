@@ -2,8 +2,10 @@ package collect_test
 
 import (
 	"maps"
+	"slices"
 	"testing"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 )
@@ -62,7 +64,8 @@ func TestMultiThreadingOffLeavesOutItsFields(t *testing.T) {
 	// no threads.
 
 	// Arrange
-	collector := statusCollectorOf(derivedStatus(t, func(arguments map[string]any) {
+	unhandled := &collecttest.KeyCounter{}
+	collector := statusCollectorNotingTo(unhandled, derivedStatus(t, func(arguments map[string]any) {
 		arguments["multi-threading-enabled"] = false
 		delete(arguments, "thread-pool-size")
 		delete(arguments, "packet-queue-size")
@@ -81,8 +84,8 @@ func TestMultiThreadingOffLeavesOutItsFields(t *testing.T) {
 			t.Errorf("%d %s series, want none", got, name)
 		}
 	}
-	if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 0 {
-		t.Errorf("unhandled_status_fields = %v, want 0", got)
+	if len(unhandled.Keys) != 0 {
+		t.Errorf("noted %q, want nothing", unhandled.Keys)
 	}
 }
 
@@ -90,10 +93,11 @@ func TestANullQueueAverageLeavesOutOnlyItsWindow(t *testing.T) {
 	// Kea writes every average as a number; a null one, which it never sends,
 	// is defended against as a field left out: its window has no series
 	// rather than a confident 0, the others are still exported, and nothing
-	// is counted.
+	// is noted.
 
 	// Arrange
-	collector := statusCollectorOf(derivedStatus(t, func(arguments map[string]any) {
+	unhandled := &collecttest.KeyCounter{}
+	collector := statusCollectorNotingTo(unhandled, derivedStatus(t, func(arguments map[string]any) {
 		arguments["packet-queue-statistics"] = []any{1.5, nil, 3.5}
 	}))
 
@@ -105,15 +109,15 @@ func TestANullQueueAverageLeavesOutOnlyItsWindow(t *testing.T) {
 	if got := promtest.ValuesByLabel(families, "kea_dhcp4_packet_queue_length_average", "window"); !maps.Equal(got, want) {
 		t.Errorf("packet_queue_length_average = %v, want %v", got, want)
 	}
-	if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 0 {
-		t.Errorf("unhandled_status_fields = %v, want 0", got)
+	if len(unhandled.Keys) != 0 {
+		t.Errorf("noted %q, want nothing", unhandled.Keys)
 	}
 }
 
-func TestAQueueStatisticOfTheWrongShapeIsCounted(t *testing.T) {
+func TestAQueueStatisticOfTheWrongShapeIsNoted(t *testing.T) {
 	// Kea sends one average per window, three in all. A list of another
 	// length, or of something other than numbers, cannot be matched to the
-	// windows, so it costs the window series and is counted; the rest of the
+	// windows, so it costs the window series and is noted; the rest of the
 	// reply, the HA metrics included, is still read.
 	tests := []struct {
 		name  string
@@ -126,7 +130,8 @@ func TestAQueueStatisticOfTheWrongShapeIsCounted(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			collector := statusCollectorOf(derivedStatus(t, func(arguments map[string]any) {
+			unhandled := &collecttest.KeyCounter{}
+			collector := statusCollectorNotingTo(unhandled, derivedStatus(t, func(arguments map[string]any) {
 				arguments["packet-queue-statistics"] = testCase.value
 			}))
 
@@ -137,8 +142,8 @@ func TestAQueueStatisticOfTheWrongShapeIsCounted(t *testing.T) {
 			if got := promtest.FamilySize(families, "kea_dhcp4_packet_queue_length_average"); got != 0 {
 				t.Errorf("%d packet_queue_length_average series, want none", got)
 			}
-			if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
-				t.Errorf("unhandled_status_fields = %v, want 1", got)
+			if want := []string{"packet-queue-statistics"}; !slices.Equal(unhandled.Keys, want) {
+				t.Errorf("noted %q, want %q", unhandled.Keys, want)
 			}
 			if got := promtest.SumOf(families, "kea_dhcp4_ha_enabled"); got != 1 {
 				t.Errorf("ha_enabled = %v, want the capture's 1", got)
@@ -161,7 +166,8 @@ func TestAThreadingFieldOfTheWrongTypeCostsOnlyItself(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.key, func(t *testing.T) {
 			// Arrange
-			collector := statusCollectorOf(derivedStatus(t, func(arguments map[string]any) { arguments[testCase.key] = "x" }))
+			unhandled := &collecttest.KeyCounter{}
+			collector := statusCollectorNotingTo(unhandled, derivedStatus(t, func(arguments map[string]any) { arguments[testCase.key] = "x" }))
 
 			// Act
 			families := promtest.Gather(t, collector)
@@ -179,8 +185,8 @@ func TestAThreadingFieldOfTheWrongTypeCostsOnlyItself(t *testing.T) {
 					t.Errorf("%d %s series, want %d", got, family, want)
 				}
 			}
-			if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
-				t.Errorf("unhandled_status_fields = %v, want 1", got)
+			if want := []string{testCase.key}; !slices.Equal(unhandled.Keys, want) {
+				t.Errorf("noted %q, want %q", unhandled.Keys, want)
 			}
 		})
 	}

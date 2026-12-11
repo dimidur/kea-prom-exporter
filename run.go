@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -55,7 +56,8 @@ var shutdownSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
 // run is the exporter, from the command line to its exit code. name is the
 // program name the usage message starts with, and args the arguments after it.
 func run(name string, args []string, proc process) int {
-	flags, opts := defineFlags(name, proc.stderr, len(round))
+	scrapers := collect.NewScrapers(proc.now)
+	flags, opts := defineFlags(name, proc.stderr, len(scrapers))
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return exitOK
@@ -84,12 +86,12 @@ func run(name string, args []string, proc process) int {
 	for _, err := range append(envProblems, logProblems...) {
 		logger.Warn("configuration problem", "err", err)
 	}
-	return runExporter(opts, proc, logger, build)
+	return runExporter(opts, proc, scrapers, logger, build)
 }
 
-// runExporter serves the exporter that opts describe until a shutdown signal,
-// and returns the exit code.
-func runExporter(opts *options, proc process, logger *slog.Logger, build buildID) int {
+// runExporter serves the exporter that opts describe, scraping Kea with
+// scrapers, until a shutdown signal, and returns the exit code.
+func runExporter(opts *options, proc process, scrapers collect.Scrapers, logger *slog.Logger, build buildID) int {
 	password, err := loadPassword(proc.readFile, opts.keaPasswordFile, opts.keaPassword)
 	if err != nil {
 		logger.Error("could not load the Kea password", "err", err)
@@ -111,7 +113,7 @@ func runExporter(opts *options, proc process, logger *slog.Logger, build buildID
 		return exitFailure
 	}
 	logger.Info("listening", "addr", listener.Addr().String())
-	collector := newCollector(kea.NewClient(settings, proc.keaTransport), logger, proc.now)
+	collector := collect.NewCollector(kea.NewClient(settings, proc.keaTransport), scrapers, logger, proc.now)
 	exporterCollectors := append([]prometheus.Collector{buildInfoGauge(build)}, proc.runtimeCollectors...)
 	server := newMetricsServer(settings.CommandTimeout(), collector, exporterCollectors, listener, logger)
 

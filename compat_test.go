@@ -49,7 +49,7 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 
 	// Arrange
 	logger, records := logtest.CapturingLogger(slog.LevelDebug)
-	collector := newCollector(kea.NewClient(compatSettings(t), http.DefaultTransport), logger, clocktest.Stopped)
+	collector := keaCollector(kea.NewClient(compatSettings(t), http.DefaultTransport), logger, clocktest.Stopped)
 
 	// Act
 	families := promtest.Gather(t, collector, buildInfoGauge(testBuild))

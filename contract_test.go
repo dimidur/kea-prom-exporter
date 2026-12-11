@@ -1,11 +1,15 @@
 package main
 
 import (
+	"log/slog"
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
+	"github.com/dimidur/kea-prom-exporter/internal/collect"
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
@@ -14,8 +18,15 @@ import (
 )
 
 // The exporter's contract with whoever reads its metrics: the metric set it
-// exports. The unit tests and the compatibility check in compat_test.go both
-// hold the exporter to it.
+// exports, and the collector of Kea's metrics it is checked against. The
+// unit tests and the compatibility check in compat_test.go both hold the
+// exporter to it.
+
+// keaCollector returns a collector that scrapes caller with the scrapers
+// collect.NewScrapers builds, logging to log and reading the time from now.
+func keaCollector(caller collect.Caller, log *slog.Logger, now func() time.Time) *collect.Collector {
+	return collect.NewCollector(caller, collect.NewScrapers(now), log, now)
+}
 
 // family is what the contract fixes of a metric family: its type, and its
 // label names, sorted.
@@ -136,7 +147,7 @@ func TestExportedMetricSetIsExactlyTheContract(t *testing.T) {
 	// deliberate edit here rather than a side effect noticed after release.
 
 	// Arrange
-	collector := newCollector(healthyKea(t), logtest.QuietLogger, clocktest.Stopped)
+	collector := keaCollector(collecttest.HealthyKea(t), logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	families := promtest.Gather(t, collector, buildInfoGauge(testBuild))
@@ -153,9 +164,9 @@ func TestKeaWithoutHAExportsTheContractWithoutRelationshipMetrics(t *testing.T) 
 	// families fails.
 
 	// Arrange
-	kea := healthyKea(t)
+	kea := collecttest.HealthyKea(t)
 	kea.Replies["status-get"] = keatest.Arguments(t, keatest.StatusGetNoHA)
-	collector := newCollector(kea, logtest.QuietLogger, clocktest.Stopped)
+	collector := keaCollector(kea, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	families := promtest.Gather(t, collector, buildInfoGauge(testBuild))
@@ -173,7 +184,7 @@ func TestDescribeSendsEveryFamilyOfTheContractOnce(t *testing.T) {
 	// each scraper.
 
 	// Arrange
-	sources := []prometheus.Collector{newCollector(nil, logtest.QuietLogger, clocktest.Stopped), buildInfoGauge(testBuild)}
+	sources := []prometheus.Collector{keaCollector(nil, logtest.QuietLogger, clocktest.Stopped), buildInfoGauge(testBuild)}
 
 	// Act
 	names := promtest.DescribedNames(t, sources...)

@@ -3,6 +3,7 @@ package collect_test
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"testing"
 
 	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
@@ -31,7 +32,7 @@ func (s *recordingScraper) Command() string { return s.name }
 func (s *recordingScraper) Describe(chan<- *prometheus.Desc) {}
 
 // Scrape sends the command and records what it was sent as and got back.
-func (s *recordingScraper) Scrape(ctx context.Context, command collect.Command, _ chan<- prometheus.Metric) error {
+func (s *recordingScraper) Scrape(ctx context.Context, command collect.Command, _ chan<- prometheus.Metric, _ *slog.Logger) error {
 	s.sentAs = command.Name()
 	arguments, err := command.Send(ctx)
 	s.arguments = arguments
@@ -46,7 +47,7 @@ func TestTheRoundSendsEachCommandThroughItsCaller(t *testing.T) {
 	// Arrange
 	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{"status-get": json.RawMessage(`{"pid":7}`)}}
 	recording := &recordingScraper{name: "status-get"}
-	collector := collect.New(kea, []collect.Scraper{recording}, logtest.QuietLogger, clocktest.Stopped)
+	collector := collect.NewCollector(kea, collect.Scrapers{recording}, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	promtest.CollectAll(collector)

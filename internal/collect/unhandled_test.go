@@ -2,24 +2,21 @@ package collect
 
 import (
 	"fmt"
-	"log/slog"
 	"slices"
 	"sync"
 	"testing"
 
-	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 )
 
-// Tests for unhandled.go: noting, logging and counting what Kea reports that
-// the exporter cannot read.
+// Tests for unhandled.go: counting what Kea reports that the exporter cannot
+// read.
 
-// unhandledKeysLoggingTo returns unhandledKeys logging to logger.
-func unhandledKeysLoggingTo(logger *slog.Logger) *unhandledKeys {
-	return newUnhandledKeys(prometheus.NewDesc("test_unhandled", "Test unhandled keys.", nil, nil),
-		logger, "unhandled test key", "key")
+// testUnhandledKeys returns unhandledKeys counting in a gauge of its own.
+func testUnhandledKeys() *unhandledKeys {
+	return newUnhandledKeys(prometheus.NewDesc("test_unhandled", "Test unhandled keys.", nil, nil))
 }
 
 // metricValue is the value of metric as it would be exported.
@@ -32,27 +29,22 @@ func metricValue(t *testing.T, metric prometheus.Metric) float64 {
 	return promtest.SampleValue(&written)
 }
 
-func TestEachUnhandledKeyIsLoggedOnceAtDebug(t *testing.T) {
-	// A key costs one log record for the process lifetime, not one per
-	// scrape, and at debug: a newer Kea can report many keys this exporter
-	// does not read, and at info they would bury anything that matters on
-	// every start.
+func TestAddReportsOnlyTheFirstSightingOfAKey(t *testing.T) {
+	// A key is logged only when Add reports it first seen, so a key that
+	// read as new again would cost a log record on every scrape.
 
 	// Arrange
-	logger, records := logtest.CapturingLogger(slog.LevelDebug)
-	keys := unhandledKeysLoggingTo(logger)
+	keys := testUnhandledKeys()
 
 	// Act
+	var firsts []bool
 	for _, key := range []string{"a", "b", "a"} {
-		keys.Note(key)
+		firsts = append(firsts, keys.Add(key))
 	}
 
 	// Assert
-	kept := records.All()
-	logged := records.Values("unhandled test key", "key")
-	allDebug := !slices.ContainsFunc(kept, func(record logtest.Record) bool { return record.Level != slog.LevelDebug })
-	if len(kept) != 2 || !allDebug || !slices.Equal(logged, []string{"a", "b"}) {
-		t.Errorf("logged %+v, want one debug record for a, then one for b", kept)
+	if want := []bool{true, true, false}; !slices.Equal(firsts, want) {
+		t.Errorf("Add(a, b, a) reported %v, want %v", firsts, want)
 	}
 }
 
@@ -62,9 +54,9 @@ func TestTheUnhandledGaugeCountsDistinctKeys(t *testing.T) {
 	// level to discover.
 
 	// Arrange
-	keys := unhandledKeysLoggingTo(logtest.QuietLogger)
+	keys := testUnhandledKeys()
 	for _, key := range []string{"a", "b", "a"} {
-		keys.Note(key)
+		keys.Add(key)
 	}
 	counted := make(chan prometheus.Metric, 1)
 
@@ -77,30 +69,49 @@ func TestTheUnhandledGaugeCountsDistinctKeys(t *testing.T) {
 	}
 }
 
-func TestConcurrentNotesCountEveryKeyOnce(t *testing.T) {
-	// Overlapping scrapes note keys at the same time: an unsynchronised
+func TestConcurrentAddsCountEveryKeyOnce(t *testing.T) {
+	// Overlapping scrapes add keys at the same time: an unsynchronised
 	// write is what `go test -race` flags here, and a key counted twice or
 	// lost shows in the gauge.
 
 	// Arrange
-	keys := unhandledKeysLoggingTo(logtest.QuietLogger)
+	keys := testUnhandledKeys()
 	const distinctKeys = 16
+	counted := make(chan prometheus.Metric, 1)
 
 	// Act
-	var noting sync.WaitGroup
+	var adding sync.WaitGroup
 	for scraper := range 4 {
-		noting.Go(func() {
+		adding.Go(func() {
 			for key := range distinctKeys {
-				keys.Note(fmt.Sprintf("key-%d", (key+scraper)%distinctKeys))
+				keys.Add(fmt.Sprintf("key-%d", (key+scraper)%distinctKeys))
 			}
 		})
 	}
-	noting.Wait()
-	counted := make(chan prometheus.Metric, 1)
+	adding.Wait()
 	keys.Emit(counted)
 
 	// Assert
 	if got := metricValue(t, <-counted); got != distinctKeys {
-		t.Errorf("gauge = %v after concurrent notes, want %d distinct keys", got, distinctKeys)
+		t.Errorf("gauge = %v after concurrent adds, want %d distinct keys", got, distinctKeys)
+	}
+}
+
+func TestTheUnhandledGaugeIsDescribedAsWhatItIsEmittedAs(t *testing.T) {
+	// A pedantic registry fails a scrape whose metric was not described, so
+	// the gauge described must be the one the count is emitted in.
+
+	// Arrange
+	keys := testUnhandledKeys()
+	described := make(chan *prometheus.Desc, 1)
+	counted := make(chan prometheus.Metric, 1)
+
+	// Act
+	keys.Describe(described)
+	keys.Emit(counted)
+
+	// Assert
+	if desc, metric := <-described, <-counted; desc != metric.Desc() {
+		t.Errorf("described %v, emitted %v", desc, metric.Desc())
 	}
 }

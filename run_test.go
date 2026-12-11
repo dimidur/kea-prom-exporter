@@ -20,12 +20,17 @@ import (
 	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
+	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
 // Tests for run.go: the process from command line to exit code.
+
+// commandsPerScrape is the number of commands one scrape by the scrapers
+// collect.NewScrapers builds sends.
+var commandsPerScrape = len(collect.NewScrapers(clocktest.Stopped))
 
 // fakeProcess is a process with nothing real behind it, and what it records.
 // It listens on listener, and the shutdown signal arrives on deliverSignal.
@@ -242,7 +247,7 @@ func TestRunServesMetricsFromTheConfiguredKea(t *testing.T) {
 	fake.proc.keaTransport = keatest.StubTransport{Err: keatest.ErrNoKea, Observe: func(*http.Request) { clock.Advance(time.Second) }}
 	wantMetrics := []string{
 		"kea_up 0", `revision="abc123"`, `goversion="go0.0.0-sentinel"`,
-		fmt.Sprintf("kea_scrape_duration_seconds %d", len(round)),
+		fmt.Sprintf("kea_scrape_duration_seconds %d", commandsPerScrape),
 		runtimeProbeSample,
 	}
 	exited := startRun(t, fake, "kea-prom-exporter", "--kea-url=http://kea.test:8001/", "--log-format=json")
@@ -307,7 +312,7 @@ func TestRunSendsKeaTheCredentialsItIsGiven(t *testing.T) {
 					credentials = append(credentials, user+":"+password)
 				},
 			}
-			want := slices.Repeat([]string{"exporter:kea-password"}, len(round))
+			want := slices.Repeat([]string{"exporter:kea-password"}, commandsPerScrape)
 			exited := startRun(t, fake, "kea-prom-exporter", append([]string{"--kea-user=exporter"}, testCase.args...)...)
 
 			// Act
@@ -425,7 +430,7 @@ func TestRunAnswersHelpAndBadFlags(t *testing.T) {
 		want     int
 		wantSaid string
 	}{
-		{"help", []string{"-h"}, exitOK, fmt.Sprintf("budget %d of these", len(round))},
+		{"help", []string{"-h"}, exitOK, fmt.Sprintf("budget %d of these", commandsPerScrape)},
 		{"unknown flag", []string{"--no-such-flag"}, exitUsage, "flag provided but not defined: -no-such-flag"},
 		{"stray argument", []string{"--log-level=debug", "stray", "--kea-user=exporter"}, exitUsage, `unexpected argument "stray"`},
 		{"a trailing stray argument", []string{"stray"}, exitUsage, `unexpected argument "stray"`},
@@ -607,7 +612,7 @@ func TestRunGivesAZeroKeaTimeoutTheDefaultShutdownGrace(t *testing.T) {
 	// Arrange
 	fake := newFakeProcess(nil, nil)
 	fake.deliverSignal()
-	want := time.Duration(len(round))*kea.DefaultTimeout + time.Second
+	want := time.Duration(commandsPerScrape)*kea.DefaultTimeout + time.Second
 
 	// Act
 	code := runToExit(t, fake, "--kea-timeout=0", "--log-format=json")

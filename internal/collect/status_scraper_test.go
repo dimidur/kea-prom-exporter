@@ -3,7 +3,6 @@ package collect_test
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -13,7 +12,6 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
-	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 )
 
@@ -48,7 +46,7 @@ func TestTheClockIsReadOnceAfterTheReplyArrives(t *testing.T) {
 		return clock.Now()
 	}
 	const delay = 3 * time.Second
-	scraper := collect.NewStatusScraper(logtest.QuietLogger, now)
+	scraper := collect.NewStatusScraper(&collecttest.KeyCounter{}, now)
 	stub := collecttest.StubCommand{Command: scraper.Command(), Arguments: statusCapture(t)}
 	collector := &collecttest.ScraperCollector{
 		Scraper: scraper,
@@ -105,17 +103,18 @@ func TestStatusGetDecodeErrorFailsTheScrape(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			collector := statusCollectorOf(testCase.arguments(t))
+			unhandled := &collecttest.KeyCounter{}
+			collector := statusCollectorNotingTo(unhandled, testCase.arguments(t))
 
 			// Act
-			families := promtest.Gather(t, collector)
+			promtest.CollectAll(collector)
 
 			// Assert
 			if collector.Err == nil || !strings.Contains(collector.Err.Error(), "decode status-get arguments") {
 				t.Errorf("Scrape error = %v, want the decode failure attributed to status-get", collector.Err)
 			}
-			if got := promtest.FamilySize(families, "kea_exporter_unhandled_status_fields"); got != 1 {
-				t.Errorf("%d unhandled_status_fields series after a failed scrape, want 1", got)
+			if unhandled.Emits != 1 {
+				t.Errorf("the unhandled count was sent %d times by a failed scrape, want once", unhandled.Emits)
 			}
 		})
 	}
@@ -158,78 +157,69 @@ func TestAnHAListThatDoesNotDecodeKeepsTheDaemonHealth(t *testing.T) {
 	}
 }
 
-func TestUnhandledStatusFieldsIsZeroOnTheCaptures(t *testing.T) {
+func TestNothingIsUnhandledOnTheCaptures(t *testing.T) {
 	// The exporter reads every field it exports from the live captures, so
-	// nothing in them is counted as unhandled; a count here would be a
-	// reading broken against the real shape.
+	// nothing in them is noted as unhandled; a note here would be a reading
+	// broken against the real shape. The count is still sent, once.
 	for _, name := range statusCaptures {
 		t.Run(name, func(t *testing.T) {
 			// Arrange
-			collector := statusCollectorOf(keatest.Arguments(t, name))
+			unhandled := &collecttest.KeyCounter{}
+			collector := statusCollectorNotingTo(unhandled, keatest.Arguments(t, name))
 
 			// Act
-			families := promtest.Gather(t, collector)
+			promtest.CollectAll(collector)
 
 			// Assert
-			if got := promtest.FamilySize(families, "kea_exporter_unhandled_status_fields"); got != 1 {
-				t.Errorf("%d unhandled_status_fields series, want 1", got)
-			}
-			if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 0 {
-				t.Errorf("unhandled_status_fields = %v, want 0", got)
+			if len(unhandled.Keys) != 0 || unhandled.Emits != 1 {
+				t.Errorf("noted %q and sent the count %d times, want nothing noted and the count sent once",
+					unhandled.Keys, unhandled.Emits)
 			}
 		})
 	}
 }
 
-func TestAnHAStateTheExporterDoesNotKnowIsCountedWithTheFields(t *testing.T) {
+func TestAnHAStateTheExporterDoesNotKnowIsNotedWithTheFields(t *testing.T) {
 	// An HA state the exporter does not know is noted to the scraper's count,
 	// so one alert on the count covers the whole of status-get.
 
 	// Arrange
-	logger, records := logtest.CapturingLogger(slog.LevelDebug)
+	unhandled := &collecttest.KeyCounter{}
 	arguments := derivedStatus(t, func(arguments map[string]any) {
 		keatest.HAServer(t, arguments, "local")["state"] = "future-state"
 	})
-	collector := statusCollectorLoggingTo(logger, arguments)
+	collector := statusCollectorNotingTo(unhandled, arguments)
 
 	// Act
-	families := promtest.Gather(t, collector)
+	promtest.CollectAll(collector)
 
 	// Assert
-	if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
-		t.Errorf("unhandled_status_fields = %v, want 1", got)
-	}
-	logged := collecttest.LoggedUnhandledStatusFields(records)
-	if want := []string{"high-availability.ha-servers.local.state=future-state"}; !slices.Equal(logged, want) {
-		t.Errorf("logged %q, want %q", logged, want)
+	if want := []string{"high-availability.ha-servers.local.state=future-state"}; !slices.Equal(unhandled.Keys, want) {
+		t.Errorf("noted %q, want %q", unhandled.Keys, want)
 	}
 }
 
-func TestAMalformedPartnerCountIsCountedWithTheFields(t *testing.T) {
+func TestAMalformedPartnerCountIsNotedWithTheFields(t *testing.T) {
 	// A partner count that cannot be read costs only its own metric:
-	// the scrape does not fail, and the field is counted and logged with the
-	// fields that cannot be read.
+	// the scrape does not fail, and the field is noted with the fields that
+	// cannot be read.
 
 	// Arrange
-	logger, records := logtest.CapturingLogger(slog.LevelDebug)
+	unhandled := &collecttest.KeyCounter{}
 	arguments := derivedStatus(t, func(arguments map[string]any) {
 		keatest.HAServer(t, arguments, "remote")["unacked-clients"] = "x"
 	})
-	collector := statusCollectorLoggingTo(logger, arguments)
+	collector := statusCollectorNotingTo(unhandled, arguments)
 
 	// Act
-	families := promtest.Gather(t, collector)
+	promtest.CollectAll(collector)
 
 	// Assert
 	if collector.Err != nil {
 		t.Errorf("scrape error = %v for a malformed partner count, want none", collector.Err)
 	}
-	if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
-		t.Errorf("unhandled_status_fields = %v, want 1", got)
-	}
-	logged := collecttest.LoggedUnhandledStatusFields(records)
-	if want := []string{"high-availability.ha-servers.remote.unacked-clients"}; !slices.Equal(logged, want) {
-		t.Errorf("logged %q, want %q", logged, want)
+	if want := []string{"high-availability.ha-servers.remote.unacked-clients"}; !slices.Equal(unhandled.Keys, want) {
+		t.Errorf("noted %q, want %q", unhandled.Keys, want)
 	}
 }
 

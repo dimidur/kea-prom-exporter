@@ -26,7 +26,13 @@
     "internal/collect/collecttest/command.go": {
       "statements": 95
     },
+    "internal/collect/collecttest/healthy_kea.go": {
+      "statements": 95
+    },
     "internal/collect/collecttest/kea.go": {
+      "statements": 95
+    },
+    "internal/collect/collecttest/key_counter.go": {
       "statements": 95
     },
     "internal/collect/collecttest/logged_statistics.go": {
@@ -63,6 +69,9 @@
       "statements": 95
     },
     "internal/collect/ha_scopes.go": {
+      "statements": 95
+    },
+    "internal/collect/scrapers.go": {
       "statements": 95
     },
     "internal/collect/stateset.go": {
@@ -116,6 +125,9 @@
     "internal/collect/unhandled.go": {
       "statements": 95
     },
+    "internal/collect/unhandled_noter.go": {
+      "statements": 95
+    },
     "internal/kea/client.go": {
       "statements": 95
     },
@@ -157,9 +169,6 @@
     },
     "logging.go": {
       "statements": 90
-    },
-    "round.go": {
-      "statements": 95
     },
     "run.go": {
       "statements": 90

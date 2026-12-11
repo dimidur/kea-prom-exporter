@@ -42,11 +42,10 @@ var unhandledStatusFields = prometheus.NewDesc(exporterNamespace+"_unhandled_sta
 	"Number of distinct fields of Kea's status-get reply, or states in them, seen that this exporter cannot read: a state it does not know, or a value of the wrong type or shape.",
 	nil, nil)
 
-// daemonFamilies is every family status-get's own fields are exported as, and
-// the unhandled count, in a fixed order.
+// daemonFamilies is every family status-get's own fields are exported as, in
+// a fixed order.
 var daemonFamilies = []*prometheus.Desc{
 	socketsState.descriptor(), socketsErrors, serviceEnabled, serviceDisabledBy,
 	startTime, configLoadTime,
 	multiThreadingEnabled, threadPoolSize, packetQueueCapacity, packetQueueLengthAverage,
-	unhandledStatusFields,
 }

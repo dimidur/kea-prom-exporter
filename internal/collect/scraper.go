@@ -10,6 +10,7 @@ package collect
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -24,7 +25,8 @@ type Scraper interface {
 	Command() string
 	// Describe sends every metric family the scraper exports.
 	Describe(out chan<- *prometheus.Desc)
-	// Scrape sends command and the metrics its reply yields. It returns the
-	// error if the command failed or its reply could not be read.
-	Scrape(ctx context.Context, command Command, out chan<- prometheus.Metric) error
+	// Scrape sends command and the metrics its reply yields, logging to
+	// log. It returns the error if the command failed or its reply could
+	// not be read.
+	Scrape(ctx context.Context, command Command, out chan<- prometheus.Metric, log *slog.Logger) error
 }

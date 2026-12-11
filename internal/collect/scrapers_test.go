@@ -1,4 +1,4 @@
-package main
+package collect_test
 
 import (
 	"encoding/json"
@@ -9,42 +9,86 @@ import (
 	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
+	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
-	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
-// Tests for round.go: the scrapers a scrape round is made of, and the round
-// they make together.
+// Tests for scrapers.go: the scrapers one scrape runs, and the whole scrape
+// they make together in a collector.
 
-func TestTheRoundSendsStatisticsThenStatus(t *testing.T) {
+// scrapersCollector returns a collector that scrapes caller with the
+// scrapers NewScrapers builds, logging to log and reading the time from now.
+func scrapersCollector(caller collect.Caller, log *slog.Logger, now func() time.Time) *collect.Collector {
+	return collect.NewCollector(caller, collect.NewScrapers(now), log, now)
+}
+
+func TestNewScrapersSendsStatisticsThenStatus(t *testing.T) {
 	// The order is the order of the per-command series and of the log lines
 	// of a failed scrape, and each scraper's command is the one Kea is sent.
 
 	// Arrange
-	kea := healthyKea(t)
-	want := []string{"statistic-get-all", "status-get"}
+	kea := collecttest.HealthyKea(t)
+	collector := scrapersCollector(kea, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
-	promtest.CollectAll(newCollector(kea, logtest.QuietLogger, clocktest.Stopped))
+	promtest.CollectAll(collector)
 
 	// Assert
 	var sent []string
 	for _, call := range kea.Calls() {
 		sent = append(sent, call.Command)
 	}
-	if !slices.Equal(sent, want) {
+	if want := []string{"statistic-get-all", "status-get"}; !slices.Equal(sent, want) {
 		t.Errorf("a scrape sent %v, want %v", sent, want)
 	}
 }
 
-func TestEveryScraperLogsToTheRoundsLogger(t *testing.T) {
-	// Each scraper logs what it cannot read to the logger the round is built
-	// with, the one --log-level and --log-format configure; any other logger
-	// would ignore both.
+func TestEachScraperCountsWhatItCannotReadInItsOwnGauge(t *testing.T) {
+	// An alert on statistics drift watches one gauge and an alert on
+	// status-get drift the other, so a scraper counting in the other's
+	// gauge, or the two sharing a counter, would page for the wrong one. The
+	// pedantic registry also fails a scraper that emits its gauge without
+	// describing it.
+	tests := []struct {
+		command string
+		reply   func(t testing.TB) json.RawMessage
+		gauge   string
+		want    float64
+	}{
+		{"statistic-get-all", keatest.DriftedStatistics, "kea_exporter_unhandled_statistics", float64(len(keatest.FutureStatistics))},
+		{"status-get", func(t testing.TB) json.RawMessage {
+			return keatest.DerivedArguments(t, keatest.StatusGet, func(arguments map[string]any) { arguments["dhcp-state"] = "x" })
+		}, "kea_exporter_unhandled_status_fields", 1},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.command, func(t *testing.T) {
+			// Arrange
+			scrapers := collect.NewScrapers(clocktest.Stopped)
+			at := slices.IndexFunc(scrapers, func(scraper collect.Scraper) bool { return scraper.Command() == testCase.command })
+			if at < 0 {
+				t.Fatalf("NewScrapers built no %s scraper", testCase.command)
+			}
+			collector := collecttest.NewScraperCollector(scrapers[at], testCase.reply(t))
+
+			// Act
+			families := promtest.Gather(t, collector)
+
+			// Assert
+			if got := promtest.SumOf(families, testCase.gauge); got != testCase.want {
+				t.Errorf("%s = %v, want %v", testCase.gauge, got, testCase.want)
+			}
+		})
+	}
+}
+
+func TestEveryScraperLogsWhatItCannotReadOnce(t *testing.T) {
+	// Each scraper logs what it cannot read to the logger its scrape is
+	// given, and a key costs one record for the process lifetime, however
+	// many scrapes see it, so the log is not flooded.
 
 	// Arrange
 	logger, records := logtest.CapturingLogger(slog.LevelDebug)
@@ -53,24 +97,26 @@ func TestEveryScraperLogsToTheRoundsLogger(t *testing.T) {
 		"status-get": keatest.DerivedArguments(t, keatest.StatusGet,
 			func(arguments map[string]any) { arguments["dhcp-state"] = "x" }),
 	}}
+	collector := scrapersCollector(kea, logger, clocktest.Stopped)
 
 	// Act
-	promtest.CollectAll(newCollector(kea, logger, clocktest.Stopped))
+	promtest.CollectAll(collector)
+	promtest.CollectAll(collector)
 
 	// Assert
 	statistics := slices.Sorted(slices.Values(collecttest.LoggedUnhandledStatistics(records)))
 	if want := slices.Sorted(slices.Values(keatest.FutureStatistics)); !slices.Equal(statistics, want) {
-		t.Errorf("the statistics scraper logged %q to the round's logger, want %q", statistics, want)
+		t.Errorf("the statistics scraper logged %q over two scrapes, want each of %q once", statistics, want)
 	}
 	if fields := collecttest.LoggedUnhandledStatusFields(records); !slices.Equal(fields, []string{"dhcp-state"}) {
-		t.Errorf("the status scraper logged %q to the round's logger, want dhcp-state", fields)
+		t.Errorf("the status scraper logged %q over two scrapes, want dhcp-state once", fields)
 	}
 }
 
-func TestAScraperThatReportsTimesReadsTheRoundsClock(t *testing.T) {
+func TestAScraperThatReportsTimesReadsTheClockItIsBuiltWith(t *testing.T) {
 	// Kea reports how long ago it started, and the exporter turns that into
-	// when by the clock the round is built with; any other clock would put
-	// the start wherever that clock reads.
+	// when by the clock NewScrapers is given; any other clock would put the
+	// start wherever that clock reads.
 
 	// Arrange
 	at := time.Unix(1_800_000_000, 0)
@@ -80,14 +126,14 @@ func TestAScraperThatReportsTimesReadsTheRoundsClock(t *testing.T) {
 	if err := json.Unmarshal(keatest.Arguments(t, keatest.StatusGet), &reply); err != nil {
 		t.Fatalf("read the capture's uptime: %v", err)
 	}
-	collector := newCollector(healthyKea(t), logtest.QuietLogger, clocktest.At(at).Now)
+	collector := scrapersCollector(collecttest.HealthyKea(t), logtest.QuietLogger, clocktest.At(at).Now)
 
 	// Act
 	families := promtest.Gather(t, collector)
 
 	// Assert
 	if got, want := promtest.SumOf(families, "kea_dhcp4_start_time_seconds"), float64(at.Unix()-reply.Uptime); got != want {
-		t.Errorf("kea_dhcp4_start_time_seconds = %v, want %v, %d s before the round's clock", got, want, reply.Uptime)
+		t.Errorf("kea_dhcp4_start_time_seconds = %v, want %v, %d s before the scrapers' clock", got, want, reply.Uptime)
 	}
 }
 
@@ -96,7 +142,7 @@ func TestAHealthyKeaIsKeaUp(t *testing.T) {
 	// Kea every scraper reads its reply, so it must say 1.
 
 	// Arrange
-	collector := newCollector(healthyKea(t), logtest.QuietLogger, clocktest.Stopped)
+	collector := scrapersCollector(collecttest.HealthyKea(t), logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -112,7 +158,7 @@ func TestAnUnreachableKeaReportsDownRatherThanFailing(t *testing.T) {
 	// empty scrape: "down" has to be observable.
 
 	// Arrange
-	collector := newCollector(&collecttest.Kea{}, logtest.QuietLogger, clocktest.Stopped)
+	collector := scrapersCollector(&collecttest.Kea{}, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -128,7 +174,7 @@ func TestMetricNamesSatisfyPromlint(t *testing.T) {
 	// _total suffix, which is reserved for counters.
 
 	// Arrange
-	collector := newCollector(healthyKea(t), logtest.QuietLogger, clocktest.Stopped)
+	collector := scrapersCollector(collecttest.HealthyKea(t), logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	problems, err := testutil.CollectAndLint(collector)
@@ -142,35 +188,21 @@ func TestMetricNamesSatisfyPromlint(t *testing.T) {
 	}
 }
 
-func TestCollectDoesNotDependOnAChannelBuffer(t *testing.T) {
-	// Collect must complete against an UNBUFFERED channel, which is what a
-	// registry Gather gives it. Collect runs apart from the test rather than
-	// through promtest.CollectAll, so a Collect that blocks fails after
-	// testWait instead of hanging the test.
+func TestAHealthyKeaYieldsAtLeastTodaysMetricCount(t *testing.T) {
+	// A scrape of a healthy Kea sends at least as many metrics as it does
+	// today, read through the unbuffered channel promtest.CollectAll gives
+	// Collect, as a registry's Gather does.
 
 	// Arrange
-	collector := newCollector(healthyKea(t), logtest.QuietLogger, clocktest.Stopped)
+	collector := scrapersCollector(collecttest.HealthyKea(t), logtest.QuietLogger, clocktest.Stopped)
 	// A floor, not an equality: adding metrics is expected, losing them is a
 	// regression. emittedToday is what the real captures produce today;
 	// raise it when metrics are added, since a floor below today's count
 	// silently tolerates losing them.
 	const emittedToday = 104
-	metrics := make(chan prometheus.Metric)
-	done := make(chan int, 1)
-	go func() {
-		count := 0
-		for range metrics {
-			count++
-		}
-		done <- count
-	}()
 
 	// Act
-	go func() {
-		collector.Collect(metrics)
-		close(metrics)
-	}()
-	count := receive(t, done, "Collect to complete against an unbuffered channel")
+	count := len(promtest.CollectAll(collector))
 
 	// Assert
 	if count < emittedToday {
@@ -188,7 +220,7 @@ func TestConcurrentScrapesAreRaceFree(t *testing.T) {
 
 	// Arrange
 	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{"statistic-get-all": keatest.DriftedStatistics(t)}}
-	collector := newCollector(kea, logtest.QuietLogger, clocktest.Stopped)
+	collector := scrapersCollector(kea, logtest.QuietLogger, clocktest.Stopped)
 	const scrapes = 8
 
 	// Act
@@ -210,9 +242,9 @@ func TestAnHALabelCollisionDoesNotCostTheStatistics(t *testing.T) {
 	// would take the statistics with it.
 
 	// Arrange
-	kea := healthyKea(t)
+	kea := collecttest.HealthyKea(t)
 	kea.Replies["status-get"] = keatest.UnnamedRelationships()
-	collector := newCollector(kea, logtest.QuietLogger, clocktest.Stopped)
+	collector := scrapersCollector(kea, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	families := promtest.Gather(t, collector)

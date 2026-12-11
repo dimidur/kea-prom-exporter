@@ -27,7 +27,7 @@ func parse(t *testing.T, flags *flag.FlagSet, args ...string) {
 // parsedOptions is the production flag set with args parsed into it.
 func parsedOptions(t *testing.T, args ...string) (*flag.FlagSet, *options) {
 	t.Helper()
-	flags, opts := defineFlags("test", io.Discard, len(round))
+	flags, opts := defineFlags("test", io.Discard, commandsPerScrape)
 	parse(t, flags, args...)
 	return flags, opts
 }

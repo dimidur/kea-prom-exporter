@@ -1,8 +1,10 @@
 package collect_test
 
 import (
+	"slices"
 	"testing"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 )
 
@@ -33,7 +35,8 @@ func TestTimesAreAbsentUntilKeaKnowsThem(t *testing.T) {
 	// its place would claim a restart that never happened.
 
 	// Arrange
-	collector := statusCollectorOf(derivedStatus(t, func(arguments map[string]any) {
+	unhandled := &collecttest.KeyCounter{}
+	collector := statusCollectorNotingTo(unhandled, derivedStatus(t, func(arguments map[string]any) {
 		delete(arguments, "uptime")
 		delete(arguments, "reload")
 	}))
@@ -47,17 +50,18 @@ func TestTimesAreAbsentUntilKeaKnowsThem(t *testing.T) {
 			t.Errorf("%d %s series, want none", got, name)
 		}
 	}
-	if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 0 {
-		t.Errorf("unhandled_status_fields = %v, want 0", got)
+	if len(unhandled.Keys) != 0 {
+		t.Errorf("noted %q, want nothing", unhandled.Keys)
 	}
 }
 
-func TestATimeOfTheWrongTypeIsCounted(t *testing.T) {
-	// A time Kea changes the type of is left out and counted; the other
-	// time is still read.
+func TestATimeOfTheWrongTypeIsNoted(t *testing.T) {
+	// A time Kea changes the type of is left out and noted; the other time
+	// is still read.
 
 	// Arrange
-	collector := statusCollectorOf(derivedStatus(t, func(arguments map[string]any) { arguments["uptime"] = "long" }))
+	unhandled := &collecttest.KeyCounter{}
+	collector := statusCollectorNotingTo(unhandled, derivedStatus(t, func(arguments map[string]any) { arguments["uptime"] = "long" }))
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -69,7 +73,7 @@ func TestATimeOfTheWrongTypeIsCounted(t *testing.T) {
 	if got := promtest.FamilySize(families, "kea_dhcp4_config_load_time_seconds"); got != 1 {
 		t.Errorf("%d config_load_time_seconds series, want 1", got)
 	}
-	if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 1 {
-		t.Errorf("unhandled_status_fields = %v, want 1", got)
+	if want := []string{"uptime"}; !slices.Equal(unhandled.Keys, want) {
+		t.Errorf("noted %q, want %q", unhandled.Keys, want)
 	}
 }

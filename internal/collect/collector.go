@@ -27,7 +27,7 @@ type scraperHealth struct {
 // Collector implements prometheus.Collector: each collection runs one round
 // of its scrapers, followed by the round's report on itself.
 type Collector struct {
-	// log is where a failed command is logged.
+	// log is where a failed command is logged, and where each scraper logs.
 	log *slog.Logger
 	// now is the clock the round's duration is measured by.
 	now    func() time.Time
@@ -37,9 +37,10 @@ type Collector struct {
 	scrapers []*scraperHealth
 }
 
-// New returns a collector that scrapes caller with scrapers, in order,
-// logging a failed command to log and timing each round by now.
-func New(caller Caller, scrapers []Scraper, log *slog.Logger, now func() time.Time) *Collector {
+// NewCollector returns a collector that scrapes caller with scrapers, in
+// order, logging a failed command to log and passing log to each scraper's
+// Scrape, and timing each round by now.
+func NewCollector(caller Caller, scrapers Scrapers, log *slog.Logger, now func() time.Time) *Collector {
 	built := &Collector{log: log, now: now, caller: caller}
 	for _, scraper := range scrapers {
 		built.scrapers = append(built.scrapers, &scraperHealth{scraper: scraper})
@@ -73,7 +74,7 @@ func (c *Collector) Collect(out chan<- prometheus.Metric) {
 	errs := make([]error, len(c.scrapers))
 	for i, health := range c.scrapers {
 		command := callerCommand{caller: c.caller, name: health.scraper.Command()}
-		errs[i] = health.scraper.Scrape(ctx, command, out)
+		errs[i] = health.scraper.Scrape(ctx, command, out, c.log)
 	}
 
 	// kea_up is 0 if ANY command failed. Reporting 1 while part of the metric

@@ -1,7 +1,7 @@
 // Prometheus exporter for ISC Kea DHCPv4 (Kea 3.x).
 //
 // On each /metrics scrape the exporter POSTs the control command of each
-// scraper in round to the kea-dhcp4 daemon's HTTP control socket (basic
+// of its scrapers to the kea-dhcp4 daemon's HTTP control socket (basic
 // auth) and translates the responses into Prometheus metrics.
 //
 // What it exports is docs/reference/metrics.md; why the metrics are shaped

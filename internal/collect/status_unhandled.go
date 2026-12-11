@@ -7,16 +7,18 @@ package collect
 
 import "log/slog"
 
-// noter notes a field that cannot be read, or a state in one that is not
-// known, under its name.
-type noter interface{ Note(key string) }
-
 // fieldPath is key's dotted path within field: field.key.
 func fieldPath(field, key string) string { return field + "." + key }
 
-// newUnhandledStatusFieldKeys returns a count of the fields that cannot be
-// read, each logged to log the first time it is noted.
-func newUnhandledStatusFieldKeys(log *slog.Logger) *unhandledKeys {
-	return newUnhandledKeys(unhandledStatusFields, log,
-		"unhandled status field; extend the status-get reading to handle it", "field")
+// newUnhandledStatusFields returns a count of the fields that cannot be
+// read, none seen yet.
+func newUnhandledStatusFields() *unhandledKeys {
+	return newUnhandledKeys(unhandledStatusFields)
+}
+
+// unhandledStatusFieldNoter returns the noter that adds a field that cannot
+// be read to unhandled, logging it to log the first time.
+func unhandledStatusFieldNoter(unhandled unhandledCounter, log *slog.Logger) loggingNoter {
+	return loggingNoter{counter: unhandled, log: log,
+		message: "unhandled status field; extend the status-get reading to handle it", attribute: "field"}
 }

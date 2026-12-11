@@ -413,7 +413,7 @@ func TestTheMetricsServerServesOnTheListenerAndLogsToTheGivenLogger(t *testing.T
 	logger, records := logtest.CapturingLogger(slog.LevelError)
 	listener := newFakeListener()
 	settings := kea.Settings{Service: supportedService, Timeout: 3 * time.Second}
-	collector := newCollector(kea.NewClient(settings, keatest.StubTransport{Err: keatest.ErrNoKea}), logger, clocktest.Stopped)
+	collector := keaCollector(kea.NewClient(settings, keatest.StubTransport{Err: keatest.ErrNoKea}), logger, clocktest.Stopped)
 
 	// Act
 	server := newMetricsServer(settings.CommandTimeout(), collector, []prometheus.Collector{runtimeProbe()}, listener, logger)
@@ -443,8 +443,8 @@ func TestTheShutdownGraceCoversEveryCommandAtItsTimeout(t *testing.T) {
 
 	// Arrange
 	const commandTimeout = 3 * time.Second
-	collector := newCollector(nil, logtest.QuietLogger, clocktest.Stopped)
-	want := time.Duration(len(round))*commandTimeout + time.Second
+	collector := keaCollector(nil, logtest.QuietLogger, clocktest.Stopped)
+	want := time.Duration(commandsPerScrape)*commandTimeout + time.Second
 
 	// Act
 	server := newMetricsServer(commandTimeout, collector, nil, newFakeListener(), logtest.QuietLogger)
@@ -466,13 +466,13 @@ func TestTheRegistryHoldsTheKeaCollectorAndTheExportersOwn(t *testing.T) {
 		name      string
 		collector prometheus.Collector
 	}{
-		{"kea", newCollector(&collecttest.Kea{}, logtest.QuietLogger, clocktest.Stopped)},
+		{"kea", keaCollector(&collecttest.Kea{}, logtest.QuietLogger, clocktest.Stopped)},
 		{"build info", buildInfoGauge(testBuild)},
 		{"runtime", runtimeProbe()},
 	}
 
 	// Act
-	reg := newRegistry(newCollector(&collecttest.Kea{}, logtest.QuietLogger, clocktest.Stopped),
+	reg := newRegistry(keaCollector(&collecttest.Kea{}, logtest.QuietLogger, clocktest.Stopped),
 		[]prometheus.Collector{buildInfoGauge(testBuild), runtimeProbe()})
 
 	// Assert

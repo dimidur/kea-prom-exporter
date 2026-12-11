@@ -6,9 +6,15 @@ package collect
 
 import "log/slog"
 
-// newUnhandledStatisticKeys returns a count of the statistics that cannot be
-// read, each logged to log the first time it is noted.
-func newUnhandledStatisticKeys(log *slog.Logger) *unhandledKeys {
-	return newUnhandledKeys(unhandledStatistics, log,
-		"unhandled statistic; extend the statistics mapping to handle it", "statistic")
+// newUnhandledStatistics returns a count of the statistics that cannot be
+// read, none seen yet.
+func newUnhandledStatistics() *unhandledKeys {
+	return newUnhandledKeys(unhandledStatistics)
+}
+
+// unhandledStatisticNoter returns the noter that adds a statistic that
+// cannot be read to unhandled, logging it to log the first time.
+func unhandledStatisticNoter(unhandled unhandledCounter, log *slog.Logger) loggingNoter {
+	return loggingNoter{counter: unhandled, log: log,
+		message: "unhandled statistic; extend the statistics mapping to handle it", attribute: "statistic"}
 }

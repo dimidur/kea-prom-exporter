@@ -2,7 +2,6 @@ package collect_test
 
 import (
 	"encoding/json"
-	"log/slog"
 	"testing"
 	"time"
 
@@ -10,7 +9,6 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
-	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 )
 
 // The status-get scraper run on its own, and the payloads it is run with.
@@ -28,16 +26,17 @@ const (
 )
 
 // statusCollectorOf returns a collector of the status-get scraper on its
-// own, logging nowhere, scraping at statusScrapedAt, its command stubbed to
-// return arguments.
+// own, noting what it cannot read to a counter of its own and logging
+// nowhere, scraping at statusScrapedAt, its command stubbed to return
+// arguments.
 func statusCollectorOf(arguments json.RawMessage) *collecttest.ScraperCollector {
-	return statusCollectorLoggingTo(logtest.QuietLogger, arguments)
+	return statusCollectorNotingTo(&collecttest.KeyCounter{}, arguments)
 }
 
-// statusCollectorLoggingTo returns statusCollectorOf(arguments), logging to
-// logger.
-func statusCollectorLoggingTo(logger *slog.Logger, arguments json.RawMessage) *collecttest.ScraperCollector {
-	return collecttest.NewScraperCollector(collect.NewStatusScraper(logger, clocktest.At(statusScrapedAt).Now), arguments)
+// statusCollectorNotingTo returns statusCollectorOf(arguments), noting what
+// it cannot read to unhandled.
+func statusCollectorNotingTo(unhandled *collecttest.KeyCounter, arguments json.RawMessage) *collecttest.ScraperCollector {
+	return collecttest.NewScraperCollector(collect.NewStatusScraper(unhandled, clocktest.At(statusScrapedAt).Now), arguments)
 }
 
 // statusCaptures are the status-get captures, all of a healthy daemon: the

@@ -211,7 +211,9 @@ func TestAMappedStatisticWithNoValueIsLeftOutNotUnhandled(t *testing.T) {
 			  "subnet[1].assigned-addresses":` + testCase.samples + `,
 			  "subnet[1].total-addresses":[[256,"2026-08-02 20:04:57.754194"]]}`)
 			logger, records := logtest.CapturingLogger(slog.LevelDebug)
-			collector := statisticsCollectorLoggingTo(logger, arguments)
+			unhandled := &collecttest.KeyCounter{}
+			collector := statisticsCollectorNotingTo(unhandled, arguments)
+			collector.Log = logger
 			wantSeries := map[string]int{"kea_dhcp4_addresses_assigned": 0, "kea_dhcp4_addresses_capacity": 1}
 
 			// Act
@@ -223,8 +225,8 @@ func TestAMappedStatisticWithNoValueIsLeftOutNotUnhandled(t *testing.T) {
 					t.Errorf("%s has %d series, want %d", name, got, want)
 				}
 			}
-			if got := promtest.SumOf(families, "kea_exporter_unhandled_statistics"); got != 0 {
-				t.Errorf("kea_exporter_unhandled_statistics = %v, want 0 for a mapped statistic with no value", got)
+			if len(unhandled.Keys) != 0 {
+				t.Errorf("noted %q as unhandled, want nothing for a mapped statistic with no value", unhandled.Keys)
 			}
 			if !records.Has(slog.LevelDebug, "statistic has no value; not exported this scrape",
 				slog.String("statistic", "subnet[1].assigned-addresses")) {
@@ -249,7 +251,8 @@ func TestRemovedSubnetsLeaveOutTheirAssignedGauge(t *testing.T) {
 	  "subnet[2].declined-addresses":[[3,"2026-08-02 20:04:57.754194"]],
 	  "subnet[2].reclaimed-leases":[[4,"2026-08-02 20:04:57.754194"]],
 	  "subnet[2].v4-lease-reuses":[[7,"2026-08-02 20:04:57.754194"]]}`)
-	collector := statisticsCollectorOf(arguments)
+	unhandled := &collecttest.KeyCounter{}
+	collector := statisticsCollectorNotingTo(unhandled, arguments)
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -267,8 +270,8 @@ func TestRemovedSubnetsLeaveOutTheirAssignedGauge(t *testing.T) {
 			t.Errorf("%s = %v, want %v", name, got, wantValues)
 		}
 	}
-	if got := promtest.SumOf(families, "kea_exporter_unhandled_statistics"); got != 0 {
-		t.Errorf("kea_exporter_unhandled_statistics = %v, want 0: a left-out gauge is neither read nor drift", got)
+	if len(unhandled.Keys) != 0 {
+		t.Errorf("noted %q as unhandled, want nothing: a left-out gauge is neither read nor drift", unhandled.Keys)
 	}
 }
 
@@ -309,19 +312,15 @@ func TestOnlyAMappedStatisticHasItsValueRead(t *testing.T) {
 	  "subnet[1].total-addresses":[[121,"2026-08-02 20:04:57.754194"]],
 	  "subnet[1].assigned-addresses":[["text","2026-08-02 20:04:57.754194"]],
 	  "pkt4-received":[["text","2026-08-02 20:04:57.754194"]]}`)
-	logger, records := logtest.CapturingLogger(slog.LevelDebug)
-	collector := statisticsCollectorLoggingTo(logger, arguments)
-	wantUnhandled := []string{"subnet[1].assigned-addresses"}
+	unhandled := &collecttest.KeyCounter{}
+	collector := statisticsCollectorNotingTo(unhandled, arguments)
 
 	// Act
-	unhandled := promtest.SumGathered(t, collector, "kea_exporter_unhandled_statistics")
+	promtest.CollectAll(collector)
 
 	// Assert
-	if unhandled != float64(len(wantUnhandled)) {
-		t.Errorf("kea_exporter_unhandled_statistics = %v, want %d", unhandled, len(wantUnhandled))
-	}
-	if logged := collecttest.LoggedUnhandledStatistics(records); !slices.Equal(logged, wantUnhandled) {
-		t.Errorf("logged unhandled statistics %v, want %v", logged, wantUnhandled)
+	if want := []string{"subnet[1].assigned-addresses"}; !slices.Equal(unhandled.Keys, want) {
+		t.Errorf("noted %q as unhandled, want %q", unhandled.Keys, want)
 	}
 }
 
@@ -335,34 +334,56 @@ func TestAMalformedSubnetKeyDoesNotFailTheScrape(t *testing.T) {
 	  "subnet[1].total-addresses":[[121,"2026-08-02 20:04:57.754194"]],
 	  "subnet[1].assigned-addresses":[[23,"2026-08-02 20:04:57.754194"]],
 	  "subnet[1]_assigned-addresses":[[23,"2026-08-02 20:04:57.754194"]]}`)
-	collector := statisticsCollectorOf(arguments)
+	unhandled := &collecttest.KeyCounter{}
+	collector := statisticsCollectorNotingTo(unhandled, arguments)
 
 	// Act
-	unhandled := promtest.SumGathered(t, collector, "kea_exporter_unhandled_statistics")
+	promtest.Gather(t, collector)
 
 	// Assert
-	if unhandled != 1 {
-		t.Errorf("kea_exporter_unhandled_statistics = %v, want 1 for the malformed key", unhandled)
+	if want := []string{"subnet[1]_assigned-addresses"}; !slices.Equal(unhandled.Keys, want) {
+		t.Errorf("noted %q as unhandled, want %q", unhandled.Keys, want)
 	}
 }
 
-func TestTheUnhandledCountOutlivesAFailedStatisticGetAll(t *testing.T) {
-	// The count is of keys seen since start, not in this reply. A scrape whose
-	// statistic-get-all failed still knows them, and dropping the series
-	// would read as the drift having gone away.
+func TestStatisticsALaterKeaAddsAreNotedAsUnhandled(t *testing.T) {
+	// A statistic the mapping does not know is drift to surface, not a
+	// failure: each is noted, and the scrape still succeeds.
 
-	// Arrange: one scrape that sees the drift, then Kea stops answering.
-	collector := statisticsCollectorOf(keatest.DriftedStatistics(t))
+	// Arrange: the supported Kea reports nothing unmapped, so the drift is the
+	// statistics a later release might add.
+	unhandled := &collecttest.KeyCounter{}
+	collector := statisticsCollectorNotingTo(unhandled, keatest.DriftedStatistics(t))
+
+	// Act
 	promtest.CollectAll(collector)
+
+	// Assert
+	noted := slices.Sorted(slices.Values(unhandled.Keys))
+	if want := slices.Sorted(slices.Values(keatest.FutureStatistics)); !slices.Equal(noted, want) {
+		t.Errorf("noted %q as unhandled, want each of %q", noted, want)
+	}
+	if collector.Err != nil {
+		t.Errorf("Scrape error = %v, want none", collector.Err)
+	}
+}
+
+func TestTheUnhandledCountIsSentWhenStatisticGetAllFails(t *testing.T) {
+	// The count is of keys seen since start, not in this reply. A scrape whose
+	// statistic-get-all failed still sends it, and dropping the series would
+	// read as the drift having gone away.
+
+	// Arrange
+	unhandled := &collecttest.KeyCounter{}
+	collector := statisticsCollectorNotingTo(unhandled, nil)
 	collector.Command = collecttest.StubCommand{Command: collector.Scraper.Command(), Err: errors.New("no reply")}
 
 	// Act
-	families := promtest.Gather(t, collector)
+	promtest.CollectAll(collector)
 
 	// Assert
-	counted := promtest.SumOf(families, "kea_exporter_unhandled_statistics")
-	if counted != float64(len(keatest.FutureStatistics)) {
-		t.Errorf("kea_exporter_unhandled_statistics = %v after a failed scrape, want the %d keys seen before", counted, len(keatest.FutureStatistics))
+	if unhandled.Emits != 1 {
+		t.Errorf("the unhandled count was sent %d times by a failed scrape, want once", unhandled.Emits)
 	}
 	if collector.Err == nil {
 		t.Error("the failed statistic-get-all was not returned")
@@ -376,27 +397,24 @@ func TestStatisticsNotExportedAreNotReportedAsUnmapped(t *testing.T) {
 	// else.
 
 	// Arrange
-	logger, records := logtest.CapturingLogger(slog.LevelDebug)
-	collector := statisticsCollectorLoggingTo(logger, keatest.Arguments(t, keatest.StatisticGetAllWithFailures))
+	unhandled := &collecttest.KeyCounter{}
+	collector := statisticsCollectorNotingTo(unhandled, keatest.Arguments(t, keatest.StatisticGetAllWithFailures))
 	// The key set rather than the count: a count stays green when one key is
 	// reclassified and another appears. The capture has one subnet, so each
-	// listed statistic is logged once.
+	// listed statistic is noted once.
 	want := slices.Sorted(slices.Values(collecttest.UnmappedStatistics))
 
 	// Act
-	unhandled := promtest.SumGathered(t, collector, "kea_exporter_unhandled_statistics")
+	promtest.CollectAll(collector)
 
 	// Assert
 	var got []string
-	for _, key := range collecttest.LoggedUnhandledStatistics(records) {
+	for _, key := range unhandled.Keys {
 		got = append(got, collecttest.MaskIndexes(key))
 	}
 	slices.Sort(got)
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("unmapped set is\n  %v\nwant\n  %v", got, want)
-	}
-	if unhandled != float64(len(want)) {
-		t.Errorf("kea_exporter_unhandled_statistics = %v but %d keys are tracked", unhandled, len(want))
 	}
 }
 

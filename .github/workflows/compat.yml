@@ -12,7 +12,6 @@ name: compat
     paths:
       - compat_test.go
       - contract_test.go
-      - fake_kea_test.go
       - fake_process_test.go
       - internal/clocktest/**
       - internal/collect/collecttest/**
