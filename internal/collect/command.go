@@ -1,35 +1,32 @@
 package collect
 
-// What a control command bound to its Kea provides, and how its reply is
-// decoded.
+// A control command, and the Caller that sends it to Kea.
 //
-// One reason to change: what a command provides, or how its reply is
-// decoded.
+// One reason to change: how a command reaches Kea.
 
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 )
 
-// Command is one control command bound to the Kea it is sent to.
-type Command interface {
-	// Name is the control command.
-	Name() string
-	// Send sends the command and returns the arguments of Kea's reply.
-	Send(ctx context.Context) (json.RawMessage, error)
+// Caller sends one control command to Kea and returns the arguments of its
+// reply, bounding each call with a deadline of its own.
+type Caller interface {
+	Call(ctx context.Context, command string) (json.RawMessage, error)
 }
 
-// Send sends command and returns the arguments of its reply decoded as
-// Decoded. The error of a failed command is returned as it is.
-func Send[Decoded any](ctx context.Context, command Command) (Decoded, error) {
-	var decoded Decoded
-	arguments, err := command.Send(ctx)
-	if err != nil {
-		return decoded, err
-	}
-	if err := json.Unmarshal(arguments, &decoded); err != nil {
-		return decoded, fmt.Errorf("decode %s arguments: %w", command.Name(), err)
-	}
-	return decoded, nil
+// Command is one control command bound to the Caller that sends it to Kea.
+// The zero value is not usable.
+type Command struct {
+	caller Caller
+	name   string
+}
+
+// Name is the control command.
+func (c Command) Name() string { return c.name }
+
+// Send sends the command through its caller and returns the arguments of
+// Kea's reply.
+func (c Command) Send(ctx context.Context) (json.RawMessage, error) {
+	return c.caller.Call(ctx, c.name)
 }

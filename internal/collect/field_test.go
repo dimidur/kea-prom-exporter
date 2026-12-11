@@ -29,7 +29,7 @@ func TestAFieldIsReadOnlyWhenPresentAndOnlyMalformedIsNoted(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			var notes keyRecorder
+			var notes KeyCounter
 
 			// Act
 			value, read := readField[float64](testCase.raw, "uptime", &notes)
@@ -38,8 +38,8 @@ func TestAFieldIsReadOnlyWhenPresentAndOnlyMalformedIsNoted(t *testing.T) {
 			if value != testCase.wantValue || read != testCase.wantRead {
 				t.Errorf("Read = %v, %v, want %v, %v", value, read, testCase.wantValue, testCase.wantRead)
 			}
-			if !slices.Equal(notes, testCase.wantNoted) {
-				t.Errorf("noted %q, want %q", notes, testCase.wantNoted)
+			if !slices.Equal(notes.Keys, testCase.wantNoted) {
+				t.Errorf("noted %q, want %q", notes.Keys, testCase.wantNoted)
 			}
 		})
 	}

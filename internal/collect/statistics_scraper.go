@@ -49,7 +49,7 @@ func (s statisticsScraper) Describe(out chan<- *prometheus.Desc) {
 func (s statisticsScraper) Scrape(ctx context.Context, statisticGetAll Command, out chan<- prometheus.Metric, log *slog.Logger) error {
 	defer s.unhandled.Emit(out)
 	// Kea returns: {"<stat-name>": [[value, "timestamp"], ...]}.
-	stats, err := Send[map[string]json.RawMessage](ctx, statisticGetAll)
+	stats, err := decode[map[string]json.RawMessage](ctx, statisticGetAll)
 	if err != nil {
 		return err
 	}

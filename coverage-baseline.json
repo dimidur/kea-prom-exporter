@@ -17,13 +17,7 @@
     "internal/collect/boolean.go": {
       "statements": 95
     },
-    "internal/collect/caller.go": {
-      "statements": 95
-    },
     "internal/collect/collector.go": {
-      "statements": 95
-    },
-    "internal/collect/collecttest/command.go": {
       "statements": 95
     },
     "internal/collect/collecttest/healthy_kea.go": {
@@ -32,22 +26,19 @@
     "internal/collect/collecttest/kea.go": {
       "statements": 95
     },
-    "internal/collect/collecttest/key_counter.go": {
-      "statements": 95
-    },
     "internal/collect/collecttest/logged_statistics.go": {
       "statements": 95
     },
     "internal/collect/collecttest/logged_status_fields.go": {
       "statements": 95
     },
-    "internal/collect/collecttest/scraper.go": {
-      "statements": 95
-    },
     "internal/collect/collecttest/unmapped_statistics.go": {
       "statements": 95
     },
     "internal/collect/command.go": {
+      "statements": 95
+    },
+    "internal/collect/decode.go": {
       "statements": 95
     },
     "internal/collect/field.go": {

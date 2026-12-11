@@ -19,7 +19,7 @@ var upDown = newStateSet("test_state", "Test state.", "test.state", []string{"up
 type stateSetCollector struct {
 	set         stateSet
 	current     string
-	notes       *keyRecorder
+	notes       *KeyCounter
 	labelValues []string
 }
 
@@ -38,7 +38,7 @@ func TestTheLabelsOfAStateSetAreOnEverySeries(t *testing.T) {
 
 	// Arrange
 	peered := newStateSet("test_state", "Test state.", "test.state", []string{"up", "down"}, "peer")
-	notes := &keyRecorder{}
+	notes := &KeyCounter{}
 	expected := `test_state{peer="a",state="down"} 0
 test_state{peer="a",state="draining"} 1
 test_state{peer="a",state="up"} 0
@@ -51,8 +51,8 @@ test_state{peer="a",state="up"} 0
 	if got := promtest.Series(t, families, "test_state"); got != expected {
 		t.Errorf("labelled state set:\n%s\nwant:\n%s", got, expected)
 	}
-	if want := (keyRecorder{"test.state=draining"}); !slices.Equal(*notes, want) {
-		t.Errorf("noted %q, want %q", *notes, want)
+	if want := []string{"test.state=draining"}; !slices.Equal(notes.Keys, want) {
+		t.Errorf("noted %q, want %q", notes.Keys, want)
 	}
 }
 
@@ -61,7 +61,7 @@ func TestEveryKnownStateHasASeriesAndOnlyTheCurrentOneIsOne(t *testing.T) {
 	// appears, so every known state is present on every scrape.
 
 	// Arrange
-	notes := &keyRecorder{}
+	notes := &KeyCounter{}
 	expected := `test_state{state="down"} 0
 test_state{state="up"} 1
 `
@@ -73,8 +73,8 @@ test_state{state="up"} 1
 	if got := promtest.Series(t, families, "test_state"); got != expected {
 		t.Errorf("state set:\n%s\nwant:\n%s", got, expected)
 	}
-	if len(*notes) != 0 {
-		t.Errorf("noted %q for a known state, want nothing", *notes)
+	if len(notes.Keys) != 0 {
+		t.Errorf("noted %q for a known state, want nothing", notes.Keys)
 	}
 }
 
@@ -84,7 +84,7 @@ func TestAnUnknownStateIsOneMoreSeriesAndNoted(t *testing.T) {
 	// neither lost nor mistaken for a known one.
 
 	// Arrange
-	notes := &keyRecorder{}
+	notes := &KeyCounter{}
 	expected := `test_state{state="down"} 0
 test_state{state="draining"} 1
 test_state{state="up"} 0
@@ -97,8 +97,8 @@ test_state{state="up"} 0
 	if got := promtest.Series(t, families, "test_state"); got != expected {
 		t.Errorf("state set:\n%s\nwant:\n%s", got, expected)
 	}
-	if want := (keyRecorder{"test.state=draining"}); !slices.Equal(*notes, want) {
-		t.Errorf("noted %q, want %q", *notes, want)
+	if want := []string{"test.state=draining"}; !slices.Equal(notes.Keys, want) {
+		t.Errorf("noted %q, want %q", notes.Keys, want)
 	}
 }
 
@@ -107,14 +107,14 @@ func TestAnEmptyStateSendsNothing(t *testing.T) {
 	// would claim the thing is in none of the known states.
 
 	// Arrange
-	notes := &keyRecorder{}
+	notes := &KeyCounter{}
 
 	// Act
 	metrics := promtest.CollectAll(stateSetCollector{set: upDown, current: "", notes: notes})
 
 	// Assert
-	if len(metrics) != 0 || len(*notes) != 0 {
-		t.Errorf("sent %d metrics and noted %q for an empty state, want nothing", len(metrics), *notes)
+	if len(metrics) != 0 || len(notes.Keys) != 0 {
+		t.Errorf("sent %d metrics and noted %q for an empty state, want nothing", len(metrics), notes.Keys)
 	}
 }
 
@@ -126,14 +126,14 @@ func TestAStateSetKeepsTheStatesItWasMadeWith(t *testing.T) {
 	states := []string{"up", "down"}
 	kept := newStateSet("test_state", "Test state.", "test.state", states)
 	states[0] = "changed"
-	notes := &keyRecorder{}
+	notes := &KeyCounter{}
 
 	// Act
 	metrics := promtest.CollectAll(stateSetCollector{set: kept, current: "up", notes: notes})
 
 	// Assert
-	if len(metrics) != 2 || len(*notes) != 0 {
-		t.Errorf("sent %d series and noted %q for a known state, want its 2 series and nothing", len(metrics), *notes)
+	if len(metrics) != 2 || len(notes.Keys) != 0 {
+		t.Errorf("sent %d series and noted %q for a known state, want its 2 series and nothing", len(metrics), notes.Keys)
 	}
 }
 
@@ -147,7 +147,7 @@ func TestAStateSetKeepsTheLabelNamesItWasMadeWith(t *testing.T) {
 	labelNames[0] = "peer"
 	kept := newStateSet("test_state", "Test state.", "test.state", []string{"up", "down"}, labelNames...)
 	_ = append(labelNames, "zone")
-	notes := &keyRecorder{}
+	notes := &KeyCounter{}
 	expected := `test_state{peer="a",state="down"} 0
 test_state{peer="a",state="up"} 1
 `

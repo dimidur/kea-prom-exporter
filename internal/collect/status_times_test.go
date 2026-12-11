@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
+	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 )
 
@@ -35,7 +35,7 @@ func TestTimesAreAbsentUntilKeaKnowsThem(t *testing.T) {
 	// its place would claim a restart that never happened.
 
 	// Arrange
-	unhandled := &collecttest.KeyCounter{}
+	unhandled := &collect.KeyCounter{}
 	collector := statusCollectorNotingTo(unhandled, derivedStatus(t, func(arguments map[string]any) {
 		delete(arguments, "uptime")
 		delete(arguments, "reload")
@@ -60,7 +60,7 @@ func TestATimeOfTheWrongTypeIsNoted(t *testing.T) {
 	// is still read.
 
 	// Arrange
-	unhandled := &collecttest.KeyCounter{}
+	unhandled := &collect.KeyCounter{}
 	collector := statusCollectorNotingTo(unhandled, derivedStatus(t, func(arguments map[string]any) { arguments["uptime"] = "long" }))
 
 	// Act

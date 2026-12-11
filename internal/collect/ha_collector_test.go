@@ -15,7 +15,7 @@ import (
 type haCollector struct {
 	arguments json.RawMessage
 	err       error
-	notes     keyRecorder
+	notes     KeyCounter
 }
 
 // haCollectorOf returns an haCollector of arguments, the arguments of a

@@ -1,7 +1,6 @@
 package collect_test
 
 import (
-	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -18,20 +17,6 @@ import (
 // Tests for status_scraper.go: sending status-get and handing its reply to what
 // reads it.
 
-// slowReply is a stub command that answers only once the clock has moved
-// on by delay, as a Kea that takes its time does.
-type slowReply struct {
-	collecttest.StubCommand
-	clock *clocktest.Clock
-	delay time.Duration
-}
-
-// Send moves the clock on by delay, then answers.
-func (r slowReply) Send(ctx context.Context) (json.RawMessage, error) {
-	r.clock.Advance(r.delay)
-	return r.StubCommand.Send(ctx)
-}
-
 func TestTheClockIsReadOnceAfterTheReplyArrives(t *testing.T) {
 	// Kea's times are as of its reply, so the exporter's time is read when
 	// the reply arrives, not when the command was sent: a slow reply would
@@ -46,12 +31,14 @@ func TestTheClockIsReadOnceAfterTheReplyArrives(t *testing.T) {
 		return clock.Now()
 	}
 	const delay = 3 * time.Second
-	scraper := collect.NewStatusScraper(&collecttest.KeyCounter{}, now)
-	stub := collecttest.StubCommand{Command: scraper.Command(), Arguments: statusCapture(t)}
-	collector := &collecttest.ScraperCollector{
-		Scraper: scraper,
-		Command: slowReply{StubCommand: stub, clock: clock, delay: delay},
+	scraper := collect.NewStatusScraper(&collect.KeyCounter{}, now)
+	// A Kea that takes its time: the clock moves on by delay before it
+	// answers.
+	slowKea := &collecttest.Kea{
+		Replies: map[string]json.RawMessage{scraper.Command(): statusCapture(t)},
+		OnCall:  func(string) { clock.Advance(delay) },
 	}
+	collector := collect.NewScraperCollector(scraper, slowKea)
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -70,14 +57,20 @@ func TestTheScraperSendsStatusGetAndReportsItsHAList(t *testing.T) {
 	// capture reports one relationship.
 
 	// Arrange
-	collector := statusCollectorOf(statusCapture(t))
+	scraper := collect.NewStatusScraper(&collect.KeyCounter{}, clocktest.At(statusScrapedAt).Now)
+	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{"status-get": statusCapture(t)}}
+	collector := collect.NewScraperCollector(scraper, kea)
 
 	// Act
 	families := promtest.Gather(t, collector)
 
 	// Assert
-	if got := collector.Scraper.Command(); got != "status-get" {
-		t.Errorf("Command = %q, want status-get", got)
+	var sent []string
+	for _, call := range kea.Calls() {
+		sent = append(sent, call.Command)
+	}
+	if !slices.Equal(sent, []string{"status-get"}) {
+		t.Errorf("a scrape sent %q, want status-get once", sent)
 	}
 	if got := promtest.SumOf(families, "kea_dhcp4_ha_enabled"); got != 1 {
 		t.Errorf("kea_dhcp4_ha_enabled = %v, want 1 for the primary capture", got)
@@ -103,7 +96,7 @@ func TestStatusGetDecodeErrorFailsTheScrape(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			unhandled := &collecttest.KeyCounter{}
+			unhandled := &collect.KeyCounter{}
 			collector := statusCollectorNotingTo(unhandled, testCase.arguments(t))
 
 			// Act
@@ -164,7 +157,7 @@ func TestNothingIsUnhandledOnTheCaptures(t *testing.T) {
 	for _, name := range statusCaptures {
 		t.Run(name, func(t *testing.T) {
 			// Arrange
-			unhandled := &collecttest.KeyCounter{}
+			unhandled := &collect.KeyCounter{}
 			collector := statusCollectorNotingTo(unhandled, keatest.Arguments(t, name))
 
 			// Act
@@ -184,7 +177,7 @@ func TestAnHAStateTheExporterDoesNotKnowIsNotedWithTheFields(t *testing.T) {
 	// so one alert on the count covers the whole of status-get.
 
 	// Arrange
-	unhandled := &collecttest.KeyCounter{}
+	unhandled := &collect.KeyCounter{}
 	arguments := derivedStatus(t, func(arguments map[string]any) {
 		keatest.HAServer(t, arguments, "local")["state"] = "future-state"
 	})
@@ -205,7 +198,7 @@ func TestAMalformedPartnerCountIsNotedWithTheFields(t *testing.T) {
 	// cannot be read.
 
 	// Arrange
-	unhandled := &collecttest.KeyCounter{}
+	unhandled := &collect.KeyCounter{}
 	arguments := derivedStatus(t, func(arguments map[string]any) {
 		keatest.HAServer(t, arguments, "remote")["unacked-clients"] = "x"
 	})

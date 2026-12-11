@@ -40,6 +40,49 @@ func TestKeaAnswersEachCommandFromItsTable(t *testing.T) {
 	}
 }
 
+func TestKeaFailsACommandWithTheErrorSetForIt(t *testing.T) {
+	// A test that checks a failed command's error is passed on unchanged
+	// sets the error and compares it by identity, so Kea returns it as it
+	// is, even for a command it also has a reply for.
+
+	// Arrange
+	failure := errors.New("refused")
+	kea := &Kea{
+		Replies: map[string]json.RawMessage{"failing": json.RawMessage(`{}`), "answered": json.RawMessage(`{}`)},
+		Errs:    map[string]error{"failing": failure},
+	}
+
+	// Act
+	failed, failErr := kea.Call(t.Context(), "failing")
+	answered, answerErr := kea.Call(t.Context(), "answered")
+
+	// Assert
+	if failErr != failure || failed != nil {
+		t.Errorf("Call(failing) = %s, %v, want no reply and the set error itself", failed, failErr)
+	}
+	if answerErr != nil || string(answered) != `{}` {
+		t.Errorf("Call(answered) = %s, %v, want its reply", answered, answerErr)
+	}
+}
+
+func TestADoneContextFailsACallBeforeTheErrorSetForIt(t *testing.T) {
+	// A done context fails every call as a real client's would, even a
+	// command an error is set for.
+
+	// Arrange
+	kea := &Kea{Errs: map[string]error{"failing": errors.New("refused")}}
+	done, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	// Act
+	_, err := kea.Call(done, "failing")
+
+	// Assert
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Call with a done context = %v, want the context's error", err)
+	}
+}
+
 func TestKeaRecordsWhatEachCallsContextHeld(t *testing.T) {
 	// A test of the collector reads the record to see whether a command
 	// arrived with a deadline, or with its context already done, which then

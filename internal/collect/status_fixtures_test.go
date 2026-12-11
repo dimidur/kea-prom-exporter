@@ -27,16 +27,18 @@ const (
 
 // statusCollectorOf returns a collector of the status-get scraper on its
 // own, noting what it cannot read to a counter of its own and logging
-// nowhere, scraping at statusScrapedAt, its command stubbed to return
-// arguments.
-func statusCollectorOf(arguments json.RawMessage) *collecttest.ScraperCollector {
-	return statusCollectorNotingTo(&collecttest.KeyCounter{}, arguments)
+// nowhere, scraping at statusScrapedAt, against a Kea that answers its
+// command with arguments.
+func statusCollectorOf(arguments json.RawMessage) *collect.ScraperCollector {
+	return statusCollectorNotingTo(&collect.KeyCounter{}, arguments)
 }
 
 // statusCollectorNotingTo returns statusCollectorOf(arguments), noting what
 // it cannot read to unhandled.
-func statusCollectorNotingTo(unhandled *collecttest.KeyCounter, arguments json.RawMessage) *collecttest.ScraperCollector {
-	return collecttest.NewScraperCollector(collect.NewStatusScraper(unhandled, clocktest.At(statusScrapedAt).Now), arguments)
+func statusCollectorNotingTo(unhandled *collect.KeyCounter, arguments json.RawMessage) *collect.ScraperCollector {
+	scraper := collect.NewStatusScraper(unhandled, clocktest.At(statusScrapedAt).Now)
+	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{scraper.Command(): arguments}}
+	return collect.NewScraperCollector(scraper, kea)
 }
 
 // statusCaptures are the status-get captures, all of a healthy daemon: the

@@ -182,8 +182,8 @@ func TestHAStatesAreStateSets(t *testing.T) {
 			}
 		}
 	}
-	if len(collector.notes) != 0 {
-		t.Errorf("noted %q for known states, want nothing", collector.notes)
+	if len(collector.notes.Keys) != 0 {
+		t.Errorf("noted %q for known states, want nothing", collector.notes.Keys)
 	}
 }
 
@@ -212,8 +212,8 @@ func TestEveryStateKeaNamesIsAKnownState(t *testing.T) {
 			if got := promtest.ValuesByLabel(families, "kea_dhcp4_ha_local_state", "state")[state]; got != 1 {
 				t.Errorf("local_state{state=%q} = %v, want 1", state, got)
 			}
-			if len(collector.notes) != 0 {
-				t.Errorf("noted %q for a state Kea names, want nothing", collector.notes)
+			if len(collector.notes.Keys) != 0 {
+				t.Errorf("noted %q for a state Kea names, want nothing", collector.notes.Keys)
 			}
 		})
 	}
@@ -241,8 +241,8 @@ func TestAnUnknownHAStateIsAnExtraSeries(t *testing.T) {
 			if got := promtest.ValuesByLabel(families, testCase.family, "state"); !maps.Equal(got, onlyState("future-state")) {
 				t.Errorf("%s = %v, want the known states at 0 and future-state at 1", testCase.family, got)
 			}
-			if want := (keyRecorder{testCase.noted}); !slices.Equal(collector.notes, want) {
-				t.Errorf("noted %q, want %q", collector.notes, want)
+			if want := []string{testCase.noted}; !slices.Equal(collector.notes.Keys, want) {
+				t.Errorf("noted %q, want %q", collector.notes.Keys, want)
 			}
 		})
 	}
@@ -551,8 +551,8 @@ func TestPartnerDownReportsItsFailureDetectionCounts(t *testing.T) {
 	if got := promtest.FamilySize(families, clockSkewFamily); got != 0 {
 		t.Errorf("%s has %d series while Kea reports the skew as null, want none", clockSkewFamily, got)
 	}
-	if len(collector.notes) != 0 {
-		t.Errorf("noted %q for a partner Kea reports as down, want nothing", collector.notes)
+	if len(collector.notes.Keys) != 0 {
+		t.Errorf("noted %q for a partner Kea reports as down, want nothing", collector.notes.Keys)
 	}
 }
 
@@ -652,8 +652,8 @@ func TestAMalformedPartnerNumberCostsOnlyItself(t *testing.T) {
 					t.Errorf("%s has no series beside a malformed %s, want it exported", family, testCase.field)
 				}
 			}
-			if want := (keyRecorder{"high-availability.ha-servers.remote." + testCase.field}); !slices.Equal(collector.notes, want) {
-				t.Errorf("noted %q, want %q", collector.notes, want)
+			if want := []string{"high-availability.ha-servers.remote." + testCase.field}; !slices.Equal(collector.notes.Keys, want) {
+				t.Errorf("noted %q, want %q", collector.notes.Keys, want)
 			}
 			if collector.err != nil {
 				t.Errorf("emitHA error = %v for a malformed %s, want none", collector.err, testCase.field)
@@ -882,8 +882,8 @@ func TestPartnerScopesFollowWhatKeaRecordsOfThePartner(t *testing.T) {
 
 					// Assert
 					assertScopesServed(t, families, "kea-primary", step.local, step.partner)
-					if len(collector.notes) != 0 {
-						t.Errorf("noted %q, want nothing", collector.notes)
+					if len(collector.notes.Keys) != 0 {
+						t.Errorf("noted %q, want nothing", collector.notes.Keys)
 					}
 				})
 			}
@@ -937,8 +937,8 @@ func TestAReportedNameBeyondTheOwnersIsACandidateOfBothHalves(t *testing.T) {
 
 			// Assert
 			assertScopesServed(t, families, "kea-primary", testCase.local, testCase.partner)
-			if len(collector.notes) != 0 {
-				t.Errorf("noted %q for a scope outside the pair, want nothing", collector.notes)
+			if len(collector.notes.Keys) != 0 {
+				t.Errorf("noted %q for a scope outside the pair, want nothing", collector.notes.Keys)
 			}
 		})
 	}
@@ -984,8 +984,8 @@ func TestMalformedScopesCostOnlyTheirSeries(t *testing.T) {
 
 			// Assert
 			assertScopesServed(t, families, "kea-primary", testCase.local, testCase.partner)
-			if want := (keyRecorder{testCase.noted}); !slices.Equal(collector.notes, want) {
-				t.Errorf("noted %q, want %q", collector.notes, want)
+			if want := []string{testCase.noted}; !slices.Equal(collector.notes.Keys, want) {
+				t.Errorf("noted %q, want %q", collector.notes.Keys, want)
 			}
 		})
 	}

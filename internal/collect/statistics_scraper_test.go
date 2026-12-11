@@ -2,7 +2,6 @@ package collect_test
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
@@ -211,7 +211,7 @@ func TestAMappedStatisticWithNoValueIsLeftOutNotUnhandled(t *testing.T) {
 			  "subnet[1].assigned-addresses":` + testCase.samples + `,
 			  "subnet[1].total-addresses":[[256,"2026-08-02 20:04:57.754194"]]}`)
 			logger, records := logtest.CapturingLogger(slog.LevelDebug)
-			unhandled := &collecttest.KeyCounter{}
+			unhandled := &collect.KeyCounter{}
 			collector := statisticsCollectorNotingTo(unhandled, arguments)
 			collector.Log = logger
 			wantSeries := map[string]int{"kea_dhcp4_addresses_assigned": 0, "kea_dhcp4_addresses_capacity": 1}
@@ -251,7 +251,7 @@ func TestRemovedSubnetsLeaveOutTheirAssignedGauge(t *testing.T) {
 	  "subnet[2].declined-addresses":[[3,"2026-08-02 20:04:57.754194"]],
 	  "subnet[2].reclaimed-leases":[[4,"2026-08-02 20:04:57.754194"]],
 	  "subnet[2].v4-lease-reuses":[[7,"2026-08-02 20:04:57.754194"]]}`)
-	unhandled := &collecttest.KeyCounter{}
+	unhandled := &collect.KeyCounter{}
 	collector := statisticsCollectorNotingTo(unhandled, arguments)
 
 	// Act
@@ -312,7 +312,7 @@ func TestOnlyAMappedStatisticHasItsValueRead(t *testing.T) {
 	  "subnet[1].total-addresses":[[121,"2026-08-02 20:04:57.754194"]],
 	  "subnet[1].assigned-addresses":[["text","2026-08-02 20:04:57.754194"]],
 	  "pkt4-received":[["text","2026-08-02 20:04:57.754194"]]}`)
-	unhandled := &collecttest.KeyCounter{}
+	unhandled := &collect.KeyCounter{}
 	collector := statisticsCollectorNotingTo(unhandled, arguments)
 
 	// Act
@@ -334,7 +334,7 @@ func TestAMalformedSubnetKeyDoesNotFailTheScrape(t *testing.T) {
 	  "subnet[1].total-addresses":[[121,"2026-08-02 20:04:57.754194"]],
 	  "subnet[1].assigned-addresses":[[23,"2026-08-02 20:04:57.754194"]],
 	  "subnet[1]_assigned-addresses":[[23,"2026-08-02 20:04:57.754194"]]}`)
-	unhandled := &collecttest.KeyCounter{}
+	unhandled := &collect.KeyCounter{}
 	collector := statisticsCollectorNotingTo(unhandled, arguments)
 
 	// Act
@@ -352,7 +352,7 @@ func TestStatisticsALaterKeaAddsAreNotedAsUnhandled(t *testing.T) {
 
 	// Arrange: the supported Kea reports nothing unmapped, so the drift is the
 	// statistics a later release might add.
-	unhandled := &collecttest.KeyCounter{}
+	unhandled := &collect.KeyCounter{}
 	collector := statisticsCollectorNotingTo(unhandled, keatest.DriftedStatistics(t))
 
 	// Act
@@ -373,10 +373,9 @@ func TestTheUnhandledCountIsSentWhenStatisticGetAllFails(t *testing.T) {
 	// statistic-get-all failed still sends it, and dropping the series would
 	// read as the drift having gone away.
 
-	// Arrange
-	unhandled := &collecttest.KeyCounter{}
+	// Arrange: a Kea with no reply to statistic-get-all.
+	unhandled := &collect.KeyCounter{}
 	collector := statisticsCollectorNotingTo(unhandled, nil)
-	collector.Command = collecttest.StubCommand{Command: collector.Scraper.Command(), Err: errors.New("no reply")}
 
 	// Act
 	promtest.CollectAll(collector)
@@ -397,7 +396,7 @@ func TestStatisticsNotExportedAreNotReportedAsUnmapped(t *testing.T) {
 	// else.
 
 	// Arrange
-	unhandled := &collecttest.KeyCounter{}
+	unhandled := &collect.KeyCounter{}
 	collector := statisticsCollectorNotingTo(unhandled, keatest.Arguments(t, keatest.StatisticGetAllWithFailures))
 	// The key set rather than the count: a count stays green when one key is
 	// reclassified and another appears. The capture has one subnet, so each

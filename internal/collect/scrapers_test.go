@@ -72,7 +72,8 @@ func TestEachScraperCountsWhatItCannotReadInItsOwnGauge(t *testing.T) {
 			if at < 0 {
 				t.Fatalf("NewScrapers built no %s scraper", testCase.command)
 			}
-			collector := collecttest.NewScraperCollector(scrapers[at], testCase.reply(t))
+			kea := &collecttest.Kea{Replies: map[string]json.RawMessage{testCase.command: testCase.reply(t)}}
+			collector := collect.NewScraperCollector(scrapers[at], kea)
 
 			// Act
 			families := promtest.Gather(t, collector)

@@ -73,7 +73,7 @@ func (c *Collector) Collect(out chan<- prometheus.Metric) {
 
 	errs := make([]error, len(c.scrapers))
 	for i, health := range c.scrapers {
-		command := callerCommand{caller: c.caller, name: health.scraper.Command()}
+		command := Command{caller: c.caller, name: health.scraper.Command()}
 		errs[i] = health.scraper.Scrape(ctx, command, out, c.log)
 	}
 

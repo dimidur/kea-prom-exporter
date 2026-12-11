@@ -23,12 +23,14 @@ type Call struct {
 }
 
 // Kea is a collect.Caller that answers each command with the arguments
-// Replies holds for it. A command with no reply fails with an error naming
-// the command, and any command fails with its context's error once that is
-// done. Every call is recorded with what its context held, and passed to
-// OnCall when that is set. Call is safe for concurrent use.
+// Replies holds for it. A command Errs holds an error for fails with that
+// error, unwrapped, whatever its reply. A command with neither fails with an
+// error naming the command, and any command fails with its context's error
+// once that is done. Every call is recorded with what its context held, and
+// passed to OnCall when that is set. Call is safe for concurrent use.
 type Kea struct {
 	Replies map[string]json.RawMessage
+	Errs    map[string]error
 	OnCall  func(command string)
 
 	mu    sync.Mutex
@@ -48,6 +50,9 @@ func (k *Kea) Call(ctx context.Context, command string) (json.RawMessage, error)
 	// A done context fails the call, as it does for a real client.
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("fake kea, %q: %w", command, err)
+	}
+	if err := k.Errs[command]; err != nil {
+		return nil, err
 	}
 	arguments, ok := k.Replies[command]
 	if !ok || arguments == nil {

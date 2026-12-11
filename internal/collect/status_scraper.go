@@ -55,7 +55,7 @@ func (s statusScraper) Describe(out chan<- *prometheus.Desc) {
 // the command, but the daemon's health fields are still sent.
 func (s statusScraper) Scrape(ctx context.Context, statusGet Command, out chan<- prometheus.Metric, log *slog.Logger) error {
 	defer s.unhandled.Emit(out)
-	arguments, err := Send[map[string]json.RawMessage](ctx, statusGet)
+	arguments, err := decode[map[string]json.RawMessage](ctx, statusGet)
 	if err != nil {
 		return err
 	}
