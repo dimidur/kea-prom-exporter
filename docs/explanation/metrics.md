@@ -185,6 +185,23 @@ reads the age of a timestamp rather than whether it changed, since `changes()`
 would count each such move as a restart
 ([Querying the metrics](../how-to/query.md#when-a-server-restarted)).
 
+## The packet queue average
+
+`kea_dhcp4_packet_queue_length_average` passes Kea's `packet-queue-statistics`
+through unchanged, without subtracting the item a worker is taking. Kea's
+thread pool updates the average only when a worker takes an item off the
+queue, and samples the length with that item still in it, so every sample is
+at least 1. A server whose queue never backs up reads just under 1, rising
+towards it from 0 at the daemon's start; the average goes above 1 only when
+items have queued behind one another.
+
+The window counts items, not packets or time, although Kea's manual speaks of
+packets. Besides each received packet, Kea queues work such as resuming a
+packet the HA hook held for a lease update. Nothing decays while the server is
+idle, and a reconfiguration keeps the value. Packets dropped while the service
+is disabled never reach the queue, so the average holds still while HA waits
+or syncs.
+
 ## HA relationship labels
 
 Kea reports each HA relationship without a name, so the exporter derives both

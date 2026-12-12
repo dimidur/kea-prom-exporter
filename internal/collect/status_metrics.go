@@ -28,10 +28,10 @@ var (
 	threadPoolSize = prometheus.NewDesc(dhcp4Namespace+"_thread_pool_size",
 		"Threads in the daemon's packet-processing pool; absent when it runs single-threaded.", nil, nil)
 	packetQueueCapacity = prometheus.NewDesc(dhcp4Namespace+"_packet_queue_capacity",
-		"Packets the daemon's queue holds before it drops the oldest, 0 meaning unlimited; absent when it runs single-threaded.",
+		"Items the daemon's packet queue holds before it drops the oldest, 0 meaning unlimited; absent when it runs single-threaded.",
 		nil, nil)
 	packetQueueLengthAverage = prometheus.NewDesc(dhcp4Namespace+"_packet_queue_length_average",
-		"Decaying average of the daemon's packet queue length over roughly the last N packets, N being the window label; absent when it runs single-threaded.",
+		"Decaying average of the daemon's packet queue length, sampled each time a worker takes an item off the queue, over roughly the last N items, N being the window label; absent when it runs single-threaded.",
 		[]string{"window"}, nil)
 )
 

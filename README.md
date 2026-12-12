@@ -15,7 +15,7 @@ Prometheus and alertable like anything else.
 ## Status
 
 **Early, but working.** Verified end-to-end against **both nodes** of a live
-**Kea 3.2.0** hot-standby HA pair: every metric in the
+**Kea 3.2.1** hot-standby HA pair: every metric in the
 [metric reference](docs/reference/metrics.md) returns real data. The
 one path not exercised against real hardware is **multiple HA relationships**
 (hub-and-spoke), which needs a topology this project has no lab for; it is
@@ -48,7 +48,7 @@ lands, so a 3.3 is not supported even while it is newer than 3.2.
 Released images are on Docker Hub as
 [`dimidur/kea-prom-exporter`](https://hub.docker.com/r/dimidur/kea-prom-exporter),
 for `linux/amd64` and `linux/arm64`. Each stable release is tagged with its
-version (`0.4.0`). Its minor line's tag (`0.4`) points at the highest stable
+version (`0.5.0`). Its minor line's tag (`0.5`) points at the highest stable
 release of that line, and `latest` at the highest overall, so a patch to an
 older line leaves `latest` alone. A prerelease (`1.2.0-rc1`) gets only its
 own tag. Pin a version. Releases after 0.3.0 have
@@ -59,7 +59,7 @@ The image runs as **uid 65532** (`nonroot`), so a mounted password file must be
 readable by that user; a `0600` file owned by your account is not.
 
 ```bash
-VERSION=0.4.0                  # the release to run
+VERSION=0.5.0                  # the release to run
 chmod 0644 kea-password        # or: chown 65532 kea-password
 docker run --rm -p 9547:9547 \
   -e KEA_URL=http://host.docker.internal:8001/ \
@@ -109,17 +109,11 @@ Grouped by milestone rather than date.
   regressions surface in CI without a live Kea.
 - [x] Tagged `v0.1.0` with a multi-arch image published from CI.
 
-### v0.5: feature completeness
+### v0.5: every statistic, HA detail and Kea health
 
 - [x] Full `statistic-get-all` coverage: every statistic the supported Kea
   reports is exported or deliberately not exported, the lease counters both
   server-wide and per subnet.
-- [ ] Per-pool subnet metrics (`subnet[N].pool[M].*`), the Kea 3.x dimension,
-  under names of their own: the per-subnet metrics already count every pool,
-  so the per-pool keys are not exported today rather than added to them.
-- [ ] Subnet identity: a `kea_dhcp4_subnet_info` metric giving each subnet ID
-  its prefix, shared network and chosen `user-context` keys, read from
-  `config-get` only when the configuration hash changes.
 - [x] HA partner-side state (`remote.last-state`, `remote.role`) as a labelled
   metric, and every relationship exported rather than only the first.
 - [x] HA served scopes (`local.scopes`, `remote.last-scopes`), which say which
@@ -129,6 +123,15 @@ Grouped by milestone rather than date.
   listening sockets, whether DHCP service is disabled and by what, the HA
   partner's clock skew and unacked and connecting clients, and the packet
   queue and thread pool.
+
+### v0.6: subnets, DHCPv6 and several peers
+
+- [ ] Per-pool subnet metrics (`subnet[N].pool[M].*`), the Kea 3.x dimension,
+  under names of their own: the per-subnet metrics already count every pool,
+  so the per-pool keys are not exported today rather than added to them.
+- [ ] Subnet identity: a `kea_dhcp4_subnet_info` metric giving each subnet ID
+  its prefix, shared network and chosen `user-context` keys, read from
+  `config-get` only when the configuration hash changes.
 - [ ] DHCPv6 support, mirroring the dhcp4 collector.
 - [ ] Multi-target scraping: one process, several Kea peers, selected by
   `?target=<peer>` (the blackbox-exporter pattern).

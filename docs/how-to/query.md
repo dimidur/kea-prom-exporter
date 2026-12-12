@@ -146,6 +146,12 @@ for the service alert above. Give the second alert a `for:` longer than both,
 such as the `10m` used there, so that it fires when a takeover or a sync does
 not finish.
 
+Both queries count on both peers' exporters reporting scopes. While a pair is
+upgraded one peer at a time, a peer still on exporter 0.4.x or earlier reports
+none. For each scope that peer serves, the other peer's 0 is then the whole
+sum, so the second alert fires for a scope that is served; the first cannot
+fire until both peers report. Upgrade both exporters before relying on either.
+
 Kea logs a warning once the partners' clocks drift more than 30 seconds
 apart and terminates HA at more than 60. Alert at half the warning threshold,
 before Kea logs anything, on the skew's size whichever clock is ahead:
