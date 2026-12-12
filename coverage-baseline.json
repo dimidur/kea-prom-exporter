@@ -6,10 +6,10 @@
   ],
   "files": {
     "buildinfo.go": {
-      "statements": 90
+      "statements": 95
     },
     "config.go": {
-      "statements": 90
+      "statements": 95
     },
     "internal/clocktest/clock.go": {
       "statements": 95
@@ -159,20 +159,20 @@
       "statements": 95
     },
     "logging.go": {
-      "statements": 90
+      "statements": 95
     },
     "run.go": {
-      "statements": 90
+      "statements": 95
     },
     "secret.go": {
-      "statements": 90
+      "statements": 95
     },
     "server.go": {
-      "statements": 90
+      "statements": 95
     }
   },
   "minimum": 80,
   "totals": {
-    "statements": 90
+    "statements": 95
   }
 }
