@@ -144,6 +144,10 @@ Grouped by milestone rather than date.
   default and `statistic-get-all` returns them all, while the exporter reads
   only the newest, so lowering the count with
   `statistic-sample-count-set-all` shrinks every scrape.
+- [ ] Support a long-term Kea line alongside the latest stable one, each
+  checked against a real Kea in CI, so a site that does not follow every
+  stable release is supported too; which line, and for how long, is set by
+  [ISC's support policy][isc-versions].
 
 ### Contributions welcome
 
