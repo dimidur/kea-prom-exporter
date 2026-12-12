@@ -27,7 +27,7 @@ var threadingSizes = []numberField{
 	{queueSizeField, packetQueueCapacity, asReported},
 }
 
-// queueWindows are the windows, in packets, Kea averages the packet queue's
+// queueWindows are the windows, in queue items, Kea averages the packet queue's
 // length over, in the order it lists the averages.
 var queueWindows = []string{"10", "100", "1000"}
 

@@ -34,8 +34,8 @@ means. How to query them without double-counting is in
 | `kea_dhcp4_config_load_time_seconds` | gauge | *(none)* | when the daemon last committed a configuration, as a Unix timestamp; **absent until Kea knows it** |
 | `kea_dhcp4_multi_threading_enabled` | gauge | *(none)* | 1 when the daemon runs multi-threaded, else 0; **absent when Kea leaves it out** |
 | `kea_dhcp4_thread_pool_size` | gauge | *(none)* | threads in the packet-processing pool; **absent when single-threaded** |
-| `kea_dhcp4_packet_queue_capacity` | gauge | *(none)* | packets the queue holds before it drops the oldest, `0` meaning unlimited; **absent when single-threaded** |
-| `kea_dhcp4_packet_queue_length_average` | gauge | `window` | a decaying average of the queue's length over roughly the last `10`, `100` or `1000` packets; **absent when single-threaded** |
+| `kea_dhcp4_packet_queue_capacity` | gauge | *(none)* | items the queue holds before it drops the oldest, `0` meaning unlimited; **absent when single-threaded** |
+| `kea_dhcp4_packet_queue_length_average` | gauge | `window` | a decaying average of the queue's length, sampled each time a worker takes an item off the queue, over roughly the last `10`, `100` or `1000` items; approaching 1 from below when the queue never backs up ([why](../explanation/metrics.md#the-packet-queue-average)); **absent when single-threaded** |
 | `kea_dhcp4_ha_enabled` | gauge | *(none)* | 1 when Kea reports an HA relationship, 0 when the hook is not loaded |
 | `kea_dhcp4_ha_local_state` | gauge | `relationship`, `peer`, `state` | HA state of this peer: 1 for the current one, 0 for the others; a state Kea adds later is one more series; **absent when Kea reports an empty state** |
 | `kea_dhcp4_ha_partner_state` | gauge | `relationship`, `peer`, `state` | HA state of the partner as this peer last recorded it, the same way; **absent until in touch** |
