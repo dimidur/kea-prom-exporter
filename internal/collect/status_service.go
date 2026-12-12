@@ -62,7 +62,7 @@ func emitService(out chan<- prometheus.Metric, arguments map[string]json.RawMess
 	if !ok {
 		return
 	}
-	stateNoter := pathNoter{field: serviceField, noter: unhandled}
+	stateNoter := pathNoter{field: serviceField, unhandled: unhandled}
 	if disabled, ok := readField[bool](state[globallyDisabledKey], globallyDisabledKey, stateNoter); ok {
 		out <- prometheus.MustNewConstMetric(serviceEnabled, prometheus.GaugeValue, boolToFloat64(!disabled))
 	}

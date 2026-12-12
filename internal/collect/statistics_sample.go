@@ -4,7 +4,10 @@ package collect
 //
 // One reason to change: how Kea encodes a statistic's value.
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+)
 
 // sampleKind is what the newest sample of a statistic holds.
 type sampleKind int
@@ -34,7 +37,7 @@ func newestSample(raw json.RawMessage) (float64, sampleKind) {
 	}
 	// json.Unmarshal of null into a float64 succeeds and leaves 0, so a null
 	// from anything but Kea would otherwise read as a confident zero.
-	if string(samples[0][0]) == "null" {
+	if bytes.Equal(samples[0][0], jsonNull) {
 		return 0, sampleMissing
 	}
 	var value float64

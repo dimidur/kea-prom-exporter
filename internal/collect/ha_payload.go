@@ -10,15 +10,16 @@ import (
 	jsonv2 "encoding/json/v2"
 )
 
-// The paths of each half and of the fields read from it, without the list's
-// index: one path for the field, whichever relationship it is in.
+// The paths of each half and of the states read from it, without the list's
+// index: one path for the field, whichever relationship it is in; and the
+// key within each half of its scopes.
 const (
-	localHalfPath      = haListField + ".ha-servers.local"
-	localStateField    = localHalfPath + ".state"
-	localScopesField   = localHalfPath + ".scopes"
-	partnerHalfPath    = haListField + ".ha-servers.remote"
-	partnerStateField  = partnerHalfPath + ".last-state"
-	partnerScopesField = partnerHalfPath + ".last-scopes"
+	localHalfPath     = haListField + ".ha-servers.local"
+	localStateField   = localHalfPath + ".state"
+	localScopesKey    = "scopes"
+	partnerHalfPath   = haListField + ".ha-servers.remote"
+	partnerStateField = partnerHalfPath + ".last-state"
+	partnerScopesKey  = "last-scopes"
 )
 
 // haStateUnavailable is the HA state Kea records for a partner it failed to
@@ -105,5 +106,14 @@ func (partner *partnerServer) lastScopes(unhandled noter) (scopes []string, read
 	if partner == nil {
 		return nil, false
 	}
-	return readField[[]string](partner.LastScopes, partnerScopesField, unhandled)
+	return readField[[]string](partner.LastScopes, partnerScopesKey,
+		pathNoter{field: partnerHalfPath, unhandled: unhandled})
+}
+
+// recordIsCurrent reports whether what Kea recorded of partner still holds:
+// Kea has a state for it, its last exchange with it did not fail, and
+// communication with it is not interrupted. A nil partner, the remote half
+// Kea omits, has no record.
+func (partner *partnerServer) recordIsCurrent() bool {
+	return partner != nil && partner.InTouch && partner.LastState != haStateUnavailable && !partner.CommunicationInterrupted
 }

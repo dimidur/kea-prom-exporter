@@ -1,4 +1,4 @@
-package collect_test
+package collect
 
 import (
 	"encoding/json"
@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
-	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 )
@@ -26,19 +25,17 @@ const (
 )
 
 // statusCollectorOf returns a collector of the status-get scraper on its
-// own, noting what it cannot read to a counter of its own and logging
+// own, counting what it cannot read in a recorder of its own and logging
 // nowhere, scraping at statusScrapedAt, against a Kea that answers its
 // command with arguments.
-func statusCollectorOf(arguments json.RawMessage) *collect.ScraperCollector {
-	return statusCollectorNotingTo(&collect.KeyCounter{}, arguments)
+func statusCollectorOf(arguments json.RawMessage) *scraperCollector {
+	return statusCollectorCountingIn(&collecttest.KeyRecorder{}, arguments)
 }
 
-// statusCollectorNotingTo returns statusCollectorOf(arguments), noting what
-// it cannot read to unhandled.
-func statusCollectorNotingTo(unhandled *collect.KeyCounter, arguments json.RawMessage) *collect.ScraperCollector {
-	scraper := collect.NewStatusScraper(unhandled, clocktest.At(statusScrapedAt).Now)
-	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{scraper.Command(): arguments}}
-	return collect.NewScraperCollector(scraper, kea)
+// statusCollectorCountingIn returns statusCollectorOf(arguments), counting
+// what it cannot read in counter.
+func statusCollectorCountingIn(counter *collecttest.KeyRecorder, arguments json.RawMessage) *scraperCollector {
+	return scraperCollectorOf(newStatusScraper(counter, clocktest.At(statusScrapedAt).Now), arguments)
 }
 
 // statusCaptures are the status-get captures, all of a healthy daemon: the

@@ -34,7 +34,7 @@ func emitSockets(out chan<- prometheus.Metric, arguments map[string]json.RawMess
 	if !ok {
 		return
 	}
-	socketsNoter := pathNoter{field: socketsField, noter: unhandled}
+	socketsNoter := pathNoter{field: socketsField, unhandled: unhandled}
 	if status, ok := readField[string](sockets[socketsStatusKey], socketsStatusKey, socketsNoter); ok {
 		socketsState.emit(out, status, unhandled)
 	}

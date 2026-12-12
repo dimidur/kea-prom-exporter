@@ -1,7 +1,6 @@
 package collect
 
-// The metric families status-get's own fields are exported as, and the count
-// of fields that cannot be read.
+// The metric families status-get's own fields are exported as.
 //
 // One reason to change: what the exporter calls the daemon's health metrics,
 // or how it describes them.
@@ -35,12 +34,6 @@ var (
 		"Decaying average of the daemon's packet queue length over roughly the last N packets, N being the window label; absent when it runs single-threaded.",
 		[]string{"window"}, nil)
 )
-
-// unhandledStatusFields counts the distinct fields of status-get, and states
-// in them, that cannot be read.
-var unhandledStatusFields = prometheus.NewDesc(exporterNamespace+"_unhandled_status_fields",
-	"Number of distinct fields of Kea's status-get reply, or states in them, seen that this exporter cannot read: a state it does not know, or a value of the wrong type or shape.",
-	nil, nil)
 
 // daemonFamilies is every family status-get's own fields are exported as, in
 // a fixed order.

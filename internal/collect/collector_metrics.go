@@ -1,9 +1,9 @@
 package collect
 
-// The metric families the exporter reports about its own work.
+// The families a scrape round reports about itself.
 //
-// One reason to change: what the exporter calls its own metrics, or how it
-// describes them.
+// One reason to change: what a scrape round calls the families it reports
+// about itself, or how it describes them.
 
 import "github.com/prometheus/client_golang/prometheus"
 

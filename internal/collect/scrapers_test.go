@@ -38,13 +38,22 @@ func TestNewScrapersSendsStatisticsThenStatus(t *testing.T) {
 	promtest.CollectAll(collector)
 
 	// Assert
-	var sent []string
-	for _, call := range kea.Calls() {
-		sent = append(sent, call.Command)
-	}
+	sent := kea.Commands()
 	if want := []string{"statistic-get-all", "status-get"}; !slices.Equal(sent, want) {
 		t.Errorf("a scrape sent %v, want %v", sent, want)
 	}
+}
+
+// driftedKea returns a Kea whose replies each hold something the exporter
+// cannot read: the statistics of a newer Kea, and a dhcp-state that is not
+// an object.
+func driftedKea(t *testing.T) *collecttest.Kea {
+	t.Helper()
+	return &collecttest.Kea{Replies: map[string]json.RawMessage{
+		"statistic-get-all": keatest.DriftedStatistics(t),
+		"status-get": keatest.DerivedArguments(t, keatest.StatusGet,
+			func(arguments map[string]any) { arguments["dhcp-state"] = "x" }),
+	}}
 }
 
 func TestEachScraperCountsWhatItCannotReadInItsOwnGauge(t *testing.T) {
@@ -53,36 +62,22 @@ func TestEachScraperCountsWhatItCannotReadInItsOwnGauge(t *testing.T) {
 	// gauge, or the two sharing a counter, would page for the wrong one. The
 	// pedantic registry also fails a scraper that emits its gauge without
 	// describing it.
-	tests := []struct {
-		command string
-		reply   func(t testing.TB) json.RawMessage
-		gauge   string
-		want    float64
-	}{
-		{"statistic-get-all", keatest.DriftedStatistics, "kea_exporter_unhandled_statistics", float64(len(keatest.FutureStatistics))},
-		{"status-get", func(t testing.TB) json.RawMessage {
-			return keatest.DerivedArguments(t, keatest.StatusGet, func(arguments map[string]any) { arguments["dhcp-state"] = "x" })
-		}, "kea_exporter_unhandled_status_fields", 1},
+
+	// Arrange
+	collector := scrapersCollector(driftedKea(t), logtest.QuietLogger, clocktest.Stopped)
+
+	// Act
+	families := promtest.Gather(t, collector)
+
+	// Assert
+	want := map[string]float64{
+		"kea_exporter_unhandled_statistics":    float64(len(keatest.FutureStatistics)),
+		"kea_exporter_unhandled_status_fields": 1,
 	}
-	for _, testCase := range tests {
-		t.Run(testCase.command, func(t *testing.T) {
-			// Arrange
-			scrapers := collect.NewScrapers(clocktest.Stopped)
-			at := slices.IndexFunc(scrapers, func(scraper collect.Scraper) bool { return scraper.Command() == testCase.command })
-			if at < 0 {
-				t.Fatalf("NewScrapers built no %s scraper", testCase.command)
-			}
-			kea := &collecttest.Kea{Replies: map[string]json.RawMessage{testCase.command: testCase.reply(t)}}
-			collector := collect.NewScraperCollector(scrapers[at], kea)
-
-			// Act
-			families := promtest.Gather(t, collector)
-
-			// Assert
-			if got := promtest.SumOf(families, testCase.gauge); got != testCase.want {
-				t.Errorf("%s = %v, want %v", testCase.gauge, got, testCase.want)
-			}
-		})
+	for gauge, count := range want {
+		if got := promtest.SumOf(families, gauge); got != count {
+			t.Errorf("%s = %v, want %v", gauge, got, count)
+		}
 	}
 }
 
@@ -93,12 +88,7 @@ func TestEveryScraperLogsWhatItCannotReadOnce(t *testing.T) {
 
 	// Arrange
 	logger, records := logtest.CapturingLogger(slog.LevelDebug)
-	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{
-		"statistic-get-all": keatest.DriftedStatistics(t),
-		"status-get": keatest.DerivedArguments(t, keatest.StatusGet,
-			func(arguments map[string]any) { arguments["dhcp-state"] = "x" }),
-	}}
-	collector := scrapersCollector(kea, logger, clocktest.Stopped)
+	collector := scrapersCollector(driftedKea(t), logger, clocktest.Stopped)
 
 	// Act
 	promtest.CollectAll(collector)

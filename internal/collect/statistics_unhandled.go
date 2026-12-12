@@ -1,20 +1,17 @@
 package collect
 
-// How a statistic that cannot be read is reported: counted, and logged.
+// How a statistic that cannot be read is reported: the gauge it is counted
+// in, and the record it is logged with.
 //
 // One reason to change: how a statistic that cannot be read is reported.
 
-import "log/slog"
+import "github.com/prometheus/client_golang/prometheus"
 
-// newUnhandledStatistics returns a count of the statistics that cannot be
-// read, none seen yet.
-func newUnhandledStatistics() *unhandledKeys {
-	return newUnhandledKeys(unhandledStatistics)
-}
-
-// unhandledStatisticNoter returns the noter that adds a statistic that
-// cannot be read to unhandled, logging it to log the first time.
-func unhandledStatisticNoter(unhandled unhandledCounter, log *slog.Logger) loggingNoter {
-	return loggingNoter{counter: unhandled, log: log,
-		message: "unhandled statistic; extend the statistics mapping to handle it", attribute: "statistic"}
+// unhandledStatistics is the kind of key a statistic that cannot be read is:
+// one with no mapping, or whose value is not a number.
+var unhandledStatistics = unhandledKind{
+	gauge: prometheus.NewDesc(ExporterNamespace+"_unhandled_statistics",
+		"Number of distinct Kea statistics seen that this exporter has no mapping for, or whose value is not a number.", nil, nil),
+	message:   "unhandled statistic; extend the statistics mapping to handle it",
+	attribute: "statistic",
 }

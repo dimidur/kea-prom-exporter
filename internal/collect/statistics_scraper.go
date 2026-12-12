@@ -18,20 +18,20 @@ import (
 const cmdStatisticGetAll = "statistic-get-all"
 
 // statisticsScraper scrapes statistic-get-all, counting what it cannot read
-// in unhandled. Make one with newStatisticsScraper; the zero value is not
+// in counter. Make one with newStatisticsScraper; the zero value is not
 // usable.
 type statisticsScraper struct {
-	unhandled unhandledCounter
+	counter unhandledCounter
 }
 
 // newStatisticsScraper returns the statistic-get-all scraper, counting each
-// statistic it cannot read in unhandled.
-func newStatisticsScraper(unhandled unhandledCounter) statisticsScraper {
-	return statisticsScraper{unhandled: unhandled}
+// statistic it cannot read in counter.
+func newStatisticsScraper(counter unhandledCounter) statisticsScraper {
+	return statisticsScraper{counter: counter}
 }
 
-// Command is the control command this scraper sends.
-func (statisticsScraper) Command() string { return cmdStatisticGetAll }
+// CommandName is the control command this scraper sends.
+func (statisticsScraper) CommandName() string { return cmdStatisticGetAll }
 
 // Describe sends the metric of every statistic the scraper exports, and the
 // count of those it cannot read.
@@ -39,15 +39,15 @@ func (s statisticsScraper) Describe(out chan<- *prometheus.Desc) {
 	for _, exported := range exportedStatisticMetrics() {
 		out <- exported.desc
 	}
-	s.unhandled.Describe(out)
+	s.counter.Describe(out)
 }
 
 // Scrape sends statistic-get-all and a metric for each statistic it
 // reports, then the count of statistics it could not read, whether the
 // command succeeded or not. It logs to log, and returns the error if the
 // command failed or its reply did not decode.
-func (s statisticsScraper) Scrape(ctx context.Context, statisticGetAll Command, out chan<- prometheus.Metric, log *slog.Logger) error {
-	defer s.unhandled.Emit(out)
+func (s statisticsScraper) Scrape(ctx context.Context, statisticGetAll command, out chan<- prometheus.Metric, log *slog.Logger) error {
+	defer s.counter.Emit(out)
 	// Kea returns: {"<stat-name>": [[value, "timestamp"], ...]}.
 	stats, err := decode[map[string]json.RawMessage](ctx, statisticGetAll)
 	if err != nil {
@@ -55,7 +55,7 @@ func (s statisticsScraper) Scrape(ctx context.Context, statisticGetAll Command, 
 	}
 	reply := statisticsReply{
 		out:        out,
-		noter:      unhandledStatisticNoter(s.unhandled, log),
+		unhandled:  unhandledStatistics.newNoter(s.counter, log),
 		log:        log,
 		configured: configuredSubnets(stats),
 	}
@@ -70,7 +70,7 @@ func (s statisticsScraper) Scrape(ctx context.Context, statisticGetAll Command, 
 // and the subnets it reports configured.
 type statisticsReply struct {
 	out        chan<- prometheus.Metric
-	noter      noter
+	unhandled  noter
 	log        *slog.Logger
 	configured map[string]struct{}
 }
@@ -82,7 +82,7 @@ func (r statisticsReply) emitStat(key string, samples json.RawMessage) {
 	classified := classifyStatistic(key)
 	switch classified.treatment {
 	case statisticTreatmentUnmapped:
-		r.noter.Note(key)
+		r.unhandled.Note(key)
 	case statisticTreatmentNotExported:
 		// Deliberately not exported.
 	case statisticTreatmentExported:
@@ -111,6 +111,6 @@ func (r statisticsReply) emitSample(key string, samples json.RawMessage, classif
 		// A mapped statistic Kea now reports as something other than a
 		// number, such as a string or a duration: drift the unhandled count
 		// exists to surface.
-		r.noter.Note(key)
+		r.unhandled.Note(key)
 	}
 }

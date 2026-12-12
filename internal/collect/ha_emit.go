@@ -56,7 +56,7 @@ func emitPartner(out chan<- prometheus.Metric, partner *partnerServer, id identi
 	if partner.InTouch {
 		out <- prometheus.MustNewConstMetric(
 			partnerLastContact, prometheus.GaugeValue, partner.Age, id.relationship, id.peer)
-		halfNoter := pathNoter{field: partnerHalfPath, noter: unhandled}
+		halfNoter := pathNoter{field: partnerHalfPath, unhandled: unhandled}
 		for _, measurement := range partnerMeasurements {
 			emitNumber(out, partner.RawFields, measurement, halfNoter, id.relationship, id.peer)
 		}
@@ -82,7 +82,8 @@ func emitPartner(out chan<- prometheus.Metric, partner *partnerServer, id identi
 // unhandled under its path.
 func emitScopes(out chan<- prometheus.Metric, reported relationship, id identity, unhandled noter) {
 	local := reported.HAServers.Local
-	localScopes, localRead := readField[[]string](local.Scopes, localScopesField, unhandled)
+	localScopes, localRead := readField[[]string](local.Scopes, localScopesKey,
+		pathNoter{field: localHalfPath, unhandled: unhandled})
 	partner := reported.HAServers.Remote
 	partnerScopes, partnerRead := partner.lastScopes(unhandled)
 
@@ -94,14 +95,6 @@ func emitScopes(out chan<- prometheus.Metric, reported relationship, id identity
 	if partner.recordIsCurrent() && partnerRead {
 		emitServed(out, serverPartner, candidates, partnerScopes, id)
 	}
-}
-
-// recordIsCurrent reports whether what Kea recorded of partner still holds:
-// Kea has a state for it, its last exchange with it did not fail, and
-// communication with it is not interrupted. A nil partner, the remote half
-// Kea omits, has no record.
-func (partner *partnerServer) recordIsCurrent() bool {
-	return partner != nil && partner.InTouch && partner.LastState != haStateUnavailable && !partner.CommunicationInterrupted
 }
 
 // emitServed sends one scope_served series per candidate, labelled with id

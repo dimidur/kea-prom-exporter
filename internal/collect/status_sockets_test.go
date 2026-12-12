@@ -1,11 +1,11 @@
-package collect_test
+package collect
 
 import (
 	"maps"
 	"slices"
 	"testing"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect"
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 )
@@ -78,8 +78,8 @@ func TestAnUnknownSocketStateIsAnExtraSeries(t *testing.T) {
 	// noted as unhandled, so it shows up rather than vanishing.
 
 	// Arrange
-	unhandled := &collect.KeyCounter{}
-	collector := statusCollectorNotingTo(unhandled, derivedStatus(t, func(arguments map[string]any) {
+	unhandled := &collecttest.KeyRecorder{}
+	collector := statusCollectorCountingIn(unhandled, derivedStatus(t, func(arguments map[string]any) {
 		statusObjectAt(t, arguments, "sockets")["status"] = "draining"
 	}))
 
@@ -125,8 +125,8 @@ func TestUnreadableSocketsCostOnlyTheSeriesTheyFeed(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			unhandled := &collect.KeyCounter{}
-			collector := statusCollectorNotingTo(unhandled, derivedStatus(t, func(arguments map[string]any) { testCase.edit(t, arguments) }))
+			unhandled := &collecttest.KeyRecorder{}
+			collector := statusCollectorCountingIn(unhandled, derivedStatus(t, func(arguments map[string]any) { testCase.edit(t, arguments) }))
 
 			// Act
 			families := promtest.Gather(t, collector)

@@ -8,25 +8,14 @@ import (
 
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/prometheus/client_golang/prometheus"
-	dto "github.com/prometheus/client_model/go"
 )
 
-// Tests for unhandled.go: counting what Kea reports that the exporter cannot
-// read.
+// Tests for unhandled.go: counting what the replies hold that the exporter
+// cannot read.
 
 // testUnhandledKeys returns unhandledKeys counting in a gauge of its own.
 func testUnhandledKeys() *unhandledKeys {
 	return newUnhandledKeys(prometheus.NewDesc("test_unhandled", "Test unhandled keys.", nil, nil))
-}
-
-// metricValue is the value of metric as it would be exported.
-func metricValue(t *testing.T, metric prometheus.Metric) float64 {
-	t.Helper()
-	var written dto.Metric
-	if err := metric.Write(&written); err != nil {
-		t.Fatalf("write %v: %v", metric.Desc(), err)
-	}
-	return promtest.SampleValue(&written)
 }
 
 func TestAddReportsOnlyTheFirstSightingOfAKey(t *testing.T) {
@@ -64,7 +53,7 @@ func TestTheUnhandledGaugeCountsDistinctKeys(t *testing.T) {
 	keys.Emit(counted)
 
 	// Assert
-	if got := metricValue(t, <-counted); got != 2 {
+	if got := promtest.Value(t, <-counted); got != 2 {
 		t.Errorf("gauge = %v, want 2 distinct keys", got)
 	}
 }
@@ -92,7 +81,7 @@ func TestConcurrentAddsCountEveryKeyOnce(t *testing.T) {
 	keys.Emit(counted)
 
 	// Assert
-	if got := metricValue(t, <-counted); got != distinctKeys {
+	if got := promtest.Value(t, <-counted); got != distinctKeys {
 		t.Errorf("gauge = %v after concurrent adds, want %d distinct keys", got, distinctKeys)
 	}
 }

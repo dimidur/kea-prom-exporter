@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
@@ -100,19 +99,16 @@ type drainingServer struct {
 	log        *slog.Logger
 }
 
-// newMetricsServer returns the server that serves collector and others on
-// listener, logging to logger, and that waits on shutdown for the slowest
-// scrape a round allows when each command may take commandTimeout.
-func newMetricsServer(commandTimeout time.Duration, collector *collect.Collector, others []prometheus.Collector, listener net.Listener, logger *slog.Logger) drainingServer {
-	reg := newRegistry(collector, others)
-	return newDrainingServer(reg, listener, logger, collector.MaxScrapeDuration(commandTimeout))
+// newMetricsServer returns the server that serves collectors on listener,
+// logging to logger, for scrapes that take at most slowestScrape.
+func newMetricsServer(slowestScrape time.Duration, collectors []prometheus.Collector, listener net.Listener, logger *slog.Logger) drainingServer {
+	return newDrainingServer(newRegistry(collectors...), listener, logger, slowestScrape)
 }
 
-// newRegistry returns a registry holding collector and others.
-func newRegistry(collector prometheus.Collector, others []prometheus.Collector) *prometheus.Registry {
+// newRegistry returns a registry holding collectors.
+func newRegistry(collectors ...prometheus.Collector) *prometheus.Registry {
 	reg := prometheus.NewRegistry()
-	reg.MustRegister(collector)
-	reg.MustRegister(others...)
+	reg.MustRegister(collectors...)
 	return reg
 }
 

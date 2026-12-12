@@ -1,12 +1,13 @@
 // Package promtest reads what Prometheus collectors yield and describe: the
-// families one scrape gathers, their series, labels and values, and the names
-// of the families a collector describes.
+// families one scrape gathers, their series, labels and values, one collected
+// metric as a registry would write it, and the names of the families a
+// collector describes.
 package promtest
 
-// Reading gathered metrics: a scrape's families, their series, labels and
-// values.
+// Reading gathered metrics, a scrape's families, their series, labels and
+// values, and one collected metric as a registry would write it out.
 //
-// One reason to change: how gathered metrics are read.
+// One reason to change: how gathered and collected metrics are read.
 
 import (
 	"iter"
@@ -138,4 +139,23 @@ func Labels(metric *dto.Metric) map[string]string {
 // SampleValue is the value of a counter or gauge series.
 func SampleValue(metric *dto.Metric) float64 {
 	return metric.GetCounter().GetValue() + metric.GetGauge().GetValue()
+}
+
+// Written is metric as a registry would write it out. A metric that cannot
+// be written fails the test.
+func Written(t testing.TB, metric prometheus.Metric) *dto.Metric {
+	t.Helper()
+	var written dto.Metric
+	if err := metric.Write(&written); err != nil {
+		t.Fatalf("write %v: %v", metric.Desc(), err)
+		return nil
+	}
+	return &written
+}
+
+// Value is the value of metric, a counter or gauge, as a registry would
+// write it out.
+func Value(t testing.TB, metric prometheus.Metric) float64 {
+	t.Helper()
+	return SampleValue(Written(t, metric))
 }

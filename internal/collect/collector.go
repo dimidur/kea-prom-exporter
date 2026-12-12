@@ -64,8 +64,9 @@ func (c *Collector) Describe(out chan<- *prometheus.Desc) {
 	}
 }
 
-// Collect runs one round of its scrapers against Kea and sends what it
-// yields, followed by the exporter's own health metrics.
+// Collect runs one round of its scrapers, each command sent through the
+// caller, and sends what the replies yield, followed by the round's own
+// health metrics.
 func (c *Collector) Collect(out chan<- prometheus.Metric) {
 	// No deadline here: the caller bounds each command itself.
 	ctx := context.Background()
@@ -73,17 +74,16 @@ func (c *Collector) Collect(out chan<- prometheus.Metric) {
 
 	errs := make([]error, len(c.scrapers))
 	for i, health := range c.scrapers {
-		command := Command{caller: c.caller, name: health.scraper.Command()}
-		errs[i] = health.scraper.Scrape(ctx, command, out, c.log)
+		errs[i] = health.scraper.Scrape(ctx, command{caller: c.caller, name: health.scraper.CommandName()}, out, c.log)
 	}
 
-	// kea_up is 0 if ANY command failed. Reporting 1 while part of the metric
-	// set is silently missing is worse than reporting down: an alert on
-	// kea_up == 0 would never see a partly broken scrape.
+	// The up gauge is 0 if ANY command failed. Reporting 1 while part of the
+	// metric set is silently missing is worse than reporting down: an alert
+	// on the up gauge at 0 would never see a partly broken scrape.
 	allUp := true
 	for i, health := range c.scrapers {
 		if errs[i] != nil {
-			c.log.Error("control command failed", "command", health.scraper.Command(), "err", errs[i])
+			c.log.Error("control command failed", "command", health.scraper.CommandName(), "err", errs[i])
 			allUp = false
 		}
 	}
@@ -101,14 +101,15 @@ func (c *Collector) Collect(out chan<- prometheus.Metric) {
 		c.now().Sub(start).Seconds())
 }
 
-// emitCommandHealth sends kea_command_up and kea_scrape_errors_total for the
-// command of health's scraper, counting err, if any, as one more failure.
+// emitCommandHealth sends the command's up gauge and its count of failures
+// for the command of health's scraper, counting err, if any, as one more
+// failure.
 func emitCommandHealth(out chan<- prometheus.Metric, health *scraperHealth, err error) {
 	count := health.failures.Load()
 	if err != nil {
 		count = health.failures.Add(1)
 	}
-	name := health.scraper.Command()
+	name := health.scraper.CommandName()
 	out <- prometheus.MustNewConstMetric(commandUp, prometheus.GaugeValue, boolToFloat64(err == nil), name)
 	out <- prometheus.MustNewConstMetric(scrapeErrors, prometheus.CounterValue, float64(count), name)
 }

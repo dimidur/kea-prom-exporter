@@ -1,4 +1,4 @@
-package collect_test
+package collect
 
 import (
 	"encoding/json"
@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
-	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
@@ -31,14 +30,14 @@ func TestTheClockIsReadOnceAfterTheReplyArrives(t *testing.T) {
 		return clock.Now()
 	}
 	const delay = 3 * time.Second
-	scraper := collect.NewStatusScraper(&collect.KeyCounter{}, now)
+	scraper := newStatusScraper(&collecttest.KeyRecorder{}, now)
 	// A Kea that takes its time: the clock moves on by delay before it
 	// answers.
 	slowKea := &collecttest.Kea{
-		Replies: map[string]json.RawMessage{scraper.Command(): statusCapture(t)},
+		Replies: map[string]json.RawMessage{scraper.CommandName(): statusCapture(t)},
 		OnCall:  func(string) { clock.Advance(delay) },
 	}
-	collector := collect.NewScraperCollector(scraper, slowKea)
+	collector := newScraperCollector(scraper, slowKea)
 
 	// Act
 	families := promtest.Gather(t, collector)
@@ -57,19 +56,15 @@ func TestTheScraperSendsStatusGetAndReportsItsHAList(t *testing.T) {
 	// capture reports one relationship.
 
 	// Arrange
-	scraper := collect.NewStatusScraper(&collect.KeyCounter{}, clocktest.At(statusScrapedAt).Now)
+	scraper := newStatusScraper(&collecttest.KeyRecorder{}, clocktest.At(statusScrapedAt).Now)
 	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{"status-get": statusCapture(t)}}
-	collector := collect.NewScraperCollector(scraper, kea)
+	collector := newScraperCollector(scraper, kea)
 
 	// Act
 	families := promtest.Gather(t, collector)
 
 	// Assert
-	var sent []string
-	for _, call := range kea.Calls() {
-		sent = append(sent, call.Command)
-	}
-	if !slices.Equal(sent, []string{"status-get"}) {
+	if sent := kea.Commands(); !slices.Equal(sent, []string{"status-get"}) {
 		t.Errorf("a scrape sent %q, want status-get once", sent)
 	}
 	if got := promtest.SumOf(families, "kea_dhcp4_ha_enabled"); got != 1 {
@@ -96,15 +91,15 @@ func TestStatusGetDecodeErrorFailsTheScrape(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			unhandled := &collect.KeyCounter{}
-			collector := statusCollectorNotingTo(unhandled, testCase.arguments(t))
+			unhandled := &collecttest.KeyRecorder{}
+			collector := statusCollectorCountingIn(unhandled, testCase.arguments(t))
 
 			// Act
 			promtest.CollectAll(collector)
 
 			// Assert
-			if collector.Err == nil || !strings.Contains(collector.Err.Error(), "decode status-get arguments") {
-				t.Errorf("Scrape error = %v, want the decode failure attributed to status-get", collector.Err)
+			if collector.err == nil || !strings.Contains(collector.err.Error(), "decode status-get arguments") {
+				t.Errorf("Scrape error = %v, want the decode failure attributed to status-get", collector.err)
 			}
 			if unhandled.Emits != 1 {
 				t.Errorf("the unhandled count was sent %d times by a failed scrape, want once", unhandled.Emits)
@@ -135,8 +130,8 @@ func TestAnHAListThatDoesNotDecodeKeepsTheDaemonHealth(t *testing.T) {
 	families := promtest.Gather(t, collector)
 
 	// Assert
-	if collector.Err == nil || !strings.Contains(collector.Err.Error(), "decode status-get arguments") {
-		t.Errorf("Scrape error = %v, want the decode failure attributed to status-get", collector.Err)
+	if collector.err == nil || !strings.Contains(collector.err.Error(), "decode status-get arguments") {
+		t.Errorf("Scrape error = %v, want the decode failure attributed to status-get", collector.err)
 	}
 	for _, family := range others {
 		if got := promtest.FamilySize(families, family); got == 0 {
@@ -157,8 +152,8 @@ func TestNothingIsUnhandledOnTheCaptures(t *testing.T) {
 	for _, name := range statusCaptures {
 		t.Run(name, func(t *testing.T) {
 			// Arrange
-			unhandled := &collect.KeyCounter{}
-			collector := statusCollectorNotingTo(unhandled, keatest.Arguments(t, name))
+			unhandled := &collecttest.KeyRecorder{}
+			collector := statusCollectorCountingIn(unhandled, keatest.Arguments(t, name))
 
 			// Act
 			promtest.CollectAll(collector)
@@ -177,11 +172,11 @@ func TestAnHAStateTheExporterDoesNotKnowIsNotedWithTheFields(t *testing.T) {
 	// so one alert on the count covers the whole of status-get.
 
 	// Arrange
-	unhandled := &collect.KeyCounter{}
+	unhandled := &collecttest.KeyRecorder{}
 	arguments := derivedStatus(t, func(arguments map[string]any) {
 		keatest.HAServer(t, arguments, "local")["state"] = "future-state"
 	})
-	collector := statusCollectorNotingTo(unhandled, arguments)
+	collector := statusCollectorCountingIn(unhandled, arguments)
 
 	// Act
 	promtest.CollectAll(collector)
@@ -198,18 +193,18 @@ func TestAMalformedPartnerCountIsNotedWithTheFields(t *testing.T) {
 	// cannot be read.
 
 	// Arrange
-	unhandled := &collect.KeyCounter{}
+	unhandled := &collecttest.KeyRecorder{}
 	arguments := derivedStatus(t, func(arguments map[string]any) {
 		keatest.HAServer(t, arguments, "remote")["unacked-clients"] = "x"
 	})
-	collector := statusCollectorNotingTo(unhandled, arguments)
+	collector := statusCollectorCountingIn(unhandled, arguments)
 
 	// Act
 	promtest.CollectAll(collector)
 
 	// Assert
-	if collector.Err != nil {
-		t.Errorf("scrape error = %v for a malformed partner count, want none", collector.Err)
+	if collector.err != nil {
+		t.Errorf("scrape error = %v for a malformed partner count, want none", collector.err)
 	}
 	if want := []string{"high-availability.ha-servers.remote.unacked-clients"}; !slices.Equal(unhandled.Keys, want) {
 		t.Errorf("noted %q, want %q", unhandled.Keys, want)
@@ -228,8 +223,8 @@ func TestAMalformedHealthFieldCostsOnlyItsMetrics(t *testing.T) {
 	families := promtest.Gather(t, collector)
 
 	// Assert
-	if collector.Err != nil {
-		t.Errorf("Scrape error = %v, want none", collector.Err)
+	if collector.err != nil {
+		t.Errorf("Scrape error = %v, want none", collector.err)
 	}
 	if got := promtest.FamilySize(families, "kea_dhcp4_service_enabled"); got != 0 {
 		t.Errorf("%d service_enabled series, want none", got)

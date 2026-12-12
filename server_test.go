@@ -406,8 +406,7 @@ func TestTheMetricsServerServesOnTheListenerAndLogsToTheGivenLogger(t *testing.T
 	// The exporter serves on the listener it is given, and the server's own
 	// errors (failed accepts, handler panics) and the shutdown messages must
 	// reach the logger that carries --log-level and --log-format; anywhere
-	// else they ignore both. The other collectors it is given are on
-	// /metrics.
+	// else they ignore both. The collectors it is given are on /metrics.
 
 	// Arrange
 	logger, records := logtest.CapturingLogger(slog.LevelError)
@@ -416,7 +415,7 @@ func TestTheMetricsServerServesOnTheListenerAndLogsToTheGivenLogger(t *testing.T
 	collector := keaCollector(kea.NewClient(settings, keatest.StubTransport{Err: keatest.ErrNoKea}), logger, clocktest.Stopped)
 
 	// Act
-	server := newMetricsServer(settings.CommandTimeout(), collector, []prometheus.Collector{runtimeProbe()}, listener, logger)
+	server := newMetricsServer(time.Second, []prometheus.Collector{collector, runtimeProbe()}, listener, logger)
 	served, ok := server.httpServer.(listeningServer)
 	if !ok {
 		t.Fatalf("the server serves %#v, want an http.Server", server.httpServer)
@@ -437,17 +436,16 @@ func TestTheMetricsServerServesOnTheListenerAndLogsToTheGivenLogger(t *testing.T
 	assertServerErrorLogged(t, records)
 }
 
-func TestTheShutdownGraceCoversEveryCommandAtItsTimeout(t *testing.T) {
-	// A shutdown waits for the slowest scrape a round allows, every command
-	// running to its timeout, plus a second to write it out.
+func TestTheMetricsServerWaitsForTheSlowestScrapeItIsGiven(t *testing.T) {
+	// A shutdown waits for the slowest scrape the server is given, plus a
+	// second to write it out.
 
 	// Arrange
-	const commandTimeout = 3 * time.Second
-	collector := keaCollector(nil, logtest.QuietLogger, clocktest.Stopped)
-	want := time.Duration(commandsPerScrape)*commandTimeout + time.Second
+	const slowestScrape = 6 * time.Second
+	want := slowestScrape + time.Second
 
 	// Act
-	server := newMetricsServer(commandTimeout, collector, nil, newFakeListener(), logtest.QuietLogger)
+	server := newMetricsServer(slowestScrape, nil, newFakeListener(), logtest.QuietLogger)
 
 	// Assert
 	if server.grace != want {
@@ -473,7 +471,7 @@ func TestTheRegistryHoldsTheKeaCollectorAndTheExportersOwn(t *testing.T) {
 
 	// Act
 	reg := newRegistry(keaCollector(&collecttest.Kea{}, logtest.QuietLogger, clocktest.Stopped),
-		[]prometheus.Collector{buildInfoGauge(testBuild), runtimeProbe()})
+		buildInfoGauge(testBuild), runtimeProbe())
 
 	// Assert
 	for _, second := range copies {

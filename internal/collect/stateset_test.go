@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -19,7 +20,7 @@ var upDown = newStateSet("test_state", "Test state.", "test.state", []string{"up
 type stateSetCollector struct {
 	set         stateSet
 	current     string
-	notes       *KeyCounter
+	notes       *collecttest.KeyRecorder
 	labelValues []string
 }
 
@@ -38,7 +39,7 @@ func TestTheLabelsOfAStateSetAreOnEverySeries(t *testing.T) {
 
 	// Arrange
 	peered := newStateSet("test_state", "Test state.", "test.state", []string{"up", "down"}, "peer")
-	notes := &KeyCounter{}
+	notes := &collecttest.KeyRecorder{}
 	expected := `test_state{peer="a",state="down"} 0
 test_state{peer="a",state="draining"} 1
 test_state{peer="a",state="up"} 0
@@ -61,7 +62,7 @@ func TestEveryKnownStateHasASeriesAndOnlyTheCurrentOneIsOne(t *testing.T) {
 	// appears, so every known state is present on every scrape.
 
 	// Arrange
-	notes := &KeyCounter{}
+	notes := &collecttest.KeyRecorder{}
 	expected := `test_state{state="down"} 0
 test_state{state="up"} 1
 `
@@ -84,7 +85,7 @@ func TestAnUnknownStateIsOneMoreSeriesAndNoted(t *testing.T) {
 	// neither lost nor mistaken for a known one.
 
 	// Arrange
-	notes := &KeyCounter{}
+	notes := &collecttest.KeyRecorder{}
 	expected := `test_state{state="down"} 0
 test_state{state="draining"} 1
 test_state{state="up"} 0
@@ -107,7 +108,7 @@ func TestAnEmptyStateSendsNothing(t *testing.T) {
 	// would claim the thing is in none of the known states.
 
 	// Arrange
-	notes := &KeyCounter{}
+	notes := &collecttest.KeyRecorder{}
 
 	// Act
 	metrics := promtest.CollectAll(stateSetCollector{set: upDown, current: "", notes: notes})
@@ -126,7 +127,7 @@ func TestAStateSetKeepsTheStatesItWasMadeWith(t *testing.T) {
 	states := []string{"up", "down"}
 	kept := newStateSet("test_state", "Test state.", "test.state", states)
 	states[0] = "changed"
-	notes := &KeyCounter{}
+	notes := &collecttest.KeyRecorder{}
 
 	// Act
 	metrics := promtest.CollectAll(stateSetCollector{set: kept, current: "up", notes: notes})
@@ -147,7 +148,7 @@ func TestAStateSetKeepsTheLabelNamesItWasMadeWith(t *testing.T) {
 	labelNames[0] = "peer"
 	kept := newStateSet("test_state", "Test state.", "test.state", []string{"up", "down"}, labelNames...)
 	_ = append(labelNames, "zone")
-	notes := &KeyCounter{}
+	notes := &collecttest.KeyRecorder{}
 	expected := `test_state{peer="a",state="down"} 0
 test_state{peer="a",state="up"} 1
 `

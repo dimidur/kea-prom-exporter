@@ -231,8 +231,8 @@ have a name ending in `test`: CI refuses a binary that imports one.
   in one of the tables in
   [`internal/collect/statistics_mapping.go`](internal/collect/statistics_mapping.go),
   whose comments list the code it also needs; a `status-get` field in the
-  `status_` files of [`internal/collect`](internal/collect), or its `ha_` files
-  for the HA list.
+  `status_*.go` files of [`internal/collect`](internal/collect), or its
+  `ha*.go` files for the HA list.
   Either way it also needs an entry in `metricContract`, with its type, and a
   row in [docs/reference/metrics.md](docs/reference/metrics.md).
 - **`Collect` can run concurrently.** The Prometheus collector contract allows

@@ -1,8 +1,7 @@
 package collect
 
 // What each statistic of statistic-get-all is exported as: the metric
-// family, its help text, labels, and the type of its value; and the count of
-// statistics that cannot be read.
+// family, its help text, labels, and the type of its value.
 //
 // One reason to change: what the exporter calls a statistic's metric, or
 // how it describes it. Which Kea statistic feeds which metric is
@@ -84,7 +83,3 @@ var (
 		"Times a client's reserved address was held by another client's lease, by the subnet of that lease.",
 		"subnet")
 )
-
-// unhandledStatistics counts the distinct statistics that cannot be read.
-var unhandledStatistics = prometheus.NewDesc(exporterNamespace+"_unhandled_statistics",
-	"Number of distinct Kea statistics seen that this exporter has no mapping for, or whose value is not a number.", nil, nil)

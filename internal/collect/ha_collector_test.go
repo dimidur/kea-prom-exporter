@@ -3,6 +3,7 @@ package collect
 import (
 	"encoding/json"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -15,7 +16,7 @@ import (
 type haCollector struct {
 	arguments json.RawMessage
 	err       error
-	notes     KeyCounter
+	notes     collecttest.KeyRecorder
 }
 
 // haCollectorOf returns an haCollector of arguments, the arguments of a

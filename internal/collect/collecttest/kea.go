@@ -68,6 +68,15 @@ func (k *Kea) Calls() []Call {
 	return slices.Clone(k.calls)
 }
 
+// Commands returns the command of each call received so far, in order.
+func (k *Kea) Commands() []string {
+	var commands []string
+	for _, call := range k.Calls() {
+		commands = append(commands, call.Command)
+	}
+	return commands
+}
+
 // noReply is the error a Kea fails command with when it has no reply for it.
 func noReply(command string) error {
 	return fmt.Errorf("fake kea, %q: no reply configured", command)

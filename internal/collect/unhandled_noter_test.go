@@ -5,12 +5,14 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
+	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
 // Tests for unhandled_noter.go: noting a key to its counter, and logging it
-// the first time.
+// the first time; and noting a nested key under its path.
 
 func TestALoggingNoterLogsEachKeyOnceAtDebug(t *testing.T) {
 	// A key costs one log record for the process lifetime, not one per
@@ -37,7 +39,7 @@ func TestALoggingNoterLogsEachKeyOnceAtDebug(t *testing.T) {
 	if len(kept) != 2 || !allDebug || !slices.Equal(logged, []string{"a", "b"}) {
 		t.Errorf("logged %+v, want one debug record for a, then one for b", kept)
 	}
-	if got := metricValue(t, <-counted); got != 2 {
+	if got := promtest.Value(t, <-counted); got != 2 {
 		t.Errorf("counter holds %v keys, want a and b", got)
 	}
 }
@@ -58,5 +60,22 @@ func TestALoggingNoterDoesNotLogAKeyTheCounterAlreadyHolds(t *testing.T) {
 	// Assert
 	if kept := records.All(); len(kept) != 0 {
 		t.Errorf("logged %+v for a key seen before, want nothing", kept)
+	}
+}
+
+func TestAPathNoterNotesAKeyUnderItsPathWithinItsField(t *testing.T) {
+	// A key of a nested object is noted under its dotted path, so the same
+	// name in two objects stays two keys.
+
+	// Arrange
+	var notes collecttest.KeyRecorder
+	noter := pathNoter{field: "high-availability.ha-servers.remote", unhandled: &notes}
+
+	// Act
+	noter.Note("clock-skew")
+
+	// Assert
+	if want := []string{"high-availability.ha-servers.remote.clock-skew"}; !slices.Equal(notes.Keys, want) {
+		t.Errorf("noted %q, want %q", notes.Keys, want)
 	}
 }

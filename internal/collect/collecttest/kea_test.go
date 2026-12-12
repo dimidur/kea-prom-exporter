@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -106,5 +107,23 @@ func TestKeaRecordsWhatEachCallsContextHeld(t *testing.T) {
 	}
 	if !errors.Is(doneErr, context.Canceled) {
 		t.Errorf("Call with a done context = %v, want it to fail with the context's error", doneErr)
+	}
+}
+
+func TestKeaListsTheCommandOfEachCallInOrder(t *testing.T) {
+	// A test reads which commands were sent, and in what order, repeats and
+	// failed calls included, without the rest of each call's record.
+
+	// Arrange
+	kea := &Kea{Replies: map[string]json.RawMessage{"first": json.RawMessage(`{}`)}}
+
+	// Act
+	for _, command := range []string{"first", "second", "first"} {
+		_, _ = kea.Call(t.Context(), command)
+	}
+
+	// Assert
+	if got, want := kea.Commands(), []string{"first", "second", "first"}; !slices.Equal(got, want) {
+		t.Errorf("Commands = %q, want %q", got, want)
 	}
 }

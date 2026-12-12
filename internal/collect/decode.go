@@ -10,16 +10,16 @@ import (
 	"fmt"
 )
 
-// decode sends command and returns the arguments of its reply decoded as
+// decode sends request and returns the arguments of its reply decoded as
 // Decoded. The error of a failed command is returned as it is.
-func decode[Decoded any](ctx context.Context, command Command) (Decoded, error) {
+func decode[Decoded any](ctx context.Context, request command) (Decoded, error) {
 	var decoded Decoded
-	arguments, err := command.Send(ctx)
+	arguments, err := request.Send(ctx)
 	if err != nil {
 		return decoded, err
 	}
 	if err := json.Unmarshal(arguments, &decoded); err != nil {
-		return decoded, fmt.Errorf("decode %s arguments: %w", command.Name(), err)
+		return decoded, fmt.Errorf("decode %s arguments: %w", request.Name(), err)
 	}
 	return decoded, nil
 }

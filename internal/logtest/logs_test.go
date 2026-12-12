@@ -62,6 +62,8 @@ func TestTheCapturingLoggerFollowsSlogsRulesForAHandler(t *testing.T) {
 	// The records a test reads are what a correct handler would write:
 	// attributes resolved, empty ones dropped, and groups nested as slog
 	// defines, so a test reads what any handler in production would.
+
+	// Arrange
 	var records *Records
 
 	// Act + Assert: slogtest runs each case against a fresh handler and

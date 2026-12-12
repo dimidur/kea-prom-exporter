@@ -375,22 +375,6 @@ func TestBackupServerHasNoPartnerMetrics(t *testing.T) {
 	}
 }
 
-func TestAMissingPartnerHasNoCurrentRecord(t *testing.T) {
-	// Kea omits the remote half on a backup server, and a partner that is not
-	// there has no record to be current.
-
-	// Arrange
-	var partner *partnerServer
-
-	// Act
-	got := partner.recordIsCurrent()
-
-	// Assert
-	if got {
-		t.Error("recordIsCurrent() = true for a missing partner, want false")
-	}
-}
-
 func TestABackupHasNoScopeSeries(t *testing.T) {
 	// A backup owns no scope and, unless an ha-scopes command hands it one,
 	// serves none, so neither half has a scope to report.

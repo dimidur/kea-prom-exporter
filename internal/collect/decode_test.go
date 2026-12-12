@@ -1,4 +1,4 @@
-package collect_test
+package collect
 
 import (
 	"encoding/json"
@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 )
 
@@ -18,14 +17,14 @@ func TestAReplyArrivesDecodedAsTheTypeAsked(t *testing.T) {
 
 	// Arrange
 	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{"status-get": json.RawMessage(`{"pid":7}`)}}
-	command := collect.NewCommand(kea, "status-get")
+	statusGet := command{caller: kea, name: "status-get"}
 
 	// Act
-	got, err := collect.Decode[struct{ PID int }](t.Context(), command)
+	got, err := decode[struct{ PID int }](t.Context(), statusGet)
 
 	// Assert
 	if err != nil || got.PID != 7 {
-		t.Errorf("Decode = %+v, %v, want pid 7", got, err)
+		t.Errorf("decode = %+v, %v, want pid 7", got, err)
 	}
 }
 
@@ -36,10 +35,10 @@ func TestAFailedCommandIsReportedAsItIs(t *testing.T) {
 	// Arrange
 	failure := errors.New(`kea call "status-get": refused`)
 	kea := &collecttest.Kea{Errs: map[string]error{"status-get": failure}}
-	command := collect.NewCommand(kea, "status-get")
+	statusGet := command{caller: kea, name: "status-get"}
 
 	// Act
-	_, err := collect.Decode[struct{}](t.Context(), command)
+	_, err := decode[struct{}](t.Context(), statusGet)
 
 	// Assert
 	if err != failure {
@@ -54,14 +53,14 @@ func TestAReplyThatDoesNotDecodeNamesItsCommand(t *testing.T) {
 
 	// Arrange
 	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{"status-get": json.RawMessage(`{"pid":"seven"}`)}}
-	command := collect.NewCommand(kea, "status-get")
+	statusGet := command{caller: kea, name: "status-get"}
 
 	// Act
-	got, err := collect.Decode[struct{ PID int }](t.Context(), command)
+	got, err := decode[struct{ PID int }](t.Context(), statusGet)
 
 	// Assert
 	var typeErr *json.UnmarshalTypeError
 	if err == nil || !strings.Contains(err.Error(), "decode status-get arguments") || !errors.As(err, &typeErr) {
-		t.Errorf("Decode = %+v, %v, want an error naming status-get that wraps the decode error", got, err)
+		t.Errorf("decode = %+v, %v, want an error naming status-get that wraps the decode error", got, err)
 	}
 }

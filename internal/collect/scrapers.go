@@ -15,7 +15,7 @@ type Scrapers []Scraper
 // read in a counter of its own.
 func NewScrapers(now func() time.Time) Scrapers {
 	return Scrapers{
-		newStatisticsScraper(newUnhandledStatistics()),
-		newStatusScraper(newUnhandledStatusFields(), now),
+		newStatisticsScraper(unhandledStatistics.newCounter()),
+		newStatusScraper(unhandledStatusFields.newCounter(), now),
 	}
 }

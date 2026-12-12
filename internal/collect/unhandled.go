@@ -1,7 +1,7 @@
 package collect
 
-// What Kea reports that the exporter cannot read: the keys seen, each once,
-// and the gauge that counts them, so drift after a Kea upgrade is alertable
+// What the replies hold that the exporter cannot read: the keys seen, each
+// once, and the gauge that counts them, so drift in the replies is alertable
 // without restarting at a higher log level.
 //
 // One reason to change: how the exporter counts what it cannot read
@@ -15,7 +15,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// unhandledKeys is one kind of key Kea reports that the exporter cannot
+// unhandledKeys is one kind of key the replies hold that the exporter cannot
 // read: the keys seen, and the gauge that counts them.
 type unhandledKeys struct {
 	gauge *prometheus.Desc

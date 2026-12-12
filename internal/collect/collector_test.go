@@ -1,4 +1,4 @@
-package collect_test
+package collect
 
 import (
 	"context"
@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
-	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
@@ -33,8 +32,8 @@ type sendOnlyScraper struct {
 	families []*prometheus.Desc
 }
 
-// Command returns name.
-func (s sendOnlyScraper) Command() string { return s.name }
+// CommandName returns name.
+func (s sendOnlyScraper) CommandName() string { return s.name }
 
 // Describe sends families.
 func (s sendOnlyScraper) Describe(out chan<- *prometheus.Desc) {
@@ -44,9 +43,9 @@ func (s sendOnlyScraper) Describe(out chan<- *prometheus.Desc) {
 }
 
 // Scrape logs the command to log, sends it and returns its error.
-func (s sendOnlyScraper) Scrape(ctx context.Context, command collect.Command, _ chan<- prometheus.Metric, log *slog.Logger) error {
+func (s sendOnlyScraper) Scrape(ctx context.Context, request command, _ chan<- prometheus.Metric, log *slog.Logger) error {
 	log.Debug("scraped", "command", s.name)
-	_, err := command.Send(ctx)
+	_, err := request.Send(ctx)
 	return err
 }
 
@@ -57,7 +56,7 @@ func TestDescribeSendsTheRoundsOwnFamiliesThenEachScrapers(t *testing.T) {
 	// Arrange
 	family := prometheus.NewDesc("scraper_family", "A scraper's family.", nil, nil)
 	scraper := sendOnlyScraper{name: "first", families: []*prometheus.Desc{family}}
-	collector := collect.NewCollector(nil, collect.Scrapers{scraper}, logtest.QuietLogger, clocktest.Stopped)
+	collector := NewCollector(nil, Scrapers{scraper}, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	described := promtest.DescribedNames(t, collector)
@@ -77,17 +76,14 @@ func TestCollectSendsTheCommandOfEachScraperOnceInOrder(t *testing.T) {
 
 	// Arrange
 	kea := &collecttest.Kea{}
-	scrapers := collect.Scrapers{sendOnlyScraper{name: "first"}, sendOnlyScraper{name: "second"}}
-	collector := collect.NewCollector(kea, scrapers, logtest.QuietLogger, clocktest.Stopped)
+	scrapers := Scrapers{sendOnlyScraper{name: "first"}, sendOnlyScraper{name: "second"}}
+	collector := NewCollector(kea, scrapers, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	promtest.CollectAll(collector)
 
 	// Assert
-	var sent []string
-	for _, call := range kea.Calls() {
-		sent = append(sent, call.Command)
-	}
+	sent := kea.Commands()
 	if want := []string{"first", "second"}; !slices.Equal(sent, want) {
 		t.Errorf("Collect sent %v, want %v", sent, want)
 	}
@@ -100,8 +96,8 @@ func TestEveryScraperLogsToTheCollectorsLogger(t *testing.T) {
 
 	// Arrange
 	logger, records := logtest.CapturingLogger(slog.LevelDebug)
-	scrapers := collect.Scrapers{sendOnlyScraper{name: "first"}, sendOnlyScraper{name: "second"}}
-	collector := collect.NewCollector(&collecttest.Kea{}, scrapers, logger, clocktest.Stopped)
+	scrapers := Scrapers{sendOnlyScraper{name: "first"}, sendOnlyScraper{name: "second"}}
+	collector := NewCollector(&collecttest.Kea{}, scrapers, logger, clocktest.Stopped)
 
 	// Act
 	promtest.CollectAll(collector)
@@ -120,8 +116,8 @@ func TestCollectLeavesEachCommandItsOwnDeadline(t *testing.T) {
 
 	// Arrange
 	kea := &collecttest.Kea{}
-	scrapers := collect.Scrapers{sendOnlyScraper{name: "first"}, sendOnlyScraper{name: "second"}}
-	collector := collect.NewCollector(kea, scrapers, logtest.QuietLogger, clocktest.Stopped)
+	scrapers := Scrapers{sendOnlyScraper{name: "first"}, sendOnlyScraper{name: "second"}}
+	collector := NewCollector(kea, scrapers, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	promtest.CollectAll(collector)
@@ -148,11 +144,11 @@ func TestMaxScrapeDurationIsEveryScrapersCommandAtItsTimeout(t *testing.T) {
 	for _, count := range []int{1, 3} {
 		t.Run(fmt.Sprintf("%d scrapers", count), func(t *testing.T) {
 			// Arrange
-			scrapers := make(collect.Scrapers, count)
+			scrapers := make(Scrapers, count)
 			for i := range scrapers {
 				scrapers[i] = sendOnlyScraper{name: "command"}
 			}
-			collector := collect.NewCollector(nil, scrapers, logtest.QuietLogger, clocktest.Stopped)
+			collector := NewCollector(nil, scrapers, logtest.QuietLogger, clocktest.Stopped)
 
 			// Act
 			got := collector.MaxScrapeDuration(time.Second)
@@ -172,7 +168,7 @@ func TestScrapeErrorCountSurvivesASuccess(t *testing.T) {
 
 	// Arrange: a command that fails three scrapes, then is answered.
 	kea := &collecttest.Kea{}
-	collector := collect.NewCollector(kea, collect.Scrapers{sendOnlyScraper{name: "first"}},
+	collector := NewCollector(kea, Scrapers{sendOnlyScraper{name: "first"}},
 		logtest.QuietLogger, clocktest.Stopped)
 	for range 3 {
 		promtest.CollectAll(collector)
@@ -216,12 +212,12 @@ func TestPartialFailureIsVisible(t *testing.T) {
 			}
 			failing := sendOnlyScraper{name: testCase.failing}
 			working := sendOnlyScraper{name: testCase.working}
-			scrapers := collect.Scrapers{working, failing}
+			scrapers := Scrapers{working, failing}
 			if testCase.failingIsFirst {
-				scrapers = collect.Scrapers{failing, working}
+				scrapers = Scrapers{failing, working}
 			}
 			logger, records := logtest.CapturingLogger(slog.LevelInfo)
-			collector := collect.NewCollector(kea, scrapers, logger, clocktest.Stopped)
+			collector := NewCollector(kea, scrapers, logger, clocktest.Stopped)
 
 			// Act
 			families := promtest.Gather(t, collector)
@@ -254,7 +250,7 @@ func TestEveryCommandSucceedingIsKeaUp(t *testing.T) {
 
 	// Arrange
 	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{"first": json.RawMessage(`{}`)}}
-	collector := collect.NewCollector(kea, collect.Scrapers{sendOnlyScraper{name: "first"}},
+	collector := NewCollector(kea, Scrapers{sendOnlyScraper{name: "first"}},
 		logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
@@ -284,8 +280,8 @@ func TestScrapeDurationSpansEveryCommand(t *testing.T) {
 			// only then.
 			clock := &clocktest.Clock{}
 			kea := &collecttest.Kea{Replies: testCase.replies, OnCall: func(string) { clock.Advance(time.Second) }}
-			scrapers := collect.Scrapers{sendOnlyScraper{name: "first"}, sendOnlyScraper{name: "second"}}
-			collector := collect.NewCollector(kea, scrapers, logtest.QuietLogger, clock.Now)
+			scrapers := Scrapers{sendOnlyScraper{name: "first"}, sendOnlyScraper{name: "second"}}
+			collector := NewCollector(kea, scrapers, logtest.QuietLogger, clock.Now)
 
 			// Act
 			got := promtest.SumGathered(t, collector, "kea_scrape_duration_seconds")
@@ -304,7 +300,7 @@ func TestConcurrentScrapesCountEveryFailure(t *testing.T) {
 	// what `go test -race` flags here, and a lost one shows in the count.
 
 	// Arrange
-	collector := collect.NewCollector(&collecttest.Kea{}, collect.Scrapers{sendOnlyScraper{name: "first"}},
+	collector := NewCollector(&collecttest.Kea{}, Scrapers{sendOnlyScraper{name: "first"}},
 		logtest.QuietLogger, clocktest.Stopped)
 	const scrapes = 8
 

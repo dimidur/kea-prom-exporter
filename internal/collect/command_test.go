@@ -1,11 +1,10 @@
-package collect_test
+package collect
 
 import (
 	"encoding/json"
 	"slices"
 	"testing"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 )
 
@@ -17,20 +16,16 @@ func TestACommandIsSentThroughItsCallerUnderItsName(t *testing.T) {
 
 	// Arrange
 	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{"status-get": json.RawMessage(`{"pid":7}`)}}
-	command := collect.NewCommand(kea, "status-get")
+	statusGet := command{caller: kea, name: "status-get"}
 
 	// Act
-	arguments, err := command.Send(t.Context())
+	arguments, err := statusGet.Send(t.Context())
 
 	// Assert
-	if command.Name() != "status-get" {
-		t.Errorf("Name = %q, want status-get", command.Name())
+	if statusGet.Name() != "status-get" {
+		t.Errorf("Name = %q, want status-get", statusGet.Name())
 	}
-	var sent []string
-	for _, call := range kea.Calls() {
-		sent = append(sent, call.Command)
-	}
-	if !slices.Equal(sent, []string{"status-get"}) || err != nil || string(arguments) != `{"pid":7}` {
+	if sent := kea.Commands(); !slices.Equal(sent, []string{"status-get"}) || err != nil || string(arguments) != `{"pid":7}` {
 		t.Errorf("sent %q and got %s, %v; want status-get sent once and Kea's reply", sent, arguments, err)
 	}
 }

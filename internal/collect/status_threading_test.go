@@ -1,11 +1,11 @@
-package collect_test
+package collect
 
 import (
 	"maps"
 	"slices"
 	"testing"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect"
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 )
@@ -64,8 +64,8 @@ func TestMultiThreadingOffLeavesOutItsFields(t *testing.T) {
 	// no threads.
 
 	// Arrange
-	unhandled := &collect.KeyCounter{}
-	collector := statusCollectorNotingTo(unhandled, derivedStatus(t, func(arguments map[string]any) {
+	unhandled := &collecttest.KeyRecorder{}
+	collector := statusCollectorCountingIn(unhandled, derivedStatus(t, func(arguments map[string]any) {
 		arguments["multi-threading-enabled"] = false
 		delete(arguments, "thread-pool-size")
 		delete(arguments, "packet-queue-size")
@@ -96,8 +96,8 @@ func TestANullQueueAverageLeavesOutOnlyItsWindow(t *testing.T) {
 	// is noted.
 
 	// Arrange
-	unhandled := &collect.KeyCounter{}
-	collector := statusCollectorNotingTo(unhandled, derivedStatus(t, func(arguments map[string]any) {
+	unhandled := &collecttest.KeyRecorder{}
+	collector := statusCollectorCountingIn(unhandled, derivedStatus(t, func(arguments map[string]any) {
 		arguments["packet-queue-statistics"] = []any{1.5, nil, 3.5}
 	}))
 
@@ -130,8 +130,8 @@ func TestAQueueStatisticOfTheWrongShapeIsNoted(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			unhandled := &collect.KeyCounter{}
-			collector := statusCollectorNotingTo(unhandled, derivedStatus(t, func(arguments map[string]any) {
+			unhandled := &collecttest.KeyRecorder{}
+			collector := statusCollectorCountingIn(unhandled, derivedStatus(t, func(arguments map[string]any) {
 				arguments["packet-queue-statistics"] = testCase.value
 			}))
 
@@ -166,8 +166,8 @@ func TestAThreadingFieldOfTheWrongTypeCostsOnlyItself(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.key, func(t *testing.T) {
 			// Arrange
-			unhandled := &collect.KeyCounter{}
-			collector := statusCollectorNotingTo(unhandled, derivedStatus(t, func(arguments map[string]any) { arguments[testCase.key] = "x" }))
+			unhandled := &collecttest.KeyRecorder{}
+			collector := statusCollectorCountingIn(unhandled, derivedStatus(t, func(arguments map[string]any) { arguments[testCase.key] = "x" }))
 
 			// Act
 			families := promtest.Gather(t, collector)

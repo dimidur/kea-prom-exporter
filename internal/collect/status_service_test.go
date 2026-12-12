@@ -1,11 +1,11 @@
-package collect_test
+package collect
 
 import (
 	"maps"
 	"slices"
 	"testing"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect"
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 )
@@ -83,8 +83,8 @@ func TestAMalformedPartOfTheServiceStateCostsOnlyItsSeries(t *testing.T) {
 	// names the key itself rather than all of dhcp-state.
 
 	// Arrange
-	unhandled := &collect.KeyCounter{}
-	collector := statusCollectorNotingTo(unhandled, derivedStatus(t, func(arguments map[string]any) {
+	unhandled := &collecttest.KeyRecorder{}
+	collector := statusCollectorCountingIn(unhandled, derivedStatus(t, func(arguments map[string]any) {
 		statusObjectAt(t, arguments, "dhcp-state")["disabled-by-user"] = "no"
 	}))
 
@@ -120,8 +120,8 @@ func TestAServiceStateKeaDoesNotReportOrCannotBeReadExportsNothing(t *testing.T)
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			unhandled := &collect.KeyCounter{}
-			collector := statusCollectorNotingTo(unhandled, derivedStatus(t, testCase.edit))
+			unhandled := &collecttest.KeyRecorder{}
+			collector := statusCollectorCountingIn(unhandled, derivedStatus(t, testCase.edit))
 
 			// Act
 			families := promtest.Gather(t, collector)

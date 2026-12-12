@@ -5,9 +5,9 @@ import (
 	"maps"
 	"testing"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/prometheus/client_golang/prometheus"
-	dto "github.com/prometheus/client_model/go"
 )
 
 // Tests for status_number.go: sending a field that holds one number as a
@@ -32,7 +32,7 @@ func TestANumberIsSentWithTheLabelValuesItIsGiven(t *testing.T) {
 			// Arrange
 			fields := map[string]json.RawMessage{testCase.source.name: json.RawMessage(`4`)}
 			out := make(chan prometheus.Metric, 1)
-			var notes KeyCounter
+			var notes collecttest.KeyRecorder
 
 			// Act
 			emitNumber(out, fields, testCase.source, &notes, testCase.labelValues...)
@@ -42,14 +42,10 @@ func TestANumberIsSentWithTheLabelValuesItIsGiven(t *testing.T) {
 				t.Fatalf("sent %d metrics, want 1", len(out))
 			}
 			metric := <-out
-			var written dto.Metric
-			if err := metric.Write(&written); err != nil {
-				t.Fatalf("write %v: %v", metric.Desc(), err)
+			if value := promtest.Value(t, metric); metric.Desc() != testCase.source.family || value != 4 {
+				t.Errorf("sent %v at %v, want %v at 4", metric.Desc(), value, testCase.source.family)
 			}
-			if metric.Desc() != testCase.source.family || promtest.SampleValue(&written) != 4 {
-				t.Errorf("sent %v at %v, want %v at 4", metric.Desc(), promtest.SampleValue(&written), testCase.source.family)
-			}
-			if got := promtest.Labels(&written); !maps.Equal(got, testCase.wantLabels) {
+			if got := promtest.Labels(promtest.Written(t, metric)); !maps.Equal(got, testCase.wantLabels) {
 				t.Errorf("labels = %v, want %v", got, testCase.wantLabels)
 			}
 			if len(notes.Keys) != 0 {

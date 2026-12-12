@@ -114,8 +114,8 @@ func runExporter(opts *options, proc process, scrapers collect.Scrapers, logger 
 	}
 	logger.Info("listening", "addr", listener.Addr().String())
 	collector := collect.NewCollector(kea.NewClient(settings, proc.keaTransport), scrapers, logger, proc.now)
-	exporterCollectors := append([]prometheus.Collector{buildInfoGauge(build)}, proc.runtimeCollectors...)
-	server := newMetricsServer(settings.CommandTimeout(), collector, exporterCollectors, listener, logger)
+	collectors := append([]prometheus.Collector{collector, buildInfoGauge(build)}, proc.runtimeCollectors...)
+	server := newMetricsServer(collector.MaxScrapeDuration(settings.CommandTimeout()), collectors, listener, logger)
 
 	if err := server.serveUntilSignal(ctx, stop); err != nil {
 		logger.Error("http server failed", "err", err)

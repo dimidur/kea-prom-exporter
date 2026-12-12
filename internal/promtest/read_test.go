@@ -11,7 +11,8 @@ import (
 	dto "github.com/prometheus/client_model/go"
 )
 
-// Tests for read.go: reading the metrics a scrape left.
+// Tests for read.go: reading the metrics a scrape left, and one collected
+// metric.
 
 // fixedCollector sends the metrics it holds, described by families.
 type fixedCollector struct {
@@ -120,6 +121,27 @@ func TestLabelsAreThoseOfTheSeries(t *testing.T) {
 	}
 }
 
+func TestAMetricReadsAsARegistryWouldWriteIt(t *testing.T) {
+	// A test that holds one collected metric, not a scrape, reads its value
+	// and labels as they would be exported.
+
+	// Arrange
+	desc := prometheus.NewDesc("test_total", "Test series.", []string{"type"}, nil)
+	metric := prometheus.MustNewConstMetric(desc, prometheus.CounterValue, 3, "a")
+
+	// Act
+	written := Written(t, metric)
+	value := Value(t, metric)
+
+	// Assert
+	if got := Labels(written); !maps.Equal(got, map[string]string{"type": "a"}) {
+		t.Errorf("Labels(Written) = %v, want type a", got)
+	}
+	if value != 3 {
+		t.Errorf("Value = %v, want 3", value)
+	}
+}
+
 func TestSeriesAreTheNamedFamiliesWithoutHelpOrType(t *testing.T) {
 	// A test compares the series a scrape sent, as text, without restating
 	// each family's help and type; a family the scrape did not send gives no
@@ -160,8 +182,9 @@ func TestFamilyMetricsStopsWhenTheReaderDoes(t *testing.T) {
 }
 
 func TestReadersFailTheTestOnWhatTheyCannotRead(t *testing.T) {
-	// A source a registry refuses, a scrape that fails, or a family the text
-	// format cannot write is a failed test, not an empty result.
+	// A source a registry refuses, a scrape that fails, a metric that cannot
+	// be written, or a family the text format cannot write is a failed test,
+	// not an empty result.
 	desc := prometheus.NewDesc("test_total", "Test series.", nil, nil)
 	invalid := prometheus.NewInvalidMetric(desc, errors.New("broken"))
 	unwritableName := "broken_total"
@@ -172,6 +195,7 @@ func TestReadersFailTheTestOnWhatTheyCannotRead(t *testing.T) {
 		"a failing scrape": func(tb testing.TB) {
 			Gather(tb, fixedCollector{families: []*prometheus.Desc{desc}, metrics: []prometheus.Metric{invalid}})
 		},
+		"a metric that cannot be written": func(tb testing.TB) { Value(tb, invalid) },
 		"a family the text format cannot write": func(tb testing.TB) {
 			Series(tb, []*dto.MetricFamily{unwritable}, unwritableName)
 		},

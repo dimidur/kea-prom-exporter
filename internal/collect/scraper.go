@@ -21,12 +21,12 @@ import (
 // keeping registered gauges, so a label value Kea adds between releases
 // needs no state to drift out of.
 type Scraper interface {
-	// Command is the control command the scraper sends.
-	Command() string
+	// CommandName is the control command the scraper sends.
+	CommandName() string
 	// Describe sends every metric family the scraper exports.
 	Describe(out chan<- *prometheus.Desc)
-	// Scrape sends command and the metrics its reply yields, logging to
+	// Scrape sends request and the metrics its reply yields, logging to
 	// log. It returns the error if the command failed or its reply could
 	// not be read.
-	Scrape(ctx context.Context, command Command, out chan<- prometheus.Metric, log *slog.Logger) error
+	Scrape(ctx context.Context, request command, out chan<- prometheus.Metric, log *slog.Logger) error
 }

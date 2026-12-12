@@ -6,10 +6,12 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 )
 
-// Tests for ha_payload.go: the shape of the HA list, and how it is decoded.
+// Tests for ha_payload.go: the shape of the HA list, how it is decoded, and
+// the accessors over it.
 
 func TestThePartnersUntypedFieldsAreKeptAsRawFieldsByName(t *testing.T) {
 	// The fields a typed field does not take, the counts and the skew among
@@ -53,8 +55,24 @@ func TestThePartnersUntypedFieldsAreKeptAsRawFieldsByName(t *testing.T) {
 		partner.Role != "primary" || partner.ServerName != "kea-primary" {
 		t.Errorf("typed fields = %+v, want the capture's", *partner)
 	}
-	var notes KeyCounter
+	var notes collecttest.KeyRecorder
 	if scopes, read := partner.lastScopes(&notes); !read || !slices.Equal(scopes, []string{"kea-primary"}) {
 		t.Errorf("last scopes = %q, read %v, want kea-primary", scopes, read)
+	}
+}
+
+func TestAMissingPartnerHasNoCurrentRecord(t *testing.T) {
+	// Kea omits the remote half on a backup server, and a partner that is not
+	// there has no record to be current.
+
+	// Arrange
+	var partner *partnerServer
+
+	// Act
+	got := partner.recordIsCurrent()
+
+	// Assert
+	if got {
+		t.Error("recordIsCurrent() = true for a missing partner, want false")
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"runtime/debug"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -31,14 +32,10 @@ func (id buildID) versionLine() string {
 	return fmt.Sprintf("kea-prom-exporter %s (revision %s, %s)", id.version, id.revision, id.goVersion)
 }
 
-// exporterNamespace prefixes the metric families that describe the exporter
-// rather than Kea.
-const exporterNamespace = "kea_exporter"
-
 // buildInfoGauge is kea_exporter_build_info for id.
 func buildInfoGauge(id buildID) prometheus.Collector {
 	return prometheus.NewGaugeFunc(prometheus.GaugeOpts{
-		Name: exporterNamespace + "_build_info",
+		Name: collect.ExporterNamespace + "_build_info",
 		Help: "Build identity of the running exporter (info-metric; value always 1).",
 		ConstLabels: prometheus.Labels{
 			"version":   id.version,

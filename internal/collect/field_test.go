@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 )
 
 // Tests for field.go: reading one field of Kea's reply that may be missing or
@@ -29,14 +31,14 @@ func TestAFieldIsReadOnlyWhenPresentAndOnlyMalformedIsNoted(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			var notes KeyCounter
+			var notes collecttest.KeyRecorder
 
 			// Act
 			value, read := readField[float64](testCase.raw, "uptime", &notes)
 
 			// Assert
 			if value != testCase.wantValue || read != testCase.wantRead {
-				t.Errorf("Read = %v, %v, want %v, %v", value, read, testCase.wantValue, testCase.wantRead)
+				t.Errorf("readField = %v, %v, want %v, %v", value, read, testCase.wantValue, testCase.wantRead)
 			}
 			if !slices.Equal(notes.Keys, testCase.wantNoted) {
 				t.Errorf("noted %q, want %q", notes.Keys, testCase.wantNoted)
