@@ -6,8 +6,9 @@ source "${BATS_TEST_DIRNAME:?}/helpers.bash"
 
 script="${BATS_TEST_DIRNAME:?}/../tag-image.sh"
 
-# One release, the tags pushed so far, and the registry call it makes.
-tag_case() {
+# Checks that release $1, among the tags pushed so far, $2, makes the
+# registry call $3.
+assert_tagged() {
 	echo "# tag-image $1 among [$2]"
 	# Arrange
 	fresh
@@ -25,12 +26,12 @@ tag_case() {
 @test "tag-image: moves latest and the minor line's tag as far as classify allows" {
 	# They move to the version just pushed only as far as classify allows,
 	# and are copied from that version's manifest rather than rebuilt.
-	tag_case v0.4.0 "v0.3.1" \
+	assert_tagged v0.4.0 "v0.3.1" \
 		"buildx imagetools create -t registry/image:latest -t registry/image:0.4 registry/image:0.4.0"
-	tag_case v0.3.2 "v0.4.0 v0.3.1" \
+	assert_tagged v0.3.2 "v0.4.0 v0.3.1" \
 		"buildx imagetools create -t registry/image:0.3 registry/image:0.3.2"
-	tag_case v0.3.1 "v0.3.2 v0.4.0" ""
-	tag_case v1.0.0-rc1 "v0.9.0" ""
+	assert_tagged v0.3.1 "v0.3.2 v0.4.0" ""
+	assert_tagged v1.0.0-rc1 "v0.9.0" ""
 }
 
 @test "tag-image: says so when it moves nothing" {
@@ -76,8 +77,8 @@ tag_case() {
 	assert_failure 3
 }
 
-# One malformed call.
-tag_usage_case() {
+# Checks that a call with these malformed arguments is a usage error.
+assert_tag_usage_error() {
 	echo "# tag-image [$*]"
 	# Arrange
 	fresh
@@ -94,7 +95,7 @@ tag_usage_case() {
 @test "tag-image: usage errors" {
 	# The version tag is the tag without its v, so a tag without one would
 	# name an image that was never pushed.
-	tag_usage_case registry/image
-	tag_usage_case registry/image 0.4.0
-	tag_usage_case registry/image v0.4.0 extra
+	assert_tag_usage_error registry/image
+	assert_tag_usage_error registry/image 0.4.0
+	assert_tag_usage_error registry/image v0.4.0 extra
 }

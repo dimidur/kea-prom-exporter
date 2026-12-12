@@ -1,8 +1,9 @@
 # Querying the metrics
 
-How to read the exporter's metrics in PromQL without double-counting, and how
-to keep to configured subnets. What each metric is, is in the
-[metric reference](../reference/metrics.md).
+How to read the exporter's metrics in PromQL: counting without
+double-counting, keeping to configured subnets, and alerting on whether a
+server is serving, its HA state and when it restarted. What each metric is, is
+in the [metric reference](../reference/metrics.md).
 
 ## Counting events without double-counting them
 
@@ -31,17 +32,10 @@ sum by (cause) (rate(kea_dhcp4_allocation_failures_by_cause_total[5m]))
 Despite what Kea's ARM says, that statistic is not the total: it is a peer of
 `no-pools`, counting failures after at least one allocation attempt.
 
-Several statistics are deliberately **not** exported (why is in
-[the metrics explanation](../explanation/metrics.md)):
-
-- the `pkt4-received` / `pkt4-sent` grand totals;
-- the server-wide `assigned-addresses` and `declined-addresses`;
-- the per-pool statistics;
-- `v4-allocation-fail-classes`;
-- the per-subnet `subnet[N].v4-allocation-fail*` keys: the allocation-failure
-  metrics are server-wide;
-- the server-wide `v4-lease-reuses` and `v4-reservation-conflicts`, the sums
-  of their per-subnet keys.
+Some Kea statistics are deliberately **not** exported: which ones, and why,
+is in the metrics explanation, under
+[allocation failures](../explanation/metrics.md#allocation-failures-are-two-metrics)
+and [totals](../explanation/metrics.md#totals-of-other-series-are-not-exported).
 
 **Dropped packets.** The reasons sum to the total:
 
@@ -86,3 +80,99 @@ subnets:
 ```promql
 kea_dhcp4_lease_reuses_total and on (instance, subnet) kea_dhcp4_addresses_capacity
 ```
+
+## Whether a server is serving
+
+A state such as the sockets' is one series per state, 1 for the current one
+([why](../explanation/metrics.md#changing-states-are-statesets)), so compare
+the state you want with 1 rather than matching on a label alone:
+
+```promql
+# The sockets are not ready: the server cannot answer on every interface.
+kea_dhcp4_sockets_state{state="ready"} != 1
+
+# The DHCP service is disabled, and the reasons holding it off.
+kea_dhcp4_service_enabled == 0
+kea_dhcp4_service_disabled_by == 1
+```
+
+A server whose service is off during an HA sync is working as intended, so
+alert on how long it stays off rather than on its being off:
+
+```promql
+max_over_time(kea_dhcp4_service_enabled[10m]) == 0
+```
+
+An HA peer's state reads the same way, and its role is joined in from the
+relationship's info metric:
+
+```promql
+# This peer has taken over from its partner.
+kea_dhcp4_ha_local_state{state="partner-down"} == 1
+
+# The same, with this peer's role.
+(kea_dhcp4_ha_local_state{state="partner-down"} == 1)
+  * on (job, instance, relationship, peer) group_left (role)
+    kea_dhcp4_ha_relationship_info
+
+# The partner, as this peer last recorded it, is unavailable.
+kea_dhcp4_ha_partner_state{state="unavailable"} == 1
+```
+
+Each scope of a relationship should be served by exactly one peer. With both
+peers' exporters scraped, each peer's own series, `server="local"`, count who
+serves each scope:
+
+```promql
+# A scope served by both peers: a split brain.
+sum by (relationship, scope) (kea_dhcp4_ha_scope_served{server="local"}) > 1
+
+# A scope served by no peer.
+sum by (relationship, scope) (kea_dhcp4_ha_scope_served{server="local"}) == 0
+```
+
+The two exporters are scraped at different moments, so while a scope moves
+from one peer to the other, at a failover or on its way back, one scrape can
+catch the old server still serving it and the other the new one already
+serving it. Give the first alert a `for:` of at least two scrape intervals,
+so that a handover does not read as a split brain.
+
+A scope also goes unserved in normal operation: while a pair starts and
+syncs its leases, and after a peer fails, until the survivor takes the scope
+over. At Kea's defaults a takeover needs more than a minute without a
+heartbeat and, for any peer but a hot-standby primary, also more than 10
+clients left unanswered; a sync lasts as long as the lease database needs, as
+for the service alert above. Give the second alert a `for:` longer than both,
+such as the `10m` used there, so that it fires when a takeover or a sync does
+not finish.
+
+Kea logs a warning once the partners' clocks drift more than 30 seconds
+apart and terminates HA at more than 60. Alert at half the warning threshold,
+before Kea logs anything, on the skew's size whichever clock is ahead:
+
+```promql
+abs(kea_dhcp4_ha_partner_clock_skew_seconds) > 15
+```
+
+The skew is absent while the partner is unavailable
+([why](../explanation/metrics.md#partner-metrics-before-kea-has-a-partner-state)),
+so this alert stays silent during a failover, by design.
+
+These series come from `status-get`, so a scrape that cannot read it leaves
+them absent and each query above silent; when only the HA list cannot be read,
+only the HA series are absent. Alert on `kea_up == 0` beside them.
+
+## When a server restarted
+
+The start and load times are timestamps, so ask how long ago they were:
+
+```promql
+# Restarted in the last five minutes.
+time() - kea_dhcp4_start_time_seconds < 300
+
+# Loaded a new configuration in the last five minutes.
+time() - kea_dhcp4_config_load_time_seconds < 300
+```
+
+Do not count `changes()` of them
+([why](../explanation/metrics.md#times-are-timestamps)).

@@ -27,8 +27,8 @@ latest_release() {
 	echo "{\"tag_name\":\"$1\"}" >"${FAKE}/${latest}"
 }
 
-# Sets blob to the blob of the badge the fake curl draws for these values.
-drawn_blob() {
+# Sets blob to the blob of the badge the fake curl serves for these values.
+served_blob() {
 	blob="$(printf '<svg xmlns="http://www.w3.org/2000/svg"><title>%s</title></svg>\n' "$*" |
 		git hash-object --stdin)"
 }
@@ -76,8 +76,8 @@ notice="::notice::main moved on; the run for its newest commit publishes the cov
 	assert_logged curl-limits "--retry 3 --max-time 30 --max-filesize 16384"
 }
 
-# One band: a percentage and the colour it is drawn in.
-colour_case() {
+# Checks that a coverage of $1 % is drawn in colour $2.
+assert_badge_colour() {
 	echo "# colour of $1"
 	# Arrange
 	fresh
@@ -95,17 +95,18 @@ colour_case() {
 @test "badge coverage: colour bands" {
 	# At and either side of each threshold, since an off-by-one there shows
 	# a passing figure in the wrong colour.
-	colour_case 100 brightgreen
-	colour_case 99.74 brightgreen
-	colour_case 90 brightgreen
-	colour_case 89.99 yellow
-	colour_case 75 yellow
-	colour_case 74.9 red
-	colour_case 0 red
+	assert_badge_colour 100 brightgreen
+	assert_badge_colour 99.74 brightgreen
+	assert_badge_colour 90 brightgreen
+	assert_badge_colour 89.99 yellow
+	assert_badge_colour 75 yellow
+	assert_badge_colour 74.9 red
+	assert_badge_colour 0 red
 }
 
-# One run of commits on main that start no workflow of their own.
-skipped_case() {
+# Checks that the badge is published when main is ahead only by the commits
+# whose messages are given, none of which starts a workflow.
+assert_published_past_skipped_commits() {
 	echo "# main ahead by [$*]"
 	# Arrange
 	fresh
@@ -121,16 +122,17 @@ skipped_case() {
 }
 
 @test "badge coverage: commits that start no run of their own are not newer" {
-	# Raising the floors is itself a commit on main, made after the figure
+	# Updating the floors is itself a commit on main, made after the figure
 	# was measured, with a skip marker so it starts no run; counting it, or
 	# any commit GitHub starts no workflow for, would leave no run to publish.
-	skipped_case "ci: raise the coverage floors [skip ci]"
-	skipped_case "docs: typo [ci skip]" "chore: x [no ci]"
-	skipped_case "[skip actions] y" "z [actions skip]"
+	assert_published_past_skipped_commits "ci: update the coverage floors [skip ci]"
+	assert_published_past_skipped_commits "docs: typo [ci skip]" "chore: x [no ci]"
+	assert_published_past_skipped_commits "[skip actions] y" "z [actions skip]"
 }
 
-# One way main can have moved on: the messages of the commits it is ahead by.
-stale_case() {
+# Checks that nothing is published when main is ahead by the commits whose
+# messages are given.
+assert_not_published_once_main_moved() {
 	echo "# main ahead by [$*]"
 	# Arrange
 	fresh
@@ -151,10 +153,10 @@ stale_case() {
 	# Of two merges finishing out of order, the older must not replace the
 	# newer one's figure, and must not fail the run either. Only GitHub's own
 	# bracketed markers skip a run.
-	stale_case "fix: a merge"
-	stale_case "ci: raise the coverage floors [skip ci]" "fix: a merge"
-	stale_case "mentions skip ci without brackets"
-	stale_case "[skip-ci] is not a marker"
+	assert_not_published_once_main_moved "fix: a merge"
+	assert_not_published_once_main_moved "ci: update the coverage floors [skip ci]" "fix: a merge"
+	assert_not_published_once_main_moved "mentions skip ci without brackets"
+	assert_not_published_once_main_moved "[skip-ci] is not a marker"
 }
 
 @test "badge coverage: a merge landing during the retry stops it" {
@@ -194,8 +196,9 @@ stale_case() {
 }
 
 @test "badge version: commits the Latest release" {
-	# The version badge shows GitHub's Latest release, whichever run draws
-	# it, so a late re-run of an older release draws the newer one.
+	# The version badge shows GitHub's Latest release, whichever run
+	# publishes it, so a late re-run of an older release publishes the newer
+	# one.
 
 	# Arrange
 	latest_release v0.5.0
@@ -221,7 +224,7 @@ stale_case() {
 	# Arrange
 	latest_release v0.3.1
 	badges_branch tip1
-	drawn_blob label=version message=v0.4.0 color=blue
+	served_blob label=version message=v0.4.0 color=blue
 	after_reading "${latest}" badges_branch tip2 "version.svg=${blob}"
 	after_reading "${latest}" latest_release v0.4.0
 
@@ -253,12 +256,12 @@ stale_case() {
 }
 
 @test "badge: an unchanged badge is not committed again" {
-	# Every release and most merges redraw the same badge; committing it again
+	# Every release and most merges fetch the same badge; committing it again
 	# would add a commit to the branch for nothing.
 
 	# Arrange
 	latest_release v0.5.0
-	drawn_blob label=version message=v0.5.0 color=blue
+	served_blob label=version message=v0.5.0 color=blue
 	badges_branch tip1 "version.svg=${blob}"
 
 	# Act
@@ -275,7 +278,7 @@ stale_case() {
 
 	# Arrange
 	latest_release v0.5.0
-	drawn_blob label=version message=v0.4.0 color=blue
+	served_blob label=version message=v0.4.0 color=blue
 	badges_branch tip1 "version.svg=${blob}"
 
 	# Act
@@ -358,7 +361,7 @@ stale_case() {
 }
 
 @test "badge: fails without committing when shields.io is down" {
-	# Without a drawn badge there is nothing to commit; the job fails so the
+	# Without a fetched badge there is nothing to commit; the job fails so the
 	# badge is not silently left behind.
 
 	# Arrange
@@ -372,7 +375,7 @@ stale_case() {
 	# Assert
 	assert_failure 1
 	assert_requests 0
-	assert_stderr_line "cannot draw version.svg: shields.io did not answer"
+	assert_stderr_line "cannot fetch version.svg: shields.io did not answer"
 }
 
 @test "badge: fails without committing an answer that is not an SVG" {
@@ -390,7 +393,7 @@ stale_case() {
 	# Assert
 	assert_failure 1
 	assert_requests 0
-	assert_stderr_line "cannot draw version.svg: shields.io answered with something other than an SVG"
+	assert_stderr_line "cannot fetch version.svg: shields.io answered with something other than an SVG"
 }
 
 @test "badge: fails without committing an svg element that is not an SVG root" {
@@ -408,11 +411,11 @@ stale_case() {
 	# Assert
 	assert_failure 1
 	assert_requests 0
-	assert_stderr_line "cannot draw version.svg: shields.io answered with something other than an SVG"
+	assert_stderr_line "cannot fetch version.svg: shields.io answered with something other than an SVG"
 }
 
-# One SVG body shields.io might answer with that must not be committed.
-unsafe_case() {
+# Checks that an SVG body $1 from shields.io is refused, not committed.
+assert_unsafe_svg_refused() {
 	echo "# answer holding [$1]"
 	# Arrange
 	fresh
@@ -426,20 +429,20 @@ unsafe_case() {
 	# Assert
 	assert_failure 1
 	assert_requests 0
-	assert_stderr_line "cannot draw version.svg: shields.io's SVG holds script, a link or an event handler"
+	assert_stderr_line "cannot fetch version.svg: shields.io's SVG holds script, a link or an event handler"
 }
 
 @test "badge: fails without committing an SVG that could run or link" {
 	# The SVG is fetched unpinned, so a compromised or changed shields.io must
 	# not get script, embedded HTML, a link or an event handler onto the
 	# branch, in any letter case.
-	unsafe_case '<script>alert(1)</script>'
-	unsafe_case '<SCRIPT>alert(1)</SCRIPT>'
-	unsafe_case '<foreignObject><p>x</p></foreignObject>'
-	unsafe_case '<a href="https://example.org">x</a>'
-	unsafe_case '<use xlink:href="#x"/>'
-	unsafe_case '<rect onload="x()"/>'
-	unsafe_case '<rect ONCLICK = "x()"/>'
+	assert_unsafe_svg_refused '<script>alert(1)</script>'
+	assert_unsafe_svg_refused '<SCRIPT>alert(1)</SCRIPT>'
+	assert_unsafe_svg_refused '<foreignObject><p>x</p></foreignObject>'
+	assert_unsafe_svg_refused '<a href="https://example.org">x</a>'
+	assert_unsafe_svg_refused '<use xlink:href="#x"/>'
+	assert_unsafe_svg_refused '<rect onload="x()"/>'
+	assert_unsafe_svg_refused '<rect ONCLICK = "x()"/>'
 }
 
 @test "badge: fails without committing an answer far larger than a badge" {
@@ -457,11 +460,12 @@ unsafe_case() {
 	# Assert
 	assert_failure 1
 	assert_requests 0
-	assert_stderr_line "cannot draw version.svg: shields.io's answer is over 16384 bytes"
+	assert_stderr_line "cannot fetch version.svg: shields.io's answer is over 16384 bytes"
 }
 
-# One malformed call, against a fake that would otherwise publish.
-badge_usage_case() {
+# Checks that a call with these malformed arguments is a usage error that
+# fetches nothing, against a fake that would otherwise publish.
+assert_badge_usage_error() {
 	echo "# badge [$*]"
 	# Arrange
 	fresh
@@ -478,20 +482,20 @@ badge_usage_case() {
 }
 
 @test "badge: usage errors" {
-	# A malformed call fails before anything is read or drawn. The percentage
+	# A malformed call fails before anything is read or fetched. The percentage
 	# must be a plain decimal, since it is both a jq number and badge text,
 	# and no more than 100.
-	badge_usage_case
-	badge_usage_case release
-	badge_usage_case version extra
-	badge_usage_case coverage abc
-	badge_usage_case coverage abc ninety
-	badge_usage_case coverage abc 9e1
-	badge_usage_case coverage abc 97.
-	badge_usage_case coverage abc 97.3x
-	badge_usage_case coverage abc 97.3 extra
-	badge_usage_case coverage abc 100.01
-	badge_usage_case coverage abc 101
+	assert_badge_usage_error
+	assert_badge_usage_error release
+	assert_badge_usage_error version extra
+	assert_badge_usage_error coverage abc
+	assert_badge_usage_error coverage abc ninety
+	assert_badge_usage_error coverage abc 9e1
+	assert_badge_usage_error coverage abc 97.
+	assert_badge_usage_error coverage abc 97.3x
+	assert_badge_usage_error coverage abc 97.3 extra
+	assert_badge_usage_error coverage abc 100.01
+	assert_badge_usage_error coverage abc 101
 }
 
 @test "badge: fails without GITHUB_REPOSITORY" {

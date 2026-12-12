@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Stand-in for .githooks/commit-msg, which tests/check-pr-commits.bats puts
-# beside a copy of check-pr-commits.sh; it is kept off PATH.
+# A stand-in for .githooks/commit-msg; it is kept off PATH.
 #
 # It logs the first line of each message file it is given to
 # ${FAKE}/hook-messages, exits with the number in ${FAKE}/hook-status when

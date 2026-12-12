@@ -1,6 +1,6 @@
 package main
 
-// Serving /metrics and draining on a signal.
+// Assembling the metrics server, serving /metrics and draining on a signal.
 //
 // One reason to change: how the exporter serves and shuts down.
 
@@ -22,21 +22,21 @@ import (
 // indefinitely; a scraper sends its headers at once, so seconds are ample.
 const readHeaderTimeout = 5 * time.Second
 
-// buildServer returns the server: /metrics serves reg, and a failure to gather
-// it, like the server's own errors, is logged to logger. Writing a response
-// fails once writeTimeout has passed since its request was read, so a client
-// that stops reading cannot hold the response, or the collection it shares,
-// open for longer; it does not interrupt a gather in progress.
-func buildServer(reg *prometheus.Registry, logger *slog.Logger, writeTimeout time.Duration) *http.Server {
+// newHTTPServer returns the HTTP server: /metrics serves reg, and a failure
+// to gather it, like the server's own errors, is logged to logger. Writing a
+// response fails once writeTimeout has passed since its request was read, so
+// a client that stops reading cannot hold the response, or the collection it
+// shares, open for longer; it does not interrupt a gather in progress.
+func newHTTPServer(reg *prometheus.Registry, logger *slog.Logger, writeTimeout time.Duration) *http.Server {
 	errorLog := slog.NewLogLogger(logger.Handler(), slog.LevelError)
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{
 		Registry: reg,
 		// Overlapping scrapes (two Prometheus servers, a readiness probe, a
-		// human with curl) would each drive their own round of scrapeCommands
-		// at a daemon that is also answering DHCP. CoalesceGather makes
-		// concurrent scrapes share one collection instead, so the socket sees
-		// one round per cycle no matter how many scrapers there are.
+		// human with curl) would each drive their own scrape round at a
+		// daemon that is also answering DHCP. CoalesceGather makes concurrent
+		// scrapes share one collection instead, so the socket sees one round
+		// per cycle no matter how many scrapers there are.
 		// MaxRequestsInFlight is the wrong instrument here: it counts /metrics
 		// requests rather than Kea requests, and it answers the excess with
 		// 503, which reaches Prometheus as up=0, indistinguishable from Kea
@@ -75,7 +75,8 @@ func shutdownGrace(slowestScrape time.Duration) time.Duration {
 	return slowestScrape + time.Second
 }
 
-// httpServer is what serveUntilSignal needs from the server.
+// httpServer serves until shut down, and shuts down within a context's
+// deadline.
 type httpServer interface {
 	Serve() error
 	Shutdown(ctx context.Context) error
@@ -90,24 +91,37 @@ type listeningServer struct {
 // Serve serves on the server's own listener.
 func (s listeningServer) Serve() error { return s.Server.Serve(s.listener) }
 
-// service is the assembled exporter: a server ready to serve, how long a
-// shutdown waits for it, and where both log.
-type service struct {
-	server httpServer
-	grace  time.Duration
-	log    *slog.Logger
+// drainingServer is a server ready to serve, how long a shutdown waits for
+// the requests it is serving, and where both log.
+type drainingServer struct {
+	httpServer httpServer
+	grace      time.Duration
+	log        *slog.Logger
 }
 
-// serviceFor serves reg on listener, logging to logger, for scrapes that take
-// at most slowestScrape. A shutdown waits shutdownGrace for them, and a
-// response may take the same span: the slowest scrape plus the time to write
-// it out.
-func serviceFor(reg *prometheus.Registry, listener net.Listener, logger *slog.Logger, slowestScrape time.Duration) service {
+// newMetricsServer returns the server that serves collectors on listener,
+// logging to logger, for scrapes that take at most slowestScrape.
+func newMetricsServer(slowestScrape time.Duration, collectors []prometheus.Collector, listener net.Listener, logger *slog.Logger) drainingServer {
+	return newDrainingServer(newRegistry(collectors...), listener, logger, slowestScrape)
+}
+
+// newRegistry returns a registry holding collectors.
+func newRegistry(collectors ...prometheus.Collector) *prometheus.Registry {
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(collectors...)
+	return reg
+}
+
+// newDrainingServer returns a drainingServer serving reg on listener,
+// logging to logger, for scrapes that take at most slowestScrape. A shutdown
+// waits shutdownGrace for them, and a response may take the same span: the
+// slowest scrape plus the time to write it out.
+func newDrainingServer(reg *prometheus.Registry, listener net.Listener, logger *slog.Logger, slowestScrape time.Duration) drainingServer {
 	grace := shutdownGrace(slowestScrape)
-	return service{
-		server: listeningServer{Server: buildServer(reg, logger, grace), listener: listener},
-		grace:  grace,
-		log:    logger,
+	return drainingServer{
+		httpServer: listeningServer{Server: newHTTPServer(reg, logger, grace), listener: listener},
+		grace:      grace,
+		log:        logger,
 	}
 }
 
@@ -118,10 +132,10 @@ func serviceFor(reg *prometheus.Registry, listener net.Listener, logger *slog.Lo
 // an impatient second SIGTERM kills the process immediately instead of being
 // swallowed. It returns only after Serve has: net/http's Serve returns as soon
 // as Shutdown closes the listener, before in-flight requests drain.
-func (s service) serveUntilSignal(ctx context.Context, releaseSignals func()) error {
+func (s drainingServer) serveUntilSignal(ctx context.Context, releaseSignals func()) error {
 	serveErr := make(chan error)
 	go func() {
-		err := s.server.Serve()
+		err := s.httpServer.Serve()
 		if errors.Is(err, http.ErrServerClosed) {
 			err = nil
 		}
@@ -136,7 +150,7 @@ func (s service) serveUntilSignal(ctx context.Context, releaseSignals func()) er
 		s.log.Info("shutting down", "grace", s.grace)
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), s.grace)
 		defer cancel()
-		shutdownErr := s.server.Shutdown(shutdownCtx)
+		shutdownErr := s.httpServer.Shutdown(shutdownCtx)
 		graceExpired, err := shutdownOutcome(<-serveErr, shutdownErr)
 		if graceExpired {
 			s.log.Warn("shutdown grace expired with requests still in flight", "grace", s.grace)

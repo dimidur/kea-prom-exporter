@@ -15,7 +15,12 @@ import (
 	"maps"
 	"slices"
 	"time"
+
+	"github.com/dimidur/kea-prom-exporter/internal/kea"
 )
+
+// supportedService is the only Kea service the exporter implements.
+const supportedService = "dhcp4"
 
 // options holds what the flags parsed to.
 type options struct {
@@ -31,10 +36,12 @@ type options struct {
 	logFormat       string
 }
 
-// newFlagSet registers every flag on a new FlagSet called name, which is the
-// program name its usage message starts with, and returns the options the
-// flags parse into. Errors and usage are written to output.
-func newFlagSet(name string, output io.Writer) (*flag.FlagSet, *options) {
+// defineFlags registers every flag on a new FlagSet called name, which is the
+// program name its usage message starts with, and returns it with the
+// options the flags parse into. Errors and usage are written to output, and
+// commands is how many control commands a scrape sends, which the
+// --kea-timeout help counts the scrape budget in.
+func defineFlags(name string, output io.Writer, commands int) (*flag.FlagSet, *options) {
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(output)
 	opts := &options{}
@@ -44,7 +51,7 @@ func newFlagSet(name string, output io.Writer) (*flag.FlagSet, *options) {
 	flags.StringVar(&opts.keaUser, "kea-user", "", "Kea HTTP basic auth user. Empty disables auth.")
 	flags.StringVar(&opts.keaPasswordFile, "kea-password-file", "", "Path to a file containing the Kea HTTP basic auth password. Takes precedence over --kea-password.")
 	flags.StringVar(&opts.keaPassword, "kea-password", "", "Kea HTTP basic auth password. Prefer --kea-password-file for production.")
-	flags.DurationVar(&opts.keaTimeout, "kea-timeout", defaultKeaTimeout, fmt.Sprintf("Per-request Kea API timeout. Each control command is bounded separately, so budget %d of these under Prometheus's scrape_timeout.", len(scrapeCommands)))
+	flags.DurationVar(&opts.keaTimeout, "kea-timeout", kea.DefaultTimeout, fmt.Sprintf("Per-request Kea API timeout. Each control command is bounded separately, so budget %d of these under Prometheus's scrape_timeout.", commands))
 	flags.StringVar(&opts.keaService, "kea-service", supportedService, "Kea service name to scrape. Only "+supportedService+" is implemented.")
 	flags.StringVar(&opts.logLevel, "log-level", "info", "Log level: debug, info, warn or error.")
 	flags.StringVar(&opts.logFormat, "log-format", "text", "Log format: text or json.")
@@ -53,20 +60,20 @@ func newFlagSet(name string, output io.Writer) (*flag.FlagSet, *options) {
 
 // keaSettings is the Kea part of the options, with the password as loaded
 // from whichever flag supplied it.
-func (o *options) keaSettings(password string) keaSettings {
-	return keaSettings{
-		url:      o.keaURL,
-		user:     o.keaUser,
-		password: password,
-		service:  o.keaService,
-		timeout:  o.keaTimeout,
+func (o *options) keaSettings(password string) kea.Settings {
+	return kea.Settings{
+		URL:      o.keaURL,
+		User:     o.keaUser,
+		Password: password,
+		Service:  o.keaService,
+		Timeout:  o.keaTimeout,
 	}
 }
 
 // envForFlag maps each flag to the environment variable that can set it.
-// Every flag that configures the running exporter is settable this way; the
-// container documentation leans on that. Meta-flags that exit immediately,
-// such as --version, are deliberately absent.
+// Every flag that configures the running exporter is settable this way.
+// Meta-flags that exit immediately, such as --version, are deliberately
+// absent.
 var envForFlag = map[string]string{
 	"listen":            "LISTEN",
 	"kea-url":           "KEA_URL",
@@ -116,15 +123,15 @@ func applyEnv(flags *flag.FlagSet, lookup func(string) (string, bool)) []error {
 
 // validateConfig refuses Kea settings the exporter cannot run with. The
 // password in settings is the loaded one, from whichever flag supplied it.
-func validateConfig(settings keaSettings) error {
-	if settings.user != "" && settings.password == "" {
+func validateConfig(settings kea.Settings) error {
+	if settings.User != "" && settings.Password == "" {
 		return errors.New("--kea-user is set but no password was provided; use --kea-password-file or --kea-password")
 	}
 	// Without this, --kea-service=dhcp6 returns a valid response whose every
 	// key is unmapped: an empty metric set under a kea_dhcp4_ namespace,
 	// reported as kea_up 1.
-	if settings.service != supportedService {
-		return fmt.Errorf("unsupported --kea-service %q; only %s is implemented", settings.service, supportedService)
+	if settings.Service != supportedService {
+		return fmt.Errorf("unsupported --kea-service %q; only %s is implemented", settings.Service, supportedService)
 	}
 	return nil
 }

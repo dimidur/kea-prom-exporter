@@ -1,27 +1,165 @@
 {
   "buffer": 2,
-  "cap": 90,
+  "cap": 95,
+  "exempt": [
+    "main.go"
+  ],
   "files": {
     "buildinfo.go": {
-      "statements": 90
-    },
-    "collector.go": {
       "statements": 90
     },
     "config.go": {
       "statements": 90
     },
-    "ha.go": {
-      "statements": 90
+    "internal/clocktest/clock.go": {
+      "statements": 95
     },
-    "kea.go": {
-      "statements": 90
+    "internal/collect/boolean.go": {
+      "statements": 95
+    },
+    "internal/collect/collector.go": {
+      "statements": 95
+    },
+    "internal/collect/collecttest/healthy_kea.go": {
+      "statements": 95
+    },
+    "internal/collect/collecttest/kea.go": {
+      "statements": 95
+    },
+    "internal/collect/collecttest/key_recorder.go": {
+      "statements": 95
+    },
+    "internal/collect/collecttest/logged_statistics.go": {
+      "statements": 95
+    },
+    "internal/collect/collecttest/logged_status_fields.go": {
+      "statements": 95
+    },
+    "internal/collect/collecttest/unmapped_statistics.go": {
+      "statements": 95
+    },
+    "internal/collect/command.go": {
+      "statements": 95
+    },
+    "internal/collect/decode.go": {
+      "statements": 95
+    },
+    "internal/collect/field.go": {
+      "statements": 95
+    },
+    "internal/collect/ha.go": {
+      "statements": 95
+    },
+    "internal/collect/ha_emit.go": {
+      "statements": 95
+    },
+    "internal/collect/ha_identity.go": {
+      "statements": 95
+    },
+    "internal/collect/ha_metrics.go": {
+      "statements": 95
+    },
+    "internal/collect/ha_payload.go": {
+      "statements": 95
+    },
+    "internal/collect/ha_scopes.go": {
+      "statements": 95
+    },
+    "internal/collect/scrapers.go": {
+      "statements": 95
+    },
+    "internal/collect/stateset.go": {
+      "statements": 95
+    },
+    "internal/collect/statistics_classify.go": {
+      "statements": 95
+    },
+    "internal/collect/statistics_configured.go": {
+      "statements": 95
+    },
+    "internal/collect/statistics_mapping.go": {
+      "statements": 95
+    },
+    "internal/collect/statistics_metrics.go": {
+      "statements": 95
+    },
+    "internal/collect/statistics_sample.go": {
+      "statements": 95
+    },
+    "internal/collect/statistics_scraper.go": {
+      "statements": 95
+    },
+    "internal/collect/status_metrics.go": {
+      "statements": 95
+    },
+    "internal/collect/status_number.go": {
+      "statements": 95
+    },
+    "internal/collect/status_scraper.go": {
+      "statements": 95
+    },
+    "internal/collect/status_service.go": {
+      "statements": 95
+    },
+    "internal/collect/status_sockets.go": {
+      "statements": 95
+    },
+    "internal/collect/status_threading.go": {
+      "statements": 95
+    },
+    "internal/collect/status_times.go": {
+      "statements": 95
+    },
+    "internal/collect/unhandled.go": {
+      "statements": 95
+    },
+    "internal/collect/unhandled_kind.go": {
+      "statements": 95
+    },
+    "internal/collect/unhandled_noter.go": {
+      "statements": 95
+    },
+    "internal/kea/client.go": {
+      "statements": 95
+    },
+    "internal/kea/envelope.go": {
+      "statements": 95
+    },
+    "internal/kea/keatest/captures.go": {
+      "statements": 95
+    },
+    "internal/kea/keatest/derived.go": {
+      "statements": 95
+    },
+    "internal/kea/keatest/drift.go": {
+      "statements": 95
+    },
+    "internal/kea/keatest/ha.go": {
+      "statements": 95
+    },
+    "internal/kea/keatest/samples.go": {
+      "statements": 95
+    },
+    "internal/kea/keatest/transport.go": {
+      "statements": 95
+    },
+    "internal/logtest/logs.go": {
+      "statements": 95
+    },
+    "internal/promtest/describe.go": {
+      "statements": 95
+    },
+    "internal/promtest/drain.go": {
+      "statements": 95
+    },
+    "internal/promtest/read.go": {
+      "statements": 95
+    },
+    "internal/tbtest/recording.go": {
+      "statements": 95
     },
     "logging.go": {
       "statements": 90
-    },
-    "main.go": {
-      "statements": 48
     },
     "run.go": {
       "statements": 90
@@ -31,11 +169,9 @@
     },
     "server.go": {
       "statements": 90
-    },
-    "statmap.go": {
-      "statements": 90
     }
   },
+  "minimum": 80,
   "totals": {
     "statements": 90
   }

@@ -1,14 +1,17 @@
 package main
 
-// Identity of the running binary: what --version prints and what
-// kea_exporter_build_info reports.
+// The identity of the running binary, version, revision and Go version, and
+// how it is reported: the line --version prints and kea_exporter_build_info.
 //
-// One reason to change: how a build is stamped.
+// One reason to change: the identity a build reports.
 
 import (
 	"fmt"
 	"runtime"
 	"runtime/debug"
+
+	"github.com/dimidur/kea-prom-exporter/internal/collect"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 // Set at build time with -X main.version / -X main.revision. Both are empty
@@ -20,13 +23,26 @@ var (
 	revision = ""
 )
 
-// buildID is the resolved identity of this binary, captured once rather than
-// re-derived per scrape.
+// buildID is the resolved identity of this binary.
 type buildID struct{ version, revision, goVersion string }
 
-// versionLine is what --version prints.
+// versionLine is the binary's identity on one line: name, version, revision
+// and Go version.
 func (id buildID) versionLine() string {
 	return fmt.Sprintf("kea-prom-exporter %s (revision %s, %s)", id.version, id.revision, id.goVersion)
+}
+
+// buildInfoGauge is kea_exporter_build_info for id.
+func buildInfoGauge(id buildID) prometheus.Collector {
+	return prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: collect.ExporterNamespace + "_build_info",
+		Help: "Build identity of the running exporter (info-metric; value always 1).",
+		ConstLabels: prometheus.Labels{
+			"version":   id.version,
+			"revision":  id.revision,
+			"goversion": id.goVersion,
+		},
+	}, func() float64 { return 1 })
 }
 
 // buildSource is where the identity of a binary comes from: the version and

@@ -12,6 +12,12 @@ name: compat
     paths:
       - compat_test.go
       - contract_test.go
+      - fake_process_test.go
+      - internal/clocktest/**
+      - internal/collect/collecttest/**
+      - internal/kea/keatest/**
+      - internal/logtest/**
+      - internal/promtest/**
       - .github/compat/**
       - .github/workflows/compat.yml
 
@@ -58,7 +64,9 @@ jobs:
 
       - name: compatibility test
         id: test
-        run: '"${RUNNER_TEMP}/compat.test" -test.run "^TestCompat$" -test.count=1 -test.v'
+        run: >-
+          "${RUNNER_TEMP}/compat.test"
+          -test.run "^TestARealKeaMeetsWhatTheExporterDependsOn$" -test.count=1 -test.v
 
       - name: save Kea's log and replies
         id: save

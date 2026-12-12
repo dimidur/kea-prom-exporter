@@ -31,17 +31,40 @@ particular numbers.
 
 Coverage that is only reported drifts down one untested branch at a time. The
 ratchet (`.github/scripts/coverage-ratchet.sh`) holds every file, and the
-total, to a floor that only rises.
+total, to a floor that only rises, and never below a minimum. The minimum,
+the cap and the buffer below are settings in `coverage-baseline.json`.
 
-- **Floors with slack.** A floor sits 2 points below the coverage that set it
-  and never above 90. It catches a file losing its tests without demanding
-  full coverage of every change; on a small file, 2 points is less than one
-  statement.
-- **Only `main` raises them.** After a merge, `main` raises the floors once its
-  test job is green, so a raised floor only ever reflects merged code. A pull
-  request is checked against the floors in its tree and normally leaves them
-  alone; editing them needs a strong reason, stated for review.
-- **A bot commits the raised floors.** `main` accepts only commits that passed
+- **A minimum under every floor.** A floor protects the coverage a file once
+  reached, so on its own it would take a file that arrived badly tested at
+  its word. The minimum is what every file and the total must reach whatever
+  their floors say: a new file is held to it in the change that adds it, and
+  a floor recorded below it is lifted to it.
+- **Floors with slack.** A floor sits a buffer below the coverage that set it
+  and never above a cap. It catches a file losing its tests without demanding
+  full coverage of every change; on a small file, a buffer of 2 points is
+  less than one statement.
+- **The application root is exempt.** `main.go` only hands the real
+  operating system and build to `run`, so it holds no logic to test, and
+  testing `main` itself would take a seam that exists only for the test,
+  which production code never carries. It is listed in the baseline's
+  `exempt`, which takes it out of the per-file floors; the total still
+  counts it.
+- **The floors are of the files that exist.** A change that adds a file,
+  removes one, makes one exempt, or leaves a floor outside the minimum and the
+  cap fails the check until it carries the baseline the ratchet's `sync`
+  writes for it: the new file's floor, the removed or exempt file's dropped,
+  the stray floor moved to the nearer bound. Otherwise a file moved or added
+  would go unguarded until the next merge, a floor of a file that is gone or
+  exempt would bind nothing, and a lowered cap would bind only floors raised
+  after it. A file with no statements is not measured, and keeps its floor
+  while it exists, as the bot below requires.
+- **Only `main` updates them.** After a merge, `main` updates the floors once
+  its test job is green, so an updated floor only ever reflects merged code.
+  Apart from the `sync` a change that adds or removes a file carries, a pull
+  request leaves the floors alone; editing them needs a strong reason, stated
+  for review. The check itself never writes the baseline, so what a change
+  carries is what was reviewed.
+- **A bot commits the updated floors.** `main` accepts only commits that passed
   the required checks, which a commit made by the run cannot have yet. A
   dedicated GitHub App, with no permission beyond the repository contents,
   commits the new `coverage-baseline.json` with `[skip ci]`. It may bypass
@@ -53,13 +76,18 @@ total, to a floor that only rises.
   [bot signatures][bot-signatures]). Its key is a secret of an environment
   only `main` may use, and its token is minted in a job of its own, so no
   other branch's workflow and no code the tests run can reach it.
-- **Only a ratchet is committed.** The raised floors come from the test job,
+- **Only a ratchet is committed.** The updated floors come from the test job,
   which runs the dependencies' code, so before committing them the bot's job
-  checks them against the baseline at the measured commit: every floor at
-  least its old value and at most 100, the cap and buffer unchanged, and a
-  file's floors dropped only once the file is gone.
+  holds them to the same rules the ratchet writes floors by
+  (`.github/scripts/ratchet.jq`, which both load), against the baseline at
+  the measured commit: nothing but the floors changed, nothing kept lost a
+  floor, no floor fell or rose past the cap, a new one starts at the minimum
+  or above, and a file gained or lost its floors only as it came or went.
+  Rules written twice drift, and at this boundary a looser copy is a way past
+  it. The bot takes nothing else from the test job, so the job cannot claim a
+  file is gone.
 - **A rejected commit fails the run.** The one rejection tolerated is `main`
-  having moved on during the run, since the run for that merge raises the
+  having moved on during the run, since the run for that merge updates the
   floors. Any other would leave the floors stale with nothing to show for it.
 - **The badge shows measured coverage,** since a floor only says how far
   coverage may fall. How it is published: "The badges are committed by CI".

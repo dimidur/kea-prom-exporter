@@ -90,9 +90,9 @@ source "${BATS_TEST_DIRNAME:?}/git.bash"
 	assert_logged commitlint-calls ""
 }
 
-# One message whose subject, the first line that is not blank, does not start
-# with a letter.
-subject_case() {
+# Checks that message $1, whose subject, the first line that is not blank,
+# does not start with a letter, is refused.
+assert_subject_refused() {
 	echo "# message [$1]"
 	# Arrange
 	fresh
@@ -113,13 +113,13 @@ subject_case() {
 	# stores it as the subject, counting only spaces, tabs and carriage
 	# returns as blank; commitlint drops a line that starts with # or holds
 	# nothing but whitespace, Unicode or ASCII, and judges the line after it.
-	subject_case '# 42 crash on empty leases\n\nfix: handle empty leases\n'
-	subject_case '\n  \n#42 crash\nfix: handle empty leases\n'
-	subject_case ' # 42 crash\n\nfix: handle empty leases\n'
-	subject_case ' fix: a leading space\n'
-	subject_case '\xc2\xa0\nfix: handle empty leases\n'
-	subject_case '\v\nfix: handle empty leases\n'
-	subject_case '\f\nfix: handle empty leases\n'
+	assert_subject_refused '# 42 crash on empty leases\n\nfix: handle empty leases\n'
+	assert_subject_refused '\n  \n#42 crash\nfix: handle empty leases\n'
+	assert_subject_refused ' # 42 crash\n\nfix: handle empty leases\n'
+	assert_subject_refused ' fix: a leading space\n'
+	assert_subject_refused '\xc2\xa0\nfix: handle empty leases\n'
+	assert_subject_refused '\v\nfix: handle empty leases\n'
+	assert_subject_refused '\f\nfix: handle empty leases\n'
 }
 
 @test "commit-msg: an empty message is refused as one" {
@@ -344,9 +344,10 @@ subject_case() {
 	git rev-parse -q --verify HEAD^2
 }
 
-# One way of amending, its message unchanged, a merge whose message holds a
-# line that starts with #, by the rest of the line as git commit's options.
-heading_case() {
+# Checks that a merge whose message holds a line that starts with # is let
+# through when amended with its message unchanged, by the rest of the line as
+# git commit's options.
+assert_merge_with_heading_amended() {
 	echo "# $1"
 	# Arrange
 	fresh
@@ -368,9 +369,9 @@ heading_case() {
 	# git keeps them when no editor ran, as with -m, and GitHub can put a pull
 	# request's description, headings and all, in its merges; an editor's
 	# file holds them among git's own comment lines.
-	heading_case "--no-edit" --no-edit
-	heading_case "the editor"
-	heading_case "the editor, with the diff of git commit -v" -v
+	assert_merge_with_heading_amended "--no-edit" --no-edit
+	assert_merge_with_heading_amended "the editor"
+	assert_merge_with_heading_amended "the editor, with the diff of git commit -v" -v
 }
 
 @test "commit-msg: a signed merge is amended too, whatever log.showSignature says" {
@@ -397,9 +398,9 @@ heading_case() {
 	refute [ "${shown}" = "REJECT the merge" ]
 }
 
-# One way of amending a merge in the editor, its message unchanged, by the
-# rest of the line as git commit's options.
-editor_amend_case() {
+# Checks that a merge amended in the editor, its message unchanged, is let
+# through, by the rest of the line as git commit's options.
+assert_merge_amended_in_editor() {
 	echo "# $1"
 	# Arrange
 	fresh
@@ -420,14 +421,14 @@ editor_amend_case() {
 @test "commit-msg: a merge amended in the editor, its message unchanged, is let through" {
 	# The editor's file holds git's template, and with -v the diff below a
 	# scissors line, around the message as stored.
-	editor_amend_case "the template"
-	editor_amend_case "the template and the diff of git commit -v" -v
+	assert_merge_amended_in_editor "the template"
+	assert_merge_amended_in_editor "the template and the diff of git commit -v" -v
 }
 
-# One way of amending a merge whose stored message, with the paragraph given,
-# is not whitespace-clean, by the rest of the line as git's options before
-# the commit command.
-unclean_case() {
+# Checks that a merge whose stored message, with the paragraph given, is not
+# whitespace-clean is let through when amended, by the rest of the line as
+# git's options before the commit command.
+assert_unclean_merge_amended() {
 	echo "# $1"
 	# Arrange
 	fresh
@@ -448,9 +449,9 @@ unclean_case() {
 	# git cleans the message's whitespace as it writes its own file, unless
 	# told to keep the message verbatim; a line that starts with #, as in a
 	# pull request's description, is the message's own.
-	unclean_case "git's default cleanup" $'trailing spaces   \r'
-	unclean_case "commit.cleanup=verbatim" $'trailing spaces   \r' -c commit.cleanup=verbatim
-	unclean_case "a # line, commit.cleanup=verbatim" $'## Summary  \r\nmore  ' -c commit.cleanup=verbatim
+	assert_unclean_merge_amended "git's default cleanup" $'trailing spaces   \r'
+	assert_unclean_merge_amended "commit.cleanup=verbatim" $'trailing spaces   \r' -c commit.cleanup=verbatim
+	assert_unclean_merge_amended "a # line, commit.cleanup=verbatim" $'## Summary  \r\nmore  ' -c commit.cleanup=verbatim
 }
 
 @test "commit-msg: a merge amended with a new message is checked" {
@@ -497,9 +498,9 @@ unclean_case() {
 	assert_logged commitlint-messages "REJECT this"
 }
 
-# One way of giving git commit a message of nothing but comments, by the rest
-# of the line as git commit's options.
-comments_case() {
+# Checks that a message of nothing but comments is refused, by the rest of
+# the line as git commit's options.
+assert_comments_only_refused() {
 	echo "# $1"
 	# Arrange
 	fresh
@@ -523,13 +524,13 @@ comments_case() {
 @test "commit-msg: a message of nothing but comments is refused, whether git would keep it or not" {
 	# git keeps one given with -m as the message, and strips one from the
 	# editor to nothing, but runs the hook first, with no sign of which.
-	comments_case "-m, which git would keep" -m "#42 crash"
-	comments_case "the editor's template left as it is"
-	comments_case "the template and the diff of git commit -v" -v
+	assert_comments_only_refused "-m, which git would keep" -m "#42 crash"
+	assert_comments_only_refused "the editor's template left as it is"
+	assert_comments_only_refused "the template and the diff of git commit -v" -v
 }
 
-# One set of arguments that is not a single message file.
-usage_case() {
+# Checks that arguments other than a single message file are a usage error.
+assert_hook_usage_error() {
 	echo "# $1"
 	# Arrange
 	fresh
@@ -545,6 +546,6 @@ usage_case() {
 
 @test "commit-msg: usage error" {
 	# git passes one message file; anything else is not git calling.
-	usage_case "no arguments"
-	usage_case "two arguments" message other
+	assert_hook_usage_error "no arguments"
+	assert_hook_usage_error "two arguments" message other
 }

@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Stand-in for commitlint, whose path the fake go prints for `go tool -n
-# commitlint`; it is kept off PATH, so only a hook that runs what go names
-# reaches it.
+# A stand-in for commitlint, at the path the fake go prints for `go tool -n
+# commitlint`; it is kept off PATH.
 #
 # It logs its arguments to ${FAKE}/commitlint-calls, the first line of the
 # --message file to ${FAKE}/commitlint-messages, and whether its stdin is a

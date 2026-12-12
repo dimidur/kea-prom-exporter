@@ -21,8 +21,8 @@ one path not exercised against real hardware is **multiple HA relationships**
 (hub-and-spoke), which needs a topology this project has no lab for; it is
 covered by constructed `status-get` payloads only, shaped to the example in the
 Kea Administrator Reference Manual (ARM).
-Every statistic the supported Kea reports is exported or deliberately
-ignored; what comes next is on the roadmap.
+Every statistic the supported Kea reports is exported or deliberately not
+exported; what comes next is on the roadmap.
 
 Unit tests run mostly against **response fixtures captured from that same live
 Kea**, so the parser is pinned to the shape Kea actually emits, including the
@@ -77,11 +77,13 @@ How-to:
   source, shutdown, Kubernetes, your own image.
 - [Scraping it](docs/how-to/scrape.md): Prometheus and Grafana Alloy.
 - [Querying the metrics](docs/how-to/query.md): PromQL that does not
-  double-count, and configured subnets only.
+  double-count, configured subnets only, and alerts on a server's health, HA
+  state and restarts.
 
 Reference:
 
-- [Metrics](docs/reference/metrics.md): every metric, its labels and meaning.
+- [Metrics](docs/reference/metrics.md): every metric, its type, labels and
+  meaning.
 - [Configuration](docs/reference/configuration.md): every flag and
   environment variable.
 
@@ -110,19 +112,19 @@ Grouped by milestone rather than date.
 ### v0.5: feature completeness
 
 - [x] Full `statistic-get-all` coverage: every statistic the supported Kea
-  reports is exported or deliberately ignored, the lease counters both
+  reports is exported or deliberately not exported, the lease counters both
   server-wide and per subnet.
 - [ ] Per-pool subnet metrics (`subnet[N].pool[M].*`), the Kea 3.x dimension,
   under names of their own: the per-subnet metrics already count every pool,
-  so the per-pool keys are ignored today rather than added to them.
+  so the per-pool keys are not exported today rather than added to them.
 - [ ] Subnet identity: a `kea_dhcp4_subnet_info` metric giving each subnet ID
   its prefix, shared network and chosen `user-context` keys, read from
   `config-get` only when the configuration hash changes.
 - [x] HA partner-side state (`remote.last-state`, `remote.role`) as a labelled
   metric, and every relationship exported rather than only the first.
-- [ ] HA served scopes (`local.scopes`, `remote.last-scopes`), which say which
+- [x] HA served scopes (`local.scopes`, `remote.last-scopes`), which say which
   peer is actually answering during a failover.
-- [ ] Kea health from `status-get`, which every scrape already fetches: uptime
+- [x] Kea health from `status-get`, which every scrape already fetches: uptime
   and the time since the last configuration change, the state of Kea's
   listening sockets, whether DHCP service is disabled and by what, the HA
   partner's clock skew and unacked and connecting clients, and the packet

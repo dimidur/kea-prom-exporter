@@ -8,16 +8,22 @@ reports into Prometheus metrics, with HA state as the part that matters most.
 Include:
 
 - your **Kea version** (`kea-dhcp4 -V`, or `version-get` against the control socket)
-- whether the **HA hook** is loaded: HA metrics are skipped entirely when it
-  isn't, which looks identical to "the metrics are missing"
-- the exporter's log output; unmapped statistics are logged once each and are
-  usually the explanation for a metric you expected but didn't get
+- whether the **HA hook** is loaded: without it `kea_dhcp4_ha_enabled` is 0
+  and every other HA metric is absent, which can look like "the metrics are
+  missing"
+- the exporter's log output at `--log-level=debug`, which names, once each,
+  every statistic or `status-get` field the exporter cannot read
+  ([configuration](docs/reference/configuration.md)); that is usually the
+  explanation for a metric you expected but didn't get
 
 `kea_up 0` means at least one control command failed;
 `kea_command_up{command="..."}` says which, and
 `kea_scrape_errors_total{command="..."}` counts them. If the exporter is up but
-a *specific* metric is absent, that's the unmapped-statistic path instead, and
-the log will say so.
+a *specific* metric is absent, either Kea left the value out, which the
+[metrics reference](docs/reference/metrics.md) marks as **absent**, or the
+exporter could not read it: `kea_exporter_unhandled_statistics` or
+`kea_exporter_unhandled_status_fields` always counts that, and the debug log
+says which.
 
 ## Development
 
@@ -45,8 +51,19 @@ Their versions are pinned under `.github/`; when reproducing a CI failure
 locally, run the pinned version rather than `@latest`.
 
 A change that drops statement coverage below a floor in
-`coverage-baseline.json` fails; add tests rather than lower a floor.
-`.github/scripts/coverage-ratchet.sh` runs the same check locally.
+`coverage-baseline.json`, or any Go file with statements, other than an
+exempt one, or the total below the baseline's `minimum`, fails; add tests
+rather than lower a floor.
+`.github/scripts/coverage-ratchet.sh` runs the same check locally. A change
+that adds, removes or moves a Go file with statements also fails it until the
+baseline matches: run `.github/scripts/coverage-ratchet.sh sync` and commit
+what it writes with the change.
+
+`main.go`, the application root, is exempt
+([why](docs/explanation/project.md#coverage-is-held-to-a-ratchet)), so it
+holds wiring only: logic belongs in `run.go` or a package under `internal/`,
+where its tests can reach it. Production code never carries
+anything that exists only for a test, such as a variable a test swaps.
 
 Logic that decides what CI commits or publishes lives in `.github/scripts/`,
 not in a workflow, so that it can be tested; a workflow only chooses, by event,
@@ -64,11 +81,11 @@ commitlint, with Go, and the network the first time, to build it:
 
 ## Tests without a Kea instance
 
-`testdata/` holds **real** `statistic-get-all` and `status-get` responses
-captured from a live Kea, with hostnames replaced. That is deliberate: parsing
-real output is what this exporter gets wrong if it gets anything wrong, and
-hand-written JSON tends to encode the author's assumptions rather than the
-daemon's behaviour.
+`internal/kea/keatest/testdata/` holds **real** `statistic-get-all` and
+`status-get` responses captured from a live Kea, with hostnames replaced, and
+`keatest` hands them to tests. That is deliberate: parsing real output is what
+this exporter gets wrong if it gets anything wrong, and hand-written JSON tends
+to encode the author's assumptions rather than the daemon's behaviour.
 
 Before constructing or editing one, read
 [docs/explanation/metrics.md](docs/explanation/metrics.md): it says what the
@@ -80,8 +97,9 @@ please add a fixture captured from a real Kea rather than composing one by hand.
 There is one carve-out, and it is narrow. Some statistics only appear once
 something has gone wrong (the per-subnet allocation failures appear only after
 a lease request fails), and inducing that on a production DHCP server to take
-a capture is not reasonable. `testdata/statistic-get-all-with-failures.json`
-covers those. It is *derived from* the real capture rather than written from
+a capture is not reasonable.
+`internal/kea/keatest/testdata/statistic-get-all-with-failures.json` covers
+those. It is *derived from* the real capture rather than written from
 scratch: the same sample shape, with the per-subnet allocation-failure keys
 added and counters raised to values that keep the exporter's invariants: both
 allocation-failure partitions sum to the same total, and the drop reasons sum
@@ -91,23 +109,51 @@ not. If you need to extend it, derive it the same way; do not hand-write a
 fresh document, because the failure mode is exactly the one this section warns
 about: a fixture that encodes what you believe instead of what the daemon does.
 
-The same carve-out covers `testdata/status-get-partner-down.json`, derived
-from the standby capture, and the inline `status-get` payloads in `ha_test.go`,
-for HA topologies that cannot be captured either: a downed partner, a backup
-server, and a hub with several relationships. **Check them against what Kea
-accepts before trusting them**: a payload the daemon would reject makes a test
-that passes while proving nothing. These constraints are enforced at config
-time, not in the `status-get` response:
+The same carve-out covers
+`internal/kea/keatest/testdata/status-get-partner-down.json`, derived from the
+standby capture, and the inline `status-get` payloads in the HA tests of
+`internal/collect/`, for HA topologies that cannot be captured either: a downed
+partner, a backup server, and a hub with several relationships. **Check them
+against what Kea accepts before trusting them**: a payload the daemon would
+reject makes a test that passes while proving nothing. These constraints are
+enforced at config time, not in the `status-get` response:
 
 - Server names must be unique across *all* relationships.
 - More than one relationship requires *every* one to be hot-standby.
 
-Fields of one partner also have to agree: with the partner in touch,
-`communication-interrupted: true` needs an `age` of at least
-`max-response-delay` divided by 1000 and rounded down (60 by default).
+Fields of one partner also have to agree, as Kea writes them. What Kea writes
+in the counts, the clock skew and the scopes, and when, is in the metrics
+explanation, under
+[Which peer counts failure detection](docs/explanation/metrics.md#which-peer-counts-failure-detection),
+[Partner metrics before Kea has a partner state](docs/explanation/metrics.md#partner-metrics-before-kea-has-a-partner-state)
+and [Scopes served](docs/explanation/metrics.md#scopes-served); a payload
+follows those, and also these:
+
+- With the partner in touch, `communication-interrupted: true` needs an `age`
+  of at least `max-response-delay` divided by 1000 and rounded down (60 by
+  default).
+- Both halves' `system-time` are set and nulled with `clock-skew`.
+- `in-touch` is false only before the first heartbeat result, with the local
+  half serving no scopes, usually `waiting` (`in-maintenance` if the partner
+  sent `ha-maintenance-notify`);
+  after a failed heartbeat the partner is in touch and `unavailable`.
+- Kea keeps each name in `last-scopes` once, drops empty ones, and lists them
+  sorted.
+- The local `scopes` are, by default, this server's own name when it is a
+  primary or a secondary, and every primary's and secondary's name on
+  failover.
+- A peer in `terminated` keeps the partner's `clock-skew` as last heard, as it
+  does the state and scopes, with communication interrupted once
+  `max-response-delay` has passed.
 
 Shape a new HA payload on the hub-and-spoke example in the Kea Administrator
 Reference Manual (ARM) and satisfy yourself the daemon would accept it.
+
+The carve-out also covers `status-get` payloads for health states a healthy
+server never shows, such as sockets that failed or a service held disabled.
+Build each with `keatest.DerivedArguments`, from a live capture, editing only
+the field under test in place, and give it the shape Kea's own source writes
+for that field.
 
 ## Tests against a real Kea
 
@@ -116,8 +162,9 @@ Reference Manual (ARM) and satisfy yourself the daemon would accept it.
 does; its header lists the variables it and the test read, and the `env` block
 of `compat.yml` has their values.
 
-Mapping a statistic listed in `unmappedStatistics`, in `contract_test.go`,
-means removing it from that list in the same change.
+Mapping a statistic listed in `UnmappedStatistics`, in
+`internal/collect/collecttest/unmapped_statistics.go`, means removing it from
+that list in the same change.
 
 A fix for a break the check found comes with a unit test that reproduces it,
 built from the replies the failing run saved as its `kea-replies` artifact.
@@ -155,13 +202,13 @@ func TestSomething(t *testing.T) {
     // Why this matters, in one or two lines.
 
     // Arrange
-    collector := newCollector(newFakeKea(statistics, status), testReport(quietLogger))
+    collector := statisticsCollectorOf(keatest.Arguments(t, keatest.StatisticGetAll))
 
     // Act
-    got := collectAll(collector)
+    families := promtest.Gather(t, collector)
 
     // Assert
-    if len(got) == 0 { ... }
+    if len(families) == 0 { ... }
 }
 ```
 
@@ -173,12 +220,21 @@ table's rows are calls to a helper that holds the markers.
 A test that cannot fail is worse than no test. When adding one, make it fail
 first: break the code it guards and watch it go red.
 
+Fakes and fixtures that tests in more than one package use live in a package
+named after what they support, with `test` appended, such as
+`internal/kea/keatest`, and with tests of their own. Only such a package may
+have a name ending in `test`: CI refuses a binary that imports one.
+
 ## Things worth knowing before changing the collector
 
-- **A new metric starts with a row** in one of the tables in
-  [`statmap.go`](statmap.go), whose comments list the code it also needs. It
-  also needs an entry in `metricContract` and a row in
-  [docs/reference/metrics.md](docs/reference/metrics.md).
+- **A new metric starts where its value is read:** a statistic with an entry
+  in one of the tables in
+  [`internal/collect/statistics_mapping.go`](internal/collect/statistics_mapping.go),
+  whose comments list the code it also needs; a `status-get` field in the
+  `status_*.go` files of [`internal/collect`](internal/collect), or its
+  `ha*.go` files for the HA list.
+  Either way it also needs an entry in `metricContract`, with its type, and a
+  row in [docs/reference/metrics.md](docs/reference/metrics.md).
 - **`Collect` can run concurrently.** The Prometheus collector contract allows
   it, even though the server here makes overlapping scrapes share one call.
   Per-collector state must be safe under that: the scrape error counter is
@@ -190,7 +246,7 @@ first: break the code it guards and watch it go red.
 - **Unknown statistics must never fail a scrape.** They are logged once and
   skipped. A Kea release that adds statistics should cost you *missing* metrics,
   never *no* metrics.
-- **Per-pool statistics stay ignored.** A test guards this against a fixture
+- **Per-pool statistics are not exported.** A test guards this against a fixture
   that really does contain them. Why they are a breakdown of the per-subnet
   ones is in
   [docs/explanation/metrics.md](docs/explanation/metrics.md#totals-of-other-series-are-not-exported).

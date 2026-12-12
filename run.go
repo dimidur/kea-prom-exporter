@@ -1,24 +1,46 @@
 package main
 
-// The life of the process, from its command line to its exit code, and the
-// exporter it assembles to serve.
+// The life of the process, from its command line to its exit code.
 //
-// One reason to change: the order the process starts up in, what it assembles,
-// or the exit code an outcome maps to.
+// One reason to change: the process lifecycle, from the command line to the
+// exit code each outcome maps to.
 
 import (
 	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"syscall"
+	"time"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect"
+	"github.com/dimidur/kea-prom-exporter/internal/kea"
 	"github.com/prometheus/client_golang/prometheus"
 )
+
+// process is the operating system's and the build's facilities the exporter
+// runs on.
+type process struct {
+	stdout, stderr io.Writer
+	lookupEnv      func(key string) (string, bool)
+	readFile       func(name string) ([]byte, error)
+	listen         func(network, address string) (net.Listener, error)
+	notifyContext  func(parent context.Context, signals ...os.Signal) (context.Context, context.CancelFunc)
+	keaTransport   http.RoundTripper
+	// adoptLogger makes the configured logger the process-wide one, which
+	// also routes the log package through it: net/http's client writes
+	// there, outside any ErrorLog.
+	adoptLogger func(*slog.Logger)
+	build       buildSource
+	now         func() time.Time
+	// runtimeCollectors describe the process itself.
+	runtimeCollectors []prometheus.Collector
+}
 
 // Exit codes. exitUsage is what the flag package uses for a command line it
 // cannot parse.
@@ -34,7 +56,8 @@ var shutdownSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
 // run is the exporter, from the command line to its exit code. name is the
 // program name the usage message starts with, and args the arguments after it.
 func run(name string, args []string, proc process) int {
-	flags, opts := newFlagSet(name, proc.stderr)
+	scrapers := collect.NewScrapers(proc.now)
+	flags, opts := defineFlags(name, proc.stderr, len(scrapers))
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return exitOK
@@ -63,12 +86,12 @@ func run(name string, args []string, proc process) int {
 	for _, err := range append(envProblems, logProblems...) {
 		logger.Warn("configuration problem", "err", err)
 	}
-	return runExporter(opts, proc, logger, build)
+	return runExporter(opts, proc, scrapers, logger, build)
 }
 
-// runExporter serves the exporter that opts describe until a shutdown signal,
-// and returns the exit code.
-func runExporter(opts *options, proc process, logger *slog.Logger, build buildID) int {
+// runExporter serves the exporter that opts describe, scraping Kea with
+// scrapers, until a shutdown signal, and returns the exit code.
+func runExporter(opts *options, proc process, scrapers collect.Scrapers, logger *slog.Logger, build buildID) int {
 	password, err := loadPassword(proc.readFile, opts.keaPasswordFile, opts.keaPassword)
 	if err != nil {
 		logger.Error("could not load the Kea password", "err", err)
@@ -90,29 +113,13 @@ func runExporter(opts *options, proc process, logger *slog.Logger, build buildID
 		return exitFailure
 	}
 	logger.Info("listening", "addr", listener.Addr().String())
-	report := selfReport{log: logger, build: build, now: proc.now}
-	metricsService := newService(settings, listener, proc.keaTransport, report, proc.runtimeCollectors)
+	collector := collect.NewCollector(kea.NewClient(settings, proc.keaTransport), scrapers, logger, proc.now)
+	collectors := append([]prometheus.Collector{collector, buildInfoGauge(build)}, proc.runtimeCollectors...)
+	server := newMetricsServer(collector.MaxScrapeDuration(settings.CommandTimeout()), collectors, listener, logger)
 
-	if err := metricsService.serveUntilSignal(ctx, stop); err != nil {
+	if err := server.serveUntilSignal(ctx, stop); err != nil {
 		logger.Error("http server failed", "err", err)
 		return exitFailure
 	}
 	return exitOK
-}
-
-// newService assembles the exporter that settings describe, serving on
-// listener, reaching Kea through transport, reporting on itself through
-// report, and exporting runtimeCollectors alongside.
-func newService(settings keaSettings, listener net.Listener, transport http.RoundTripper, report selfReport, runtimeCollectors []prometheus.Collector) service {
-	registry := newRegistry(newKeaClient(settings, transport), report, runtimeCollectors)
-	return serviceFor(registry, listener, report.log, maxScrapeDuration(settings.timeout))
-}
-
-// newRegistry returns the registry that /metrics serves: the Kea collector,
-// reporting on itself through report, and runtimeCollectors.
-func newRegistry(kea keaCaller, report selfReport, runtimeCollectors []prometheus.Collector) *prometheus.Registry {
-	reg := prometheus.NewRegistry()
-	reg.MustRegister(newCollector(kea, report))
-	reg.MustRegister(runtimeCollectors...)
-	return reg
 }

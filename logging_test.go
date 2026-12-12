@@ -65,7 +65,7 @@ func TestLogFormatSelectsTheHandler(t *testing.T) {
 	}
 }
 
-func TestLogLevelThreshold(t *testing.T) {
+func TestTheLogLevelIsTheLowestLoggedAndAnUnknownOneIsReported(t *testing.T) {
 	// The level is the lowest one logged, in either format. slog rejects
 	// "warning", the syslog and Python spelling and a very likely typo.
 	// Falling back to info is fine; doing it silently is not, because whoever

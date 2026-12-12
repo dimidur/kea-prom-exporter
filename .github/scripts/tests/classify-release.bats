@@ -6,8 +6,8 @@ source "${BATS_TEST_DIRNAME:?}/helpers.bash"
 
 script="${BATS_TEST_DIRNAME:?}/../classify-release.sh"
 
-# One row: the tag, the tags pushed so far, and what it may move.
-classify_case() {
+# Checks that tag $1, among the tags pushed so far, $2, is classified as $3.
+assert_classified() {
 	echo "# classify $1 among [$2]"
 	# Arrange
 	fresh
@@ -28,15 +28,15 @@ classify_case() {
 	# whether GitHub lists it yet or not, semver order is numeric (0.10 above
 	# 0.9), and only stable tags compete, so a prerelease or junk tag sorting
 	# above a release must not hold it back.
-	classify_case v0.4.0 "v0.3.1 v0.4.0" $'stable=true\nhighest=true\nline-highest=true'
-	classify_case v0.3.2 "v0.4.0 v0.3.2" $'stable=true\nhighest=false\nline-highest=true'
-	classify_case v0.3.1 "v0.3.2 v0.3.1 v0.4.0" $'stable=true\nhighest=false\nline-highest=false'
-	classify_case v0.10.0 "v0.9.0" $'stable=true\nhighest=true\nline-highest=true'
-	classify_case v0.1.5 "v0.10.0 v0.1.4" $'stable=true\nhighest=false\nline-highest=true'
-	classify_case v1.0.0-rc1 "v0.9.0" $'stable=false\nhighest=false\nline-highest=false'
-	classify_case v1.0 "v0.9.0" $'stable=false\nhighest=false\nline-highest=false'
-	classify_case v0.1.0 "" $'stable=true\nhighest=true\nline-highest=true'
-	classify_case v0.4.0 "v0.5.0-rc1 v0.4.1-rc1 v0.4.9x" \
+	assert_classified v0.4.0 "v0.3.1 v0.4.0" $'stable=true\nhighest=true\nline-highest=true'
+	assert_classified v0.3.2 "v0.4.0 v0.3.2" $'stable=true\nhighest=false\nline-highest=true'
+	assert_classified v0.3.1 "v0.3.2 v0.3.1 v0.4.0" $'stable=true\nhighest=false\nline-highest=false'
+	assert_classified v0.10.0 "v0.9.0" $'stable=true\nhighest=true\nline-highest=true'
+	assert_classified v0.1.5 "v0.10.0 v0.1.4" $'stable=true\nhighest=false\nline-highest=true'
+	assert_classified v1.0.0-rc1 "v0.9.0" $'stable=false\nhighest=false\nline-highest=false'
+	assert_classified v1.0 "v0.9.0" $'stable=false\nhighest=false\nline-highest=false'
+	assert_classified v0.1.0 "" $'stable=true\nhighest=true\nline-highest=true'
+	assert_classified v0.4.0 "v0.5.0-rc1 v0.4.1-rc1 v0.4.9x" \
 		$'stable=true\nhighest=true\nline-highest=true'
 }
 
@@ -127,8 +127,8 @@ classify_case() {
 	assert_stderr_line "cannot read the repository's tags"
 }
 
-# One malformed call.
-classify_usage_case() {
+# Checks that a call with these malformed arguments is a usage error.
+assert_classify_usage_error() {
 	echo "# classify [$*]"
 	# Arrange
 	fresh
@@ -145,9 +145,9 @@ classify_usage_case() {
 @test "classify: usage errors" {
 	# Without the tag the script would classify nothing and print false for
 	# all three, which a workflow would take for an answer.
-	classify_usage_case
-	classify_usage_case --stable-only
-	classify_usage_case v0.4.0 extra
+	assert_classify_usage_error
+	assert_classify_usage_error --stable-only
+	assert_classify_usage_error v0.4.0 extra
 }
 
 @test "classify: fails without GITHUB_REPOSITORY" {

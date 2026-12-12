@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fake gh for .github/scripts/test-scripts.sh, keeping its state in ${FAKE}.
+# A fake gh, keeping its state in ${FAKE}.
 #
 # `gh api <endpoint>` prints the file named after the endpoint, with / as _;
 # with --paginate it then prints that file's .page2, as gh runs through the

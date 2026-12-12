@@ -5,7 +5,7 @@
 docs
 *.md
 !README.md
-testdata
+**/testdata
 kea-prom-exporter
 kea-prom-exporter-*
 *.test

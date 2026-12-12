@@ -1,22 +1,23 @@
 #!/usr/bin/env bash
-# Commits raised coverage floors to main, on top of the commit they were
+# Commits updated coverage floors to main, on top of the commit they were
 # measured on: docs/explanation/project.md, "Coverage is held to a ratchet".
 # GitHub refuses the commit once main has moved on, which is tolerated, since
-# the run for the newer commit raises the floors; any other refusal fails.
+# the run for the newer commit updates the floors; any other refusal fails.
 #
 # The floors come from a job that runs the tests and their dependencies, so
-# they are committed only if they keep the ratchet's rule against the
-# baseline committed at that commit: every floor a number from 0 to 100, cap
-# and buffer unchanged, no floor lower than before, and a file's floors
-# dropped only once the file is gone.
+# they are committed only if they are one JSON document that the ratchet's
+# rule permits in place of the baseline committed at that commit (permitted,
+# in ratchet.jq), and every file they add or drop exists or is gone as that
+# implies.
 #
 # Usage:
 #   .github/scripts/commit-floors.sh <measured-commit> <floors> <baseline>
 #
 # measured-commit  the commit the floors were measured on
-# floors           the raised coverage-baseline.json
+# floors           the updated coverage-baseline.json
 # baseline         coverage-baseline.json in a checkout of that commit; a
-#                  file whose floors are dropped is looked for beside it
+#                  file whose floors are added or dropped is looked for in
+#                  that checkout
 #
 # Needs GH_TOKEN and GITHUB_REPOSITORY. Exit status: 1 when the floors break
 # the ratchet's rule, main refuses the commit without having moved on or
@@ -34,43 +35,46 @@ floors="$2"
 baseline="$3"
 repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}"
 
-# Each floor lies between its old one (0 for a new file) and 100. jq orders
-# null and booleans below every number and strings, arrays and objects above,
-# so those bounds admit numbers alone. The two maps must be objects, since
-# to_entries reads an array too; a value jq cannot index makes it fail, which
-# fails the check as well.
-if ! jq -e --slurpfile old "${baseline}" '
-	($old[0]) as $o
-	| .cap == $o.cap and .buffer == $o.buffer
-	and (.files | type) == "object" and (.totals | type) == "object"
-	and all(.totals | to_entries[];
-		.value >= ($o.totals[.key] // 0) and .value <= 100)
-	and all(.files | to_entries[]; .key as $path | .value | to_entries
-		| all(.[]; .value >= ($o.files[$path][.key] // 0) and .value <= 100))
-	' "${floors}" >/dev/null 2>&1; then
-	echo "::error::the raised floors do not keep the ratchet's rule; nothing committed"
+# The floors are read as a whole (--slurp), so a file of several documents is
+# refused rather than judged by its last; anything jq cannot read fails the
+# check as well.
+# shellcheck disable=SC2016 # $old is jq's, not the shell's
+if ! jq -e -s -L "$(dirname "$0")" --slurpfile old "${baseline}" \
+	'include "ratchet"; length == 1 and (.[0] | permitted($old[0]))' "${floors}" >/dev/null 2>&1; then
+	echo "::error::the updated floors do not keep the ratchet's rule; nothing committed"
 	exit 1
 fi
+checkout="$(dirname "${baseline}")"
+# shellcheck disable=SC2016 # $new is jq's, not the shell's
 dropped="$(jq -r --slurpfile new "${floors}" \
-	'(.files | keys) - ($new[0].files | keys) | .[]' "${baseline}")"
+	'(.files // {} | keys) - ($new[0].files | keys) | .[]' "${baseline}")"
 while IFS= read -r path; do
-	if [[ -n "${path}" && -e "$(dirname "${baseline}")/${path}" ]]; then
-		echo "::error::the raised floors drop ${path}, which still exists; nothing committed"
+	if [[ -n "${path}" && -e "${checkout}/${path}" ]]; then
+		echo "::error::the updated floors drop ${path}, which still exists; nothing committed"
 		exit 1
 	fi
 done <<<"${dropped}"
+# shellcheck disable=SC2016 # $old is jq's, not the shell's
+added="$(jq -r --slurpfile old "${baseline}" \
+	'(.files | keys) - ($old[0].files // {} | keys) | .[]' "${floors}")"
+while IFS= read -r path; do
+	if [[ -n "${path}" && ! -e "${checkout}/${path}" ]]; then
+		echo "::error::the updated floors add ${path}, which does not exist; nothing committed"
+		exit 1
+	fi
+done <<<"${added}"
 
 if "$(dirname "$0")/commit-file.sh" main "${measured}" coverage-baseline.json \
-	"${floors}" "ci: raise the coverage floors [skip ci]"; then
+	"${floors}" "ci: update the coverage floors [skip ci]"; then
 	exit 0
 fi
 if ! landed="$(gh api "repos/${repo}/commits/main" --jq .sha)"; then
-	echo "::error::main refused the raised floors, and cannot be read to say why"
+	echo "::error::main refused the updated floors, and cannot be read to say why"
 	exit 1
 fi
 if [[ "${landed}" != "${measured}" ]]; then
-	echo "::notice::main moved on during this run; its next run raises the floors"
+	echo "::notice::main moved on during this run; its next run updates the floors"
 	exit 0
 fi
-echo "::error::main refused the raised floors without having moved on"
+echo "::error::main refused the updated floors without having moved on"
 exit 1
