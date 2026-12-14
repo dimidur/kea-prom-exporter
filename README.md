@@ -148,6 +148,11 @@ Grouped by milestone rather than date.
   checked against a real Kea in CI, so a site that does not follow every
   stable release is supported too; which line, and for how long, is set by
   [ISC's support policy][isc-versions].
+- [ ] Kea's performance monitoring (the `perfmon` hook) for sites that load it
+  with `enable-monitoring` on: how long each stage of answering a query
+  takes. The series multiply per subnet, message pair and event pair, and
+  Kea's statistics carry only the mean, while `perfmon-get-all-durations`
+  also returns the minimum, maximum and count; both shape the design.
 
 ### Contributions welcome
 
