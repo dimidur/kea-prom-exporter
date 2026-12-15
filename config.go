@@ -5,16 +5,16 @@ package main
 //
 // One reason to change: a knob is added, renamed or refused, or its
 // precedence changes. Where the Kea credential comes from is in
-// credentials.go, what makes a --kea-url usable is in control_url.go, and the
-// logger the options configure is in logging.go.
+// credentials.go, what makes a --kea-url usable is in control_url.go, what a
+// duration flag accepts is in duration.go, and the logger the options
+// configure is in logging.go.
 
 import (
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"maps"
-	"slices"
+	"strings"
 	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
@@ -63,7 +63,8 @@ func defineFlags(name string, output io.Writer, commands int) (*flag.FlagSet, *o
 		opts.keaPassword = kea.NewPassword(value)
 		return nil
 	})
-	flags.DurationVar(&opts.keaTimeout, "kea-timeout", kea.DefaultTimeout, fmt.Sprintf("Per-request Kea API timeout. Each control command is bounded separately, so budget %d of these under Prometheus's scrape_timeout.", commands))
+	opts.keaTimeout = kea.DefaultTimeout
+	flags.Var((*duration)(&opts.keaTimeout), "kea-timeout", fmt.Sprintf("Per-request Kea API timeout, as a `duration`. Each control command is bounded separately, so budget %d of these under Prometheus's scrape_timeout.", commands))
 	flags.StringVar(&opts.keaService, "kea-service", supportedService, "Kea service name to scrape. Only "+supportedService+" is implemented.")
 	flags.StringVar(&opts.logLevel, "log-level", "info", "Log level: debug, info, warn or error.")
 	flags.StringVar(&opts.logFormat, "log-format", "text", "Log format: text or json.")
@@ -96,20 +97,14 @@ func (o *options) keaSettings(readFile func(string) ([]byte, error)) (kea.Settin
 	return settings, nil
 }
 
-// envForFlag maps each flag to the environment variable that can set it.
-// Every flag that configures the running exporter is settable this way.
-// Meta-flags that exit immediately, such as --version, are deliberately
-// absent.
-var envForFlag = map[string]string{
-	"listen":            "LISTEN",
-	"kea-url":           "KEA_URL",
-	"kea-user":          "KEA_USER",
-	"kea-password-file": "KEA_PASSWORD_FILE",
-	"kea-password":      "KEA_PASSWORD",
-	"kea-timeout":       "KEA_TIMEOUT",
-	"kea-service":       "KEA_SERVICE",
-	"log-level":         "LOG_LEVEL",
-	"log-format":        "LOG_FORMAT",
+// noEnv holds the flags no environment variable sets: meta-flags that exit
+// immediately and configure nothing. Every other flag has a variable.
+var noEnv = map[string]bool{"version": true}
+
+// envName is the environment variable that sets the flag called name: the
+// name in upper case, with each "-" as "_".
+func envName(name string) string {
+	return strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
 }
 
 // applyEnv fills in flags the command line did not set, from the environment.
@@ -122,30 +117,26 @@ func applyEnv(flags *flag.FlagSet, lookup func(string) (string, bool)) []error {
 	flags.Visit(func(visited *flag.Flag) { explicit[visited.Name] = true })
 
 	var problems []error
-	// Sorted so the diagnostics are stable rather than map-ordered.
-	for _, name := range slices.Sorted(maps.Keys(envForFlag)) {
-		if explicit[name] {
-			continue
+	// VisitAll walks the flags in lexicographical order, so the diagnostics
+	// come in a stable order.
+	flags.VisitAll(func(defined *flag.Flag) {
+		name := defined.Name
+		if explicit[name] || noEnv[name] {
+			return
 		}
-		env := envForFlag[name]
+		env := envName(name)
 		value, ok := lookup(env)
 		if !ok || value == "" {
-			continue
+			return
 		}
-		// Snapshot first: flag.Value implementations assign before returning a
-		// parse error (durationValue.Set does `*d = durationValue(v)`
-		// unconditionally), so a rejected value would leave the flag zeroed
-		// rather than at the value the problem reports it is keeping.
-		previous := flags.Lookup(name).Value.String()
+		// Every flag a variable sets leaves its value unchanged when it
+		// rejects one, so the value it shows afterwards is the one it keeps.
 		if err := flags.Set(name, value); err != nil {
 			// Neither the value nor the flag's error is quoted: either may
 			// hold a password set in the wrong variable.
-			problems = append(problems, fmt.Errorf("%s is not a valid --%s, keeping %s", env, name, previous))
-			if restoreErr := flags.Set(name, previous); restoreErr != nil {
-				problems = append(problems, fmt.Errorf("could not restore --%s to %s: %w", name, previous, restoreErr))
-			}
+			problems = append(problems, fmt.Errorf("%s is not a valid --%s, keeping %s", env, name, defined.Value.String()))
 		}
-	}
+	})
 	return problems
 }
 
