@@ -126,7 +126,7 @@ jobs:
             echo "issue #${existing} already reports this version"
             exit 0
           fi
-          if [[ "${REPLIES}" = true ]]; then
+          if [[ "${REPLIES}" == true ]]; then
             next='The run saved the replies of that Kea in its kea-replies artifact;'
             next+=' the fix adds a unit test that reproduces the failure from them.'
           else
