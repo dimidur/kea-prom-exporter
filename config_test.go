@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -70,26 +69,21 @@ func TestEmptyEnvValueDoesNotOverrideAFlagDefault(t *testing.T) {
 }
 
 func TestEnvIsConsultedInAStableOrder(t *testing.T) {
-	// applyEnv sorts the flag names before walking them, because ranging a map
-	// is randomised and the diagnostics would otherwise reorder between runs.
+	// The environment is consulted in the order the flag names sort, so the
+	// diagnostics never reorder between runs, as they would if the flag set's
+	// map were ranged directly.
 	//
 	// The order is read through the injected lookup, which is called once per
-	// flag in exactly the order the sort establishes.
+	// flag.
 
-	// Arrange
+	// Arrange: registered in an order that is not sorted.
 	flags := flag.NewFlagSet("test", flag.ContinueOnError)
-	for name := range envForFlag {
+	for _, name := range []string{"log-level", "kea-url", "listen"} {
 		flags.String(name, "", "")
 	}
 	parse(t, flags)
 	var queried []string
-	// Env var names in the order their flag names sort. With today's table
-	// that is also the env names' own order, so this pins that the order is
-	// stable, not which of the two names it follows.
-	var want []string
-	for _, name := range slices.Sorted(maps.Keys(envForFlag)) {
-		want = append(want, envForFlag[name])
-	}
+	want := []string{"KEA_URL", "LISTEN", "LOG_LEVEL"}
 
 	// Act
 	applyEnv(flags, func(env string) (string, bool) {
@@ -181,79 +175,64 @@ func TestApplyEnvFillsUnsetFlagsAndReportsBadValues(t *testing.T) {
 	})
 }
 
-// rejectingValue is a flag.Value that refuses every value, including the one
-// it reports holding.
-type rejectingValue struct{}
-
-// String reports the value the flag holds.
-func (rejectingValue) String() string { return "held" }
-
-// Set refuses the value.
-func (rejectingValue) Set(string) error { return errors.New("rejected") }
-
-func TestAFlagThatCannotBeRestoredIsReportedToo(t *testing.T) {
-	// A rejected value is answered by restoring the flag to what it held. If
-	// that restore fails too, the flag's value is no longer what the first
-	// problem says it kept, and that must be reported rather than lost.
+func TestARejectedValueLeavesTheFlagUntouched(t *testing.T) {
+	// applyEnv reports a rejected value as keeping what the flag shows, so
+	// every flag a variable sets must leave its value as it was when it
+	// rejects one. The flag package's own numeric and duration flags do not:
+	// they zero it.
 
 	// Arrange
-	flags := flag.NewFlagSet("test", flag.ContinueOnError)
-	flags.Var(rejectingValue{}, "kea-url", "")
-	parse(t, flags)
+	flags, _ := parsedOptions(t)
+	rejecting := 0
 
-	// Act
-	problems := applyEnv(flags, envOf(map[string]string{"KEA_URL": "http://from-env/"}))
-
-	// Assert
-	if len(problems) != 2 {
-		t.Fatalf("problems = %v, want the rejected value and the failed restore", problems)
-	}
-	if !strings.Contains(problems[1].Error(), "could not restore --kea-url to held") {
-		t.Errorf("second problem = %v, want it to name the flag and the value it could not restore", problems[1])
+	// Act and Assert: per flag, on the production flags.
+	flags.VisitAll(func(defined *flag.Flag) {
+		if noEnv[defined.Name] {
+			return
+		}
+		before := defined.Value.String()
+		if err := flags.Set(defined.Name, "not a value"); err == nil {
+			return
+		}
+		rejecting++
+		if after := defined.Value.String(); after != before {
+			t.Errorf("--%s rejected a value and changed from %q to %q", defined.Name, before, after)
+		}
+	})
+	if rejecting == 0 {
+		t.Fatal("no flag rejected the value; this guard would be vacuous")
 	}
 }
 
-func TestEveryFlagHasAnEnvEquivalent(t *testing.T) {
-	// The container documentation tells people to configure the exporter
-	// through the environment, so a flag with no envForFlag row is a setting
-	// a container cannot reach.
+func TestVersionIsNotReadFromTheEnvironment(t *testing.T) {
+	// --version exits immediately and configures nothing, and VERSION is a
+	// variable containers commonly export for their own use, so it neither
+	// sets the flag nor is reported as a bad value.
 
-	// Arrange
-	// defineFlags, not a hand-written FlagSet: walking a copy would assert a
-	// property of the test's own fixture, and a flag added to config.go with
-	// no envForFlag row would leave it green, which is the one thing it exists
-	// to catch.
-	//
-	// --version is deliberately absent from envForFlag (config.go says so):
-	// it exits immediately and configures nothing. That exemption is asserted
-	// rather than skipped, so silently dropping another flag into it is not
-	// possible.
-	exempt := map[string]bool{"version": true}
-	flags, _ := parsedOptions(t)
+	// Arrange: true is a value --version would accept.
+	flags, opts := parsedOptions(t)
+	env := envOf(map[string]string{"VERSION": "true"})
+	var queried []string
+	lookup := func(name string) (string, bool) {
+		queried = append(queried, name)
+		return env(name)
+	}
 
 	// Act
-	var registered []string
-	flags.VisitAll(func(defined *flag.Flag) {
-		registered = append(registered, defined.Name)
-	})
+	problems := applyEnv(flags, lookup)
 
 	// Assert
-	if len(registered) < 5 {
-		t.Fatalf("found only %d registered flags (%v); this guard would be vacuous", len(registered), registered)
+	if len(problems) != 0 {
+		t.Errorf("problems = %v, want none", problems)
 	}
-	for _, name := range registered {
-		_, mapped := envForFlag[name]
-		switch {
-		case exempt[name] && mapped:
-			t.Errorf("--%s is documented as having no env form but appears in envForFlag", name)
-		case !exempt[name] && !mapped:
-			t.Errorf("flag --%s has no entry in envForFlag", name)
-		}
+	if opts.showVersion {
+		t.Error("VERSION set --version")
 	}
-	for name := range envForFlag {
-		if !slices.Contains(registered, name) {
-			t.Errorf("envForFlag maps %q, which is not a flag", name)
-		}
+	if slices.Contains(queried, "VERSION") {
+		t.Errorf("queried %v, want VERSION never looked up", queried)
+	}
+	if !slices.Contains(queried, "LISTEN") {
+		t.Errorf("queried %v, want the other flags looked up", queried)
 	}
 }
 
@@ -297,24 +276,29 @@ func TestEnvNamesAreTheDocumentedOnes(t *testing.T) {
 	// setting every deployment that uses it silently loses.
 
 	// Arrange
-	documented := map[string]string{
-		"listen":            "LISTEN",
-		"kea-url":           "KEA_URL",
-		"kea-user":          "KEA_USER",
-		"kea-password-file": "KEA_PASSWORD_FILE",
-		"kea-password":      "KEA_PASSWORD",
-		"kea-timeout":       "KEA_TIMEOUT",
-		"kea-service":       "KEA_SERVICE",
-		"log-level":         "LOG_LEVEL",
-		"log-format":        "LOG_FORMAT",
+	documented := []string{
+		"KEA_PASSWORD",
+		"KEA_PASSWORD_FILE",
+		"KEA_SERVICE",
+		"KEA_TIMEOUT",
+		"KEA_URL",
+		"KEA_USER",
+		"LISTEN",
+		"LOG_FORMAT",
+		"LOG_LEVEL",
 	}
+	flags, _ := parsedOptions(t)
+	var queried []string
 
-	// Act
-	mapped := maps.Clone(envForFlag)
+	// Act: the variables applyEnv looks up on the production flags.
+	applyEnv(flags, func(name string) (string, bool) {
+		queried = append(queried, name)
+		return "", false
+	})
 
 	// Assert
-	if !maps.Equal(mapped, documented) {
-		t.Errorf("envForFlag = %v, want the documented %v", mapped, documented)
+	if got := slices.Sorted(slices.Values(queried)); !slices.Equal(got, documented) {
+		t.Errorf("variables looked up = %v, want the documented %v", got, documented)
 	}
 }
 

@@ -20,6 +20,9 @@
     "credentials.go": {
       "statements": 95
     },
+    "duration.go": {
+      "statements": 95
+    },
     "internal/clocktest/clock.go": {
       "statements": 95
     },

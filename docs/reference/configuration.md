@@ -4,11 +4,12 @@ Every flag and its environment variable. How to run the exporter with them is
 in [Running the exporter](../how-to/run.md).
 
 Every flag that configures the running exporter has an environment equivalent,
-and an explicit flag always wins over the environment. A value the environment
-cannot supply, such as an unparseable `KEA_TIMEOUT` or an unrecognised
-`LOG_LEVEL`, is reported at `WARN` and the default is kept, rather than being
-applied silently or zeroed. The exporter takes flags only: a positional
-argument is refused with exit 2, as an unknown flag is.
+named as the flag in upper case with each `-` as `_`, and an explicit flag
+always wins over the environment. A value the environment cannot supply, such
+as an unparseable `KEA_TIMEOUT` or an unrecognised `LOG_LEVEL`, is reported at
+`WARN` and the default is kept, rather than being applied silently or zeroed.
+The exporter takes flags only: a positional argument is refused with exit 2,
+as an unknown flag is.
 
 | Flag | Env | Default | Notes |
 | --- | --- | --- | --- |
