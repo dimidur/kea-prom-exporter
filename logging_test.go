@@ -5,7 +5,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -103,5 +105,29 @@ func TestTheLogLevelIsTheLowestLoggedAndAnUnknownOneIsReported(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestAnUnrecognisedLogSettingIsReportedWithoutItsValue(t *testing.T) {
+	// A password pasted into the wrong variable would be logged by a problem
+	// that quoted the value, so each problem names the flag and the values
+	// it accepts instead.
+
+	// Arrange
+	want := []string{
+		"unrecognised --log-level, using info; valid values are debug, info, warn, error",
+		"unrecognised --log-format, using text; valid values are text and json",
+	}
+
+	// Act
+	_, problems := newLogger(io.Discard, sentinelPassword, sentinelPassword)
+
+	// Assert
+	var got []string
+	for _, problem := range problems {
+		got = append(got, problem.Error())
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("problems = %q, want %q", got, want)
 	}
 }

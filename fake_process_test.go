@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"io/fs"
 	"runtime/debug"
 )
@@ -17,12 +16,12 @@ func envOf(vars map[string]string) func(string) (string, bool) {
 }
 
 // filesOf is a readFile that serves files from a map, and reports any other
-// name as not existing.
+// name as not existing, in the *fs.PathError os.ReadFile returns.
 func filesOf(files map[string]string) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
 		contents, ok := files[name]
 		if !ok {
-			return nil, fmt.Errorf("open %s: %w", name, fs.ErrNotExist)
+			return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 		}
 		return []byte(contents), nil
 	}

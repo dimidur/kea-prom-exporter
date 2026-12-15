@@ -7,8 +7,6 @@ package main
 
 import (
 	"context"
-	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -58,18 +56,8 @@ var shutdownSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
 func run(name string, args []string, proc process) int {
 	scrapers := collect.NewScrapers(proc.now)
 	flags, opts := defineFlags(name, proc.stderr, len(scrapers))
-	if err := flags.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return exitOK
-		}
-		return exitUsage
-	}
-	// Anything after the flags is a mistake, and the flag package stops
-	// parsing at the first one, silently dropping every flag after it.
-	if flags.NArg() > 0 {
-		fmt.Fprintf(proc.stderr, "unexpected argument %q\n", flags.Arg(0))
-		flags.Usage()
-		return exitUsage
+	if code, stop := parseCommandLine(flags, args); stop {
+		return code
 	}
 
 	build := proc.build.resolve()
@@ -92,13 +80,8 @@ func run(name string, args []string, proc process) int {
 // runExporter serves the exporter that opts describe, scraping Kea with
 // scrapers, until a shutdown signal, and returns the exit code.
 func runExporter(opts *options, proc process, scrapers collect.Scrapers, logger *slog.Logger, build buildID) int {
-	password, err := loadPassword(proc.readFile, opts.keaPasswordFile, opts.keaPassword)
+	settings, err := opts.keaSettings(proc.readFile)
 	if err != nil {
-		logger.Error("could not load the Kea password", "err", err)
-		return exitFailure
-	}
-	settings := opts.keaSettings(password)
-	if err := validateConfig(settings); err != nil {
 		logger.Error("invalid configuration", "err", err)
 		return exitFailure
 	}
@@ -109,7 +92,7 @@ func runExporter(opts *options, proc process, scrapers collect.Scrapers, logger 
 	defer stop()
 	listener, err := proc.listen("tcp", opts.listen)
 	if err != nil {
-		logger.Error("could not listen", "addr", opts.listen, "err", err)
+		logger.Error("could not listen", "err", listenFailure(err))
 		return exitFailure
 	}
 	logger.Info("listening", "addr", listener.Addr().String())

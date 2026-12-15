@@ -8,7 +8,16 @@
     "buildinfo.go": {
       "statements": 95
     },
+    "commandline.go": {
+      "statements": 95
+    },
     "config.go": {
+      "statements": 95
+    },
+    "control_url.go": {
+      "statements": 95
+    },
+    "credentials.go": {
       "statements": 95
     },
     "internal/clocktest/clock.go": {
@@ -134,6 +143,9 @@
     "internal/kea/keatest/drift.go": {
       "statements": 95
     },
+    "internal/kea/keatest/echo.go": {
+      "statements": 95
+    },
     "internal/kea/keatest/ha.go": {
       "statements": 95
     },
@@ -141,6 +153,9 @@
       "statements": 95
     },
     "internal/kea/keatest/transport.go": {
+      "statements": 95
+    },
+    "internal/kea/secret.go": {
       "statements": 95
     },
     "internal/logtest/logs.go": {
@@ -155,7 +170,13 @@
     "internal/promtest/read.go": {
       "statements": 95
     },
+    "internal/redact/marker.go": {
+      "statements": 95
+    },
     "internal/tbtest/recording.go": {
+      "statements": 95
+    },
+    "listen.go": {
       "statements": 95
     },
     "logging.go": {
@@ -164,7 +185,7 @@
     "run.go": {
       "statements": 95
     },
-    "secret.go": {
+    "secret_path.go": {
       "statements": 95
     },
     "server.go": {

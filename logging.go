@@ -5,7 +5,7 @@ package main
 // One reason to change: logging policy, meaning levels and format.
 
 import (
-	"fmt"
+	"errors"
 	"io"
 	"log/slog"
 	"strings"
@@ -27,7 +27,7 @@ func parseLogFormat(format string) (logFormat, error) {
 	if strings.EqualFold(format, "text") {
 		return logFormatText, nil
 	}
-	return logFormatText, fmt.Errorf("unrecognised --log-format %q, using text; valid values are text and json", format)
+	return logFormatText, errors.New("unrecognised --log-format, using text; valid values are text and json")
 }
 
 // newLogger builds the process logger, writing to output. An unrecognised
@@ -40,7 +40,7 @@ func newLogger(output io.Writer, level, format string) (*slog.Logger, []error) {
 
 	var parsedLevel slog.Level
 	if err := parsedLevel.UnmarshalText([]byte(level)); err != nil {
-		problems = append(problems, fmt.Errorf("unrecognised --log-level %q, using info; valid values are debug, info, warn, error", level))
+		problems = append(problems, errors.New("unrecognised --log-level, using info; valid values are debug, info, warn, error"))
 		parsedLevel = slog.LevelInfo
 	}
 	parsedFormat, err := parseLogFormat(format)

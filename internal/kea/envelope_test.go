@@ -1,7 +1,7 @@
 package kea
 
 import (
-	"fmt"
+	"bytes"
 	"net/http"
 	"strconv"
 	"strings"
@@ -10,45 +10,24 @@ import (
 
 // Tests for envelope.go: what counts as Kea's reply, and as a failed command.
 
-func TestHTTPErrorBodyIsReportedAndBounded(t *testing.T) {
-	// Kea explains 401/403 in the body. "HTTP 401" alone is the least useful
-	// possible message for the most common misconfiguration, but an
-	// unbounded body would let a proxy's HTML error page into the logs.
-
-	// Arrange
-	long := strings.Repeat("x", errBodyLimit*4)
-
-	// Act
-	_, err := decodeReply("status-get", http.StatusUnauthorized, strings.NewReader(long))
-
-	// Assert
-	if err == nil {
-		t.Fatal("a 401 was accepted")
-	}
-	if !strings.Contains(err.Error(), "HTTP 401") || !strings.Contains(err.Error(), "status-get") {
-		t.Errorf("error does not name the status and the command: %v", err)
-	}
-	if !strings.Contains(err.Error(), "xxxx") {
-		t.Errorf("error does not quote the response body: %v", err)
-	}
-	if count := strings.Count(err.Error(), "x"); count > errBodyLimit {
-		t.Errorf("error quotes %d body bytes, want at most %d", count, errBodyLimit)
-	}
-}
-
-func TestUnreadableReplyIsAnErrorThatSaysWhy(t *testing.T) {
-	// A reply with nothing usable in it is a failure, and its error must still
-	// say which command and what was wrong, since it is all the log will show.
-	tests := []struct {
+func TestAnErrorStatusIsReportedByItsFixedDescription(t *testing.T) {
+	// "HTTP 401" alone says little about the most common misconfiguration,
+	// so the status comes with its fixed description. The body is never
+	// quoted, even Kea's own: a peer that is not Kea may echo the request
+	// back, credentials and all, and Kea's own text adds nothing the status
+	// does not say.
+	cases := []struct {
 		name   string
 		status int
 		body   string
 		want   string
 	}{
-		{"error status with an empty body", http.StatusBadGateway, "", "HTTP 502"},
-		{"success status with a body that is not JSON", http.StatusOK, "<html>", "decode response"},
+		// Kea 3.2.1's own answer to a wrong password.
+		{"Kea's refused credential", http.StatusUnauthorized, `{ "result": 401, "text": "Unauthorized" }`, `kea call "status-get": HTTP 401 (Unauthorized)`},
+		{"an echoed request", http.StatusForbidden, "Authorization: Basic abc\r\n", `kea call "status-get": HTTP 403 (Forbidden)`},
+		{"a status with no description", 599, "Authorization: Basic abc\r\n", `kea call "status-get": HTTP 599`},
 	}
-	for _, testCase := range tests {
+	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
 			body := strings.NewReader(testCase.body)
@@ -57,11 +36,38 @@ func TestUnreadableReplyIsAnErrorThatSaysWhy(t *testing.T) {
 			_, err := decodeReply("status-get", testCase.status, body)
 
 			// Assert
-			if err == nil {
-				t.Fatal("the reply was accepted")
+			if err == nil || err.Error() != testCase.want {
+				t.Errorf("error = %v, want %q", err, testCase.want)
 			}
-			if !strings.Contains(err.Error(), testCase.want) || !strings.Contains(err.Error(), "status-get") {
-				t.Errorf("error = %v, want it to name status-get and contain %q", err, testCase.want)
+		})
+	}
+}
+
+func TestAReplyThatDoesNotDecodeIsReportedByItsKind(t *testing.T) {
+	// json's errors quote the reply, which may hold whatever the peer echoed,
+	// so a reply that does not decode is described by the kind of failure
+	// alone, found by the error's type.
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"no body", "", `kea call "status-get": empty reply`},
+		{"not JSON", "Authorization: Basic abc", `kea call "status-get": reply is not valid JSON`},
+		{"cut short", `[{"result":0`, `kea call "status-get": reply is not valid JSON`},
+		{"not a list", `{"headers": {"Authorization": "Basic abc"}}`, `kea call "status-get": reply is not a list of results`},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			body := strings.NewReader(testCase.body)
+
+			// Act
+			_, err := decodeReply("status-get", http.StatusOK, body)
+
+			// Assert
+			if err == nil || err.Error() != testCase.want {
+				t.Errorf("error = %v, want %q", err, testCase.want)
 			}
 		})
 	}
@@ -107,33 +113,54 @@ func TestOnlyA2xxStatusIsReadAsKeasReply(t *testing.T) {
 	}
 }
 
-func TestKeaResultErrorIsSurfaced(t *testing.T) {
-	// A non-zero `result` is HTTP 200 with a failure inside, and must fail the
-	// scrape with Kea's own explanation rather than be decoded as data.
+func TestAFailedResultIsReportedByItsCode(t *testing.T) {
+	// A non-zero result is HTTP 200 with a failure inside, and must fail the
+	// scrape rather than be decoded as data, empty included. The error names
+	// the code as Kea defines it and never quotes the text beside it, which
+	// a peer that is not Kea may fill with the echoed request.
 	tests := []struct {
-		name   string
 		result int
-		text   string
+		want   string
 	}{
-		{"error", 1, "unable to forward command"},
-		{"unsupported command", 2, "'status-get' command not supported"},
+		{1, `kea "status-get" returned result=1 (error)`},
+		{2, `kea "status-get" returned result=2 (command unsupported)`},
+		{3, `kea "status-get" returned result=3 (empty)`},
+		{4, `kea "status-get" returned result=4 (conflict)`},
+		{5, `kea "status-get" returned result=5 (fatal error)`},
+		{6, `kea "status-get" returned result=6 (not a code Kea defines)`},
+		{-1, `kea "status-get" returned result=-1 (not a code Kea defines)`},
 	}
 	for _, testCase := range tests {
-		t.Run(testCase.name, func(t *testing.T) {
+		t.Run(strconv.Itoa(testCase.result), func(t *testing.T) {
 			// Arrange
-			reply := fmt.Sprintf(`[{"result":%d,"text":%q}]`, testCase.result, testCase.text)
+			reply := `[{"result":` + strconv.Itoa(testCase.result) + `,"text":"Authorization: Basic abc"}]`
 
 			// Act
 			_, err := decodeReply("status-get", http.StatusOK, strings.NewReader(reply))
 
 			// Assert
-			if err == nil {
-				t.Fatalf("result=%d was accepted", testCase.result)
-			}
-			if !strings.Contains(err.Error(), fmt.Sprintf("result=%d", testCase.result)) || !strings.Contains(err.Error(), testCase.text) {
-				t.Errorf("error drops Kea's own explanation: %v", err)
+			if err == nil || err.Error() != testCase.want {
+				t.Errorf("error = %v, want %q", err, testCase.want)
 			}
 		})
+	}
+}
+
+func TestEveryResultCodeKeaDefinesHasADescription(t *testing.T) {
+	// A failed result is reported by its description alone, so a code added
+	// without one would be reported as "".
+
+	// Arrange
+	seen := map[string]bool{}
+
+	// Act
+	for code := range resultCodeCount {
+		seen[code.String()] = true
+	}
+
+	// Assert
+	if seen[""] || seen[resultCodeCount.String()] || len(seen) != int(resultCodeCount) {
+		t.Errorf("descriptions = %v, want one of its own for each of the %d codes Kea defines", seen, resultCodeCount)
 	}
 }
 
@@ -162,7 +189,7 @@ func TestFirstResponseInTheArrayIsTheReply(t *testing.T) {
 	// first entry; any entry after it must not decide the outcome.
 
 	// Arrange
-	const reply = `[{"result":0,"text":"first"},{"result":1,"text":"second"}]`
+	const reply = `[{"result":0,"arguments":{"entry":"first"}},{"result":1,"arguments":{"entry":"second"}}]`
 
 	// Act
 	got, err := decodeReply("status-get", http.StatusOK, strings.NewReader(reply))
@@ -171,7 +198,7 @@ func TestFirstResponseInTheArrayIsTheReply(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decodeReply: %v, want the first entry's success", err)
 	}
-	if got.Text != "first" {
-		t.Errorf("reply text = %q, want the first entry's", got.Text)
+	if want := []byte(`{"entry":"first"}`); !bytes.Equal(got.Arguments, want) {
+		t.Errorf("reply arguments = %s, want the first entry's %s", got.Arguments, want)
 	}
 }

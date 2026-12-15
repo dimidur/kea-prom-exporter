@@ -5,12 +5,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"runtime/debug"
 	"slices"
@@ -23,6 +23,7 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
+	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -244,7 +245,11 @@ func TestRunServesMetricsFromTheConfiguredKea(t *testing.T) {
 	fake.proc.build.readInfo = sentinelBuildInfo
 	clock := &clocktest.Clock{}
 	fake.proc.now = clock.Now
-	fake.proc.keaTransport = keatest.StubTransport{Err: keatest.ErrNoKea, Observe: func(*http.Request) { clock.Advance(time.Second) }}
+	var hosts []string
+	fake.proc.keaTransport = keatest.StubTransport{Err: keatest.ErrNoKea, Observe: func(req *http.Request) {
+		hosts = append(hosts, req.URL.Host)
+		clock.Advance(time.Second)
+	}}
 	wantMetrics := []string{
 		"kea_up 0", `revision="abc123"`, `goversion="go0.0.0-sentinel"`,
 		fmt.Sprintf("kea_scrape_duration_seconds %d", commandsPerScrape),
@@ -266,38 +271,45 @@ func TestRunServesMetricsFromTheConfiguredKea(t *testing.T) {
 			t.Errorf("/metrics = %q, want %s", body, want)
 		}
 	}
+	if want := slices.Repeat([]string{"kea.test:8001"}, 2*commandsPerScrape); !slices.Equal(hosts, want) {
+		t.Errorf("commands sent to %q, want %q", hosts, want)
+	}
 	failed := func(record logRecord) bool {
 		return record.Level == "ERROR" && record.Msg == "control command failed" &&
-			strings.Contains(record.Err, "kea.test:8001") && strings.Contains(record.Err, keatest.ErrNoKea.Error())
+			strings.Contains(record.Err, keatest.ErrNoKea.Error())
 	}
 	if logged := jsonLogRecords(t, fake.stderr.String()); !slices.ContainsFunc(logged, failed) {
-		t.Errorf("logged %+v, want a failed command from the configured Kea through the process's transport", logged)
+		t.Errorf("logged %+v, want a failed command through the process's transport", logged)
 	}
 }
 
 func TestRunSendsKeaTheCredentialsItIsGiven(t *testing.T) {
-	// With --kea-user, the password authenticates every command sent to Kea,
-	// from whichever of the documented sources supplies it: the file, read
-	// through the process, the inline flag, or the environment. A credential
-	// lost between validation and the client is a 401 on every scrape.
+	// The credentials authenticate every command sent to Kea, from whichever
+	// of the documented sources supplies them: the file, read through the
+	// process, the inline flag, the environment, or the URL, whose
+	// credentials never reach the transport inside the URL. A credential
+	// lost between the configuration and the client is a 401 on every
+	// scrape. Which source wins is TestTheCredentialsComeFromTheSourceThatWins.
 	tests := []struct {
 		name  string
 		args  []string
 		files map[string]string
 		env   map[string]string
+		want  string
 	}{
 		{
 			name:  "password file",
-			args:  []string{"--kea-password-file=/run/secrets/kea"},
+			args:  []string{"--kea-user=exporter", "--kea-password-file=/run/secrets/kea"},
 			files: map[string]string{"/run/secrets/kea": "kea-password\n"},
+			want:  "exporter:kea-password",
 		},
+		{name: "inline flag", args: []string{"--kea-user=exporter", "--kea-password=kea-password"}, want: "exporter:kea-password"},
+		{name: "environment", args: []string{"--kea-user=exporter"}, env: map[string]string{"KEA_PASSWORD": "kea-password"}, want: "exporter:kea-password"},
+		{name: "the URL", args: []string{"--kea-url=http://admin:p%40ss@kea.test:8001/"}, want: "admin:p@ss"},
 		{
-			name: "inline flag",
-			args: []string{"--kea-password=kea-password"},
-		},
-		{
-			name: "environment",
-			env:  map[string]string{"KEA_PASSWORD": "kea-password"},
+			name: "--kea-user over the URL's pair",
+			args: []string{"--kea-url=http://admin:" + sentinelPassword + "@kea.test:8001/", "--kea-user=exporter", "--kea-password=kea-password"},
+			want: "exporter:kea-password",
 		},
 	}
 	for _, testCase := range tests {
@@ -305,15 +317,17 @@ func TestRunSendsKeaTheCredentialsItIsGiven(t *testing.T) {
 			// Arrange
 			fake := newFakeProcess(testCase.files, testCase.env)
 			var credentials []string
+			var userinfo []*url.Userinfo
 			fake.proc.keaTransport = keatest.StubTransport{
 				Err: keatest.ErrNoKea,
 				Observe: func(req *http.Request) {
 					user, password, _ := req.BasicAuth()
 					credentials = append(credentials, user+":"+password)
+					userinfo = append(userinfo, req.URL.User)
 				},
 			}
-			want := slices.Repeat([]string{"exporter:kea-password"}, commandsPerScrape)
-			exited := startRun(t, fake, "kea-prom-exporter", append([]string{"--kea-user=exporter"}, testCase.args...)...)
+			want := slices.Repeat([]string{testCase.want}, commandsPerScrape)
+			exited := startRun(t, fake, "kea-prom-exporter", testCase.args...)
 
 			// Act
 			scrapeMetrics(t, fake.listener.dial(t))
@@ -324,6 +338,12 @@ func TestRunSendsKeaTheCredentialsItIsGiven(t *testing.T) {
 			fake.assertExited(t, code, exitOK)
 			if !slices.Equal(credentials, want) {
 				t.Errorf("credentials sent = %q, want %q", credentials, want)
+			}
+			if slices.ContainsFunc(userinfo, func(info *url.Userinfo) bool { return info != nil }) {
+				t.Error("a request's URL still holds the credentials")
+			}
+			if holdsSecret(fake.stderr.String()) || strings.Contains(fake.stderr.String(), "p@ss") {
+				t.Errorf("stderr = %q, want no credential in it", fake.stderr.String())
 			}
 		})
 	}
@@ -417,48 +437,6 @@ func TestRunLogsAtTheConfiguredLevel(t *testing.T) {
 	}
 }
 
-func TestRunAnswersHelpAndBadFlags(t *testing.T) {
-	// -h is a request, not an error, so it exits 0, and its usage counts the
-	// scrape budget in the round's own commands; a command line the flag
-	// package cannot parse exits 2, as Go programs conventionally do, and so
-	// does a stray argument, which would otherwise silently drop every flag
-	// after it. Each says what was wrong, then the usage under the name the
-	// program was run as.
-	tests := []struct {
-		name     string
-		args     []string
-		want     int
-		wantSaid string
-	}{
-		{"help", []string{"-h"}, exitOK, fmt.Sprintf("budget %d of these", commandsPerScrape)},
-		{"unknown flag", []string{"--no-such-flag"}, exitUsage, "flag provided but not defined: -no-such-flag"},
-		{"stray argument", []string{"--log-level=debug", "stray", "--kea-user=exporter"}, exitUsage, `unexpected argument "stray"`},
-		{"a trailing stray argument", []string{"stray"}, exitUsage, `unexpected argument "stray"`},
-		{"--version with a stray argument", []string{"--version", "stray"}, exitUsage, `unexpected argument "stray"`},
-	}
-	for _, testCase := range tests {
-		t.Run(testCase.name, func(t *testing.T) {
-			// Arrange
-			fake := newFakeProcess(nil, nil)
-
-			// Act
-			code := receive(t, startRun(t, fake, "/usr/local/bin/kea-prom-exporter", testCase.args...), "run to exit")
-
-			// Assert
-			fake.assertExited(t, code, testCase.want)
-			if !strings.Contains(fake.stderr.String(), testCase.wantSaid) {
-				t.Errorf("stderr = %q, want it to say %q", fake.stderr.String(), testCase.wantSaid)
-			}
-			if !strings.Contains(fake.stderr.String(), "Usage of /usr/local/bin/kea-prom-exporter:") {
-				t.Errorf("stderr = %q, want the usage under the program's name", fake.stderr.String())
-			}
-			if fake.listened != nil {
-				t.Error("the process listened although its command line was not one to serve")
-			}
-		})
-	}
-}
-
 func TestRunPrintsTheVersionItWasBuiltWith(t *testing.T) {
 	// --version is what a bug report quotes. It goes to stdout, where a script
 	// can read it. The version and revision are the ones injected at build
@@ -516,10 +494,11 @@ func TestRunReportsConfigurationProblemsAndCarriesOn(t *testing.T) {
 }
 
 func TestRunRefusesToStartWithoutWhatItNeeds(t *testing.T) {
-	// A password that cannot be read, settings the exporter cannot run with,
-	// an address it cannot bind and a server that fails each stop the process
-	// with exit 1 and say why, the cause included, rather than serving
-	// something broken. Nothing claims to be listening when the bind failed.
+	// A password that cannot be read, a Kea URL that does not parse, settings
+	// the exporter cannot run with, an address it cannot bind and a server
+	// that fails each stop the process with exit 1 and say why, the cause
+	// included, rather than serving something broken. Nothing claims to be
+	// listening when the bind failed.
 	// Signal handling is taken before the bind, so a SIGTERM once anything
 	// can connect shuts down gracefully, and it is released however the
 	// process then ends.
@@ -529,33 +508,47 @@ func TestRunRefusesToStartWithoutWhatItNeeds(t *testing.T) {
 		adjust      func(*fakeProcess)
 		wantLog     string
 		wantCause   string
-		wantAddr    string
 		served      bool
 		tookSignals bool
 	}{
 		{
 			name:      "unreadable password file",
 			args:      []string{"--kea-password-file=/run/secrets/absent"},
-			wantLog:   "could not load the Kea password",
-			wantCause: "/run/secrets/absent",
+			wantLog:   "invalid configuration",
+			wantCause: "read --kea-password-file: file does not exist",
+		},
+		{
+			name:      "a Kea URL that does not parse",
+			args:      []string{"--kea-url=://no-scheme"},
+			wantLog:   "invalid configuration",
+			wantCause: errKeaURLUnparsable.Error(),
 		},
 		{
 			name:      "a user without a password",
 			args:      []string{"--kea-user=exporter"},
 			wantLog:   "invalid configuration",
-			wantCause: "--kea-user is set but no password",
+			wantCause: errUserWithoutPassword.Error(),
 		},
 		{
 			name: "an address already in use",
 			args: []string{"--listen=:9999"},
 			adjust: func(fake *fakeProcess) {
-				fake.proc.listen = func(string, string) (net.Listener, error) {
-					return nil, errors.New("bind: address already in use")
+				fake.proc.listen = func(network, address string) (net.Listener, error) {
+					return nil, &net.OpError{Op: "listen", Net: network, Err: os.NewSyscallError("bind", syscall.EADDRINUSE)}
 				}
 			},
 			wantLog:     "could not listen",
-			wantCause:   "address already in use",
-			wantAddr:    ":9999",
+			wantCause:   "--listen: bind: address already in use",
+			tookSignals: true,
+		},
+		{
+			name: "an address that is not one",
+			args: []string{"--listen=" + sentinelPassword},
+			adjust: func(fake *fakeProcess) {
+				fake.proc.listen = net.Listen
+			},
+			wantLog:     "could not listen",
+			wantCause:   errListenAddress.Error(),
 			tookSignals: true,
 		},
 		{
@@ -585,11 +578,14 @@ func TestRunRefusesToStartWithoutWhatItNeeds(t *testing.T) {
 			logged := jsonLogRecords(t, fake.stderr.String())
 			refusal := func(record logRecord) bool {
 				return record.Level == "ERROR" && record.Msg == testCase.wantLog &&
-					strings.Contains(record.Err, testCase.wantCause) && record.Addr == testCase.wantAddr
+					strings.Contains(record.Err, testCase.wantCause) && record.Addr == ""
 			}
 			if !slices.ContainsFunc(logged, refusal) {
-				t.Errorf("logged %+v, want an error saying %q with the cause %q and address %q",
-					logged, testCase.wantLog, testCase.wantCause, testCase.wantAddr)
+				t.Errorf("logged %+v, want an error saying %q with the cause %q and no address",
+					logged, testCase.wantLog, testCase.wantCause)
+			}
+			if holdsSecret(fake.stderr.String()) || strings.Contains(fake.stderr.String(), "9999") {
+				t.Errorf("stderr = %q, want no value of a setting in it", fake.stderr.String())
 			}
 			if listening := hasRecord(logged, "INFO", "listening"); listening != testCase.served {
 				t.Errorf("listening logged = %v, want %v; logged %+v", listening, testCase.served, logged)
@@ -622,5 +618,269 @@ func TestRunGivesAZeroKeaTimeoutTheDefaultShutdownGrace(t *testing.T) {
 	shutdown := func(record logRecord) bool { return record.Msg == "shutting down" && record.Grace == want }
 	if logged := jsonLogRecords(t, fake.stderr.String()); !slices.ContainsFunc(logged, shutdown) {
 		t.Errorf("logged %+v, want shutting down with a grace of %v", logged, want)
+	}
+}
+
+func TestRunRefusesAListenAddressFromTheEnvironmentWithoutQuotingIt(t *testing.T) {
+	// LISTEN is set where a password may be pasted by mistake, so an address
+	// the system cannot use is refused by naming the setting, never its
+	// value.
+
+	// Arrange
+	fake := newFakeProcess(nil, map[string]string{"LISTEN": sentinelPassword})
+	fake.proc.listen = net.Listen
+
+	// Act
+	code := runToExit(t, fake, "--log-format=json")
+
+	// Assert
+	fake.assertExited(t, code, exitFailure)
+	refusal := func(record logRecord) bool {
+		return record.Msg == "could not listen" && record.Err == errListenAddress.Error()
+	}
+	if !slices.ContainsFunc(jsonLogRecords(t, fake.stderr.String()), refusal) || holdsSecret(fake.stderr.String()) {
+		t.Errorf("stderr = %q, want %q and no value", fake.stderr.String(), errListenAddress)
+	}
+}
+
+// secretRefusals are command lines the exporter refuses to start with, each
+// holding sentinelPassword as a secret or its location, with the record that
+// refuses each and the fixed error it logs.
+var secretRefusals = []struct {
+	name, message, err string
+	args               []string
+}{
+	{
+		name:    "a password in a Kea URL that does not parse",
+		args:    []string{"--kea-url=http://admin:" + sentinelPassword + "%zz@127.0.0.1:1/"},
+		message: "invalid configuration",
+		err:     errKeaURLUnparsable.Error(),
+	},
+	{
+		name:    "credentials read as a scheme and an opaque part",
+		args:    []string{"--kea-url=exporter:" + sentinelPassword + "@kea.test:8001"},
+		message: "invalid configuration",
+		err:     errKeaURLNotHTTP.Error(),
+	},
+	{
+		name:    "an opaque URL with credentials",
+		args:    []string{"--kea-url=http:admin:" + sentinelPassword + "@kea.test"},
+		message: "invalid configuration",
+		err:     errKeaURLNotHTTP.Error(),
+	},
+	{
+		name:    "a password pasted where the URL belongs",
+		args:    []string{"--kea-url=" + sentinelPassword},
+		message: "invalid configuration",
+		err:     errKeaURLNotHTTP.Error(),
+	},
+	{
+		name:    "the URL's credentials when nothing else is wrong with it",
+		args:    []string{"--kea-url=http://admin:" + sentinelPassword + "@kea.test:8001/", "--kea-service=dhcp6"},
+		message: "invalid configuration",
+		err:     "unsupported --kea-service; only dhcp4 is implemented",
+	},
+	{
+		name:    "a password pasted where the service belongs",
+		args:    []string{"--kea-service=" + sentinelPassword},
+		message: "invalid configuration",
+		err:     "unsupported --kea-service; only dhcp4 is implemented",
+	},
+	{
+		name:    "a password in the URL without a user",
+		args:    []string{"--kea-url=http://:" + sentinelPassword + "@127.0.0.1:1/"},
+		message: "invalid configuration",
+		err:     errKeaURLPasswordWithoutUser.Error(),
+	},
+	{
+		name:    "--kea-user, which does not take the URL's password",
+		args:    []string{"--kea-url=http://admin:" + sentinelPassword + "@kea.test:8001/", "--kea-user=exporter"},
+		message: "invalid configuration",
+		err:     errUserWithoutPassword.Error(),
+	},
+	{
+		name:    "the path of a missing password file",
+		args:    []string{"--kea-password-file=/nonexistent/" + sentinelPassword},
+		message: "invalid configuration",
+		err:     "read --kea-password-file: file does not exist",
+	},
+	{
+		name:    "the password where its file's path belongs",
+		args:    []string{"--kea-password-file=" + sentinelPassword},
+		message: "invalid configuration",
+		err:     "read --kea-password-file: file does not exist",
+	},
+}
+
+func TestRunExporterLogsNoSecretWhenItRefusesToStart(t *testing.T) {
+	// A Kea URL may hold a password, and a password file's path locates the
+	// secret, or is the password when someone puts it there by mistake.
+	// Refusing either, the exporter logs a fixed error that names the flag,
+	// and no record holds the secret, its token or its location.
+	for _, testCase := range secretRefusals {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange: the shutdown signal is already delivered, so a run that
+			// serves instead of refusing ends rather than hanging the suite.
+			fake := newFakeProcess(nil, nil)
+			fake.deliverSignal()
+			_, opts := parsedOptions(t, testCase.args...)
+			logger, records := logtest.CapturingLogger(slog.LevelDebug)
+
+			// Act
+			code := runExporter(opts, fake.proc, collect.NewScrapers(clocktest.Stopped), logger, testBuild)
+
+			// Assert
+			fake.assertExited(t, code, exitFailure)
+			if logged := records.Values(testCase.message, "err"); !slices.Equal(logged, []string{testCase.err}) {
+				t.Errorf("%q logged with err %q, want %q", testCase.message, logged, testCase.err)
+			}
+			for _, record := range records.All() {
+				for key, value := range record.Attrs {
+					if holdsSecret(value.String()) {
+						t.Errorf("record %q holds the secret in %s: %s", record.Message, key, value)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestRunLogsNoSecretWhenAScrapeFails(t *testing.T) {
+	// A failed command is logged on every scrape, so whatever it says must
+	// hold no credential: not a password a mistyped URL carries in its path,
+	// and not the Authorization header an upstream echoes back, whether the
+	// credentials came from the flags or from the URL.
+	type scrape struct {
+		name      string
+		args      []string
+		transport http.RoundTripper
+	}
+	tests := []scrape{{
+		name:      "a password in the URL's path",
+		args:      []string{"--kea-url=http://admin:1234/" + sentinelPassword + "@kea.test:1/"},
+		transport: keatest.StubTransport{Err: keatest.ErrNoKea},
+	}}
+	credentials := []struct {
+		source string
+		args   []string
+	}{
+		{"flag", []string{"--kea-user=exporter", "--kea-password=" + sentinelPassword}},
+		{"URL", []string{"--kea-url=http://admin:" + sentinelPassword + "@kea.test:8001/"}},
+		{"sentinel user", []string{"--kea-url=http://" + sentinelPassword + ":" + sentinelPassword + "@kea.test:8001/"}},
+	}
+	for _, credential := range credentials {
+		for _, status := range []int{http.StatusUnauthorized, http.StatusOK} {
+			for _, echo := range keatest.Echoes() {
+				tests = append(tests, scrape{
+					name:      fmt.Sprintf("%s credentials echoed %s under %d", credential.source, echo, status),
+					args:      credential.args,
+					transport: keatest.EchoingTransport{Status: status, Echo: echo},
+				})
+			}
+		}
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			fake := newFakeProcess(nil, nil)
+			fake.proc.keaTransport = testCase.transport
+			exited := startRun(t, fake, "kea-prom-exporter", append(testCase.args, "--log-format=json")...)
+
+			// Act
+			scrapeMetrics(t, fake.listener.dial(t))
+			fake.deliverSignal()
+			code := receive(t, exited, "run to exit")
+
+			// Assert
+			fake.assertExited(t, code, exitOK)
+			if !hasRecord(jsonLogRecords(t, fake.stderr.String()), "ERROR", "control command failed") {
+				t.Errorf("stderr = %q, want the failed commands logged", fake.stderr.String())
+			}
+			if holdsSecret(fake.stderr.String()) {
+				t.Errorf("stderr = %q, want no credential in it", fake.stderr.String())
+			}
+		})
+	}
+}
+
+func TestRunWritesNoSecretToStderr(t *testing.T) {
+	// Whatever writes to stderr, in either log format, before the logger
+	// exists or after, the secrets a refused command line holds stay out of
+	// it: a log collector keeps everything the process writes there.
+	type commandLine struct {
+		name string
+		args []string
+	}
+	commandLines := []commandLine{
+		{"a password split from its flag", []string{"--kea-password=", sentinelPassword}},
+		{"a password where a flag belongs", []string{"--kea-password=abc", "-" + sentinelPassword}},
+		{"a password as a value the flag refuses", []string{"--kea-timeout=" + sentinelPassword}},
+	}
+	for _, refusal := range secretRefusals {
+		commandLines = append(commandLines, commandLine{refusal.name, refusal.args})
+	}
+	for _, format := range []string{"text", "json"} {
+		for _, testCase := range commandLines {
+			t.Run(format+"/"+testCase.name, func(t *testing.T) {
+				// Arrange
+				fake := newFakeProcess(nil, nil)
+				args := append([]string{"--log-format=" + format}, testCase.args...)
+
+				// Act
+				code := runToExit(t, fake, args...)
+
+				// Assert
+				if code == exitOK {
+					t.Errorf("exit code = %d, want a refusal", code)
+				}
+				if holdsSecret(fake.stderr.String()) {
+					t.Errorf("stderr = %q, want no secret in it", fake.stderr.String())
+				}
+			})
+		}
+	}
+}
+
+func TestRunWarnsOfABadSettingWithoutQuotingIt(t *testing.T) {
+	// A setting the exporter cannot use falls back to its default with a
+	// warning, and a password pasted into the wrong variable or flag must
+	// not be logged by it: the warning names the setting and what it
+	// accepts, never the value.
+	tests := []struct {
+		name string
+		args []string
+		env  map[string]string
+		want string
+	}{
+		{name: "KEA_TIMEOUT", env: map[string]string{"KEA_TIMEOUT": sentinelPassword}, want: "KEA_TIMEOUT is not a valid --kea-timeout, keeping 5s"},
+		{
+			name: "LOG_LEVEL",
+			env:  map[string]string{"LOG_LEVEL": sentinelPassword},
+			want: "unrecognised --log-level, using info; valid values are debug, info, warn, error",
+		},
+		{
+			name: "--log-format",
+			args: []string{"--log-format=" + sentinelPassword},
+			want: "unrecognised --log-format, using text; valid values are text and json",
+		},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			fake := newFakeProcess(nil, testCase.env)
+			fake.deliverSignal()
+
+			// Act
+			code := runToExit(t, fake, testCase.args...)
+
+			// Assert
+			fake.assertExited(t, code, exitOK)
+			if !strings.Contains(fake.stderr.String(), testCase.want) {
+				t.Errorf("stderr = %q, want the warning %q", fake.stderr.String(), testCase.want)
+			}
+			if holdsSecret(fake.stderr.String()) {
+				t.Errorf("stderr = %q, want no secret in it", fake.stderr.String())
+			}
+		})
 	}
 }

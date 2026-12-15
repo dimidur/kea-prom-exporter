@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -119,8 +122,8 @@ func TestApplyEnvFillsUnsetFlagsAndReportsBadValues(t *testing.T) {
 		if len(problems) != 0 {
 			t.Errorf("problems = %v, want none", problems)
 		}
-		if opts.keaURL != "http://from-env/" {
-			t.Errorf("kea-url = %q, want the env value", opts.keaURL)
+		if got := opts.keaURL.String(); got != "http://from-env/" {
+			t.Errorf("kea-url = %q, want the env value", got)
 		}
 		if opts.keaTimeout != 12*time.Second {
 			t.Errorf("kea-timeout = %v, want 12s", opts.keaTimeout)
@@ -135,8 +138,8 @@ func TestApplyEnvFillsUnsetFlagsAndReportsBadValues(t *testing.T) {
 		applyEnv(flags, envOf(map[string]string{"KEA_URL": "http://from-env/"}))
 
 		// Assert
-		if opts.keaURL != "http://from-flag/" {
-			t.Errorf("kea-url = %q, want the flag value", opts.keaURL)
+		if got := opts.keaURL.String(); got != "http://from-flag/" {
+			t.Errorf("kea-url = %q, want the flag value", got)
 		}
 	})
 
@@ -155,20 +158,22 @@ func TestApplyEnvFillsUnsetFlagsAndReportsBadValues(t *testing.T) {
 	})
 
 	t.Run("a rejected value is reported and the default kept", func(t *testing.T) {
-		// Arrange: the problem names the variable, its value, the flag and
-		// the value kept, which is the only place the value in effect shows.
+		// Arrange: the problem names the variable, the flag and the value
+		// kept, which is the only place the value in effect shows, and never
+		// the value refused, which may be a password set in the wrong
+		// variable.
 		flags, opts := parsedOptions(t)
-		const wantProblem = `KEA_TIMEOUT="twelve" is not a valid --kea-timeout, keeping 5s`
+		const wantProblem = "KEA_TIMEOUT is not a valid --kea-timeout, keeping 5s"
 
 		// Act
-		problems := applyEnv(flags, envOf(map[string]string{"KEA_TIMEOUT": "twelve", "LOG_LEVEL": ""}))
+		problems := applyEnv(flags, envOf(map[string]string{"KEA_TIMEOUT": sentinelPassword, "LOG_LEVEL": ""}))
 
 		// Assert
 		if len(problems) != 1 {
 			t.Fatalf("problems = %v, want exactly 1", problems)
 		}
-		if !strings.Contains(problems[0].Error(), wantProblem) {
-			t.Errorf("problem = %v, want it to say %s", problems[0], wantProblem)
+		if problems[0].Error() != wantProblem {
+			t.Errorf("problem = %v, want %s", problems[0], wantProblem)
 		}
 		if opts.keaTimeout != 5*time.Second {
 			t.Errorf("kea-timeout = %v, want the default kept after a bad value", opts.keaTimeout)
@@ -330,20 +335,20 @@ func TestTimeoutFallbackIsTheDocumentedDefault(t *testing.T) {
 	}
 }
 
-func TestKeaServiceDefaultPassesValidation(t *testing.T) {
-	// Started with no flags, the exporter must run: a --kea-service default
-	// that validateConfig refuses would stop every deployment that does not
-	// set it.
+func TestTheDefaultsAreSettingsTheExporterRunsWith(t *testing.T) {
+	// Started with no flags, the exporter must run: a --kea-url or
+	// --kea-service default that keaSettings refuses would stop every
+	// deployment that does not set it.
 
 	// Arrange
-	defined := registeredFlag(t, "kea-service")
+	_, opts := parsedOptions(t)
 
 	// Act
-	err := validateConfig(kea.Settings{Service: defined.DefValue})
+	_, err := opts.keaSettings(filesOf(nil))
 
 	// Assert
 	if err != nil {
-		t.Errorf("the default --kea-service=%s is refused: %v", defined.DefValue, err)
+		t.Errorf("the default --kea-url and --kea-service are refused: %v", err)
 	}
 }
 
@@ -352,21 +357,56 @@ func TestKeaSettingsCarryWhatTheFlagsSay(t *testing.T) {
 	// the way is one the command line accepts and the exporter then ignores.
 
 	// Arrange
-	_, opts := parsedOptions(t, "--kea-url=http://kea.test:8001/", "--kea-user=exporter", "--kea-service=dhcp6", "--kea-timeout=3s")
+	_, opts := parsedOptions(t, "--kea-url=http://kea.test:8001/", "--kea-user=exporter", "--kea-password=kea-password", "--kea-timeout=3s")
 	want := kea.Settings{
-		URL:      "http://kea.test:8001/",
+		URL:      url.URL{Scheme: "http", Host: "kea.test:8001", Path: "/"},
 		User:     "exporter",
-		Password: "kea-password",
-		Service:  "dhcp6",
+		Password: opts.keaPassword,
+		Service:  supportedService,
 		Timeout:  3 * time.Second,
 	}
 
 	// Act
-	settings := opts.keaSettings("kea-password")
+	settings, err := opts.keaSettings(filesOf(nil))
 
 	// Assert
+	if err != nil {
+		t.Fatalf("keaSettings: %v", err)
+	}
 	if settings != want {
 		t.Errorf("settings = %+v, want %+v", settings, want)
+	}
+}
+
+func TestKeaSettingsRefuseWithTheFirstProblemFound(t *testing.T) {
+	// Settings the exporter cannot run with stop it at start, where the
+	// error names the setting, rather than surface later as failed or empty
+	// scrapes; the URL is checked first, then the credentials, then the
+	// service.
+	tests := []struct {
+		name string
+		args []string
+		want error
+	}{
+		{"an unusable URL", []string{"--kea-url=" + sentinelPassword, "--kea-user=exporter", "--kea-service=dhcp6"}, errKeaURLNotHTTP},
+		{"a user without a password", []string{"--kea-user=exporter", "--kea-service=dhcp6"}, errUserWithoutPassword},
+		{"dhcp6 service", []string{"--kea-service=dhcp6"}, errUnsupportedService},
+		{"empty service", []string{"--kea-service="}, errUnsupportedService},
+		{"a password pasted as the service", []string{"--kea-service=" + sentinelPassword}, errUnsupportedService},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			_, opts := parsedOptions(t, testCase.args...)
+
+			// Act
+			_, err := opts.keaSettings(filesOf(nil))
+
+			// Assert
+			if !errors.Is(err, testCase.want) {
+				t.Errorf("keaSettings error = %v, want %v", err, testCase.want)
+			}
+		})
 	}
 }
 
@@ -398,39 +438,68 @@ func TestFlagHelpStatesWhatTheCodeUses(t *testing.T) {
 	}
 }
 
-func TestValidateConfigRefusesSettingsTheExporterCannotRunWith(t *testing.T) {
-	// Settings the exporter cannot run with must stop the process at start,
-	// where the error names the flag, rather than surface later as failed or
-	// empty scrapes. The rows name the settings validateConfig refuses.
+func TestNoSecretFlagPrintsItsValue(t *testing.T) {
+	// Whatever prints a flag's value, such as the problem applyEnv reports
+	// for a value it refuses, or the usage's defaults, must not print a
+	// password or where it is kept: each flag that holds one prints its
+	// value as nothing, or as the URL without its credentials. Nor do the
+	// options, printed or logged whole.
+
+	// Arrange
+	flags, opts := parsedOptions(t,
+		"--kea-password="+sentinelPassword,
+		"--kea-password-file=/run/secrets/"+sentinelPassword,
+		"--kea-url=http://admin:"+sentinelPassword+"@kea.test:8001/")
+	var usage strings.Builder
+	flags.SetOutput(&usage)
+
+	// Act
+	var printed []string
+	for _, name := range []string{"kea-password", "kea-password-file", "kea-url"} {
+		printed = append(printed, flags.Lookup(name).Value.String())
+	}
+	flags.Usage()
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%p"} {
+		printed = append(printed, fmt.Sprintf(verb, *opts))
+	}
+	var logged bytes.Buffer
+	slog.New(slog.NewJSONHandler(&logged, nil)).Info("options", "options", *opts)
+	slog.New(slog.NewTextHandler(&logged, nil)).Info("options", "options", *opts)
+
+	// Assert
+	for _, text := range append(printed, usage.String(), logged.String()) {
+		if holdsSecret(text) {
+			t.Errorf("printed %q, want no password or path in it", text)
+		}
+	}
+	if opts.keaPassword.IsZero() || opts.keaPasswordFile.IsZero() || opts.keaURL.password.IsZero() {
+		t.Error("a flag's secret was not kept")
+	}
+}
+
+func TestOnlyTheImplementedServiceIsAccepted(t *testing.T) {
+	// Only dhcp4 is implemented; any other service is refused by a message
+	// that names the flag and never the value, which may be a password
+	// pasted into the wrong setting.
 	tests := []struct {
-		name     string
-		user     string
-		password string
-		service  string
-		wantFlag string // empty when the settings are accepted
+		service string
+		want    error
 	}{
-		{"no auth", "", "", supportedService, ""},
-		{"user and password", "exporter", "kea-password", supportedService, ""},
-		{"user without a password", "exporter", "", supportedService, "--kea-user"},
-		{"dhcp6 service", "", "", "dhcp6", "--kea-service"},
-		{"empty service", "", "", "", "--kea-service"},
+		{supportedService, nil},
+		{"dhcp6", errUnsupportedService},
+		{"", errUnsupportedService},
 	}
 	for _, testCase := range tests {
-		t.Run(testCase.name, func(t *testing.T) {
+		t.Run(testCase.service, func(t *testing.T) {
 			// Arrange
-			settings := kea.Settings{User: testCase.user, Password: testCase.password, Service: testCase.service}
+			service := testCase.service
 
 			// Act
-			err := validateConfig(settings)
+			err := refuseUnsupportedService(service)
 
 			// Assert
-			switch {
-			case testCase.wantFlag == "" && err != nil:
-				t.Errorf("validateConfig refused valid settings: %v", err)
-			case testCase.wantFlag != "" && err == nil:
-				t.Error("validateConfig accepted the settings, want an error")
-			case testCase.wantFlag != "" && !strings.Contains(err.Error(), testCase.wantFlag):
-				t.Errorf("error %q does not name %s", err, testCase.wantFlag)
+			if !errors.Is(err, testCase.want) {
+				t.Errorf("refuseUnsupportedService(%q) = %v, want %v", service, err, testCase.want)
 			}
 		})
 	}

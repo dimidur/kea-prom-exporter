@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +18,20 @@ import (
 )
 
 // Tests for client.go: sending a command, and what comes back from it.
+
+// keaExample is the URL of a Kea control socket, as parsed from
+// "http://kea.example/".
+var keaExample = url.URL{Scheme: "http", Host: "kea.example", Path: "/"}
+
+// parsedURL is raw parsed, failing the test if it does not parse.
+func parsedURL(t *testing.T, raw string) url.URL {
+	t.Helper()
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		t.Fatalf("parse %q: %v", raw, err)
+	}
+	return *parsed
+}
 
 // trackedBody is a response body that records whether it was closed and how
 // much of it was still unread at that moment. A read after Close is what a
@@ -45,7 +62,7 @@ func TestCallReturnsTheArgumentsOfKeasReply(t *testing.T) {
 
 	// Arrange
 	body := io.NopCloser(bytes.NewReader(keatest.Reply(t, keatest.StatusGet)))
-	client := NewClient(Settings{URL: "http://kea.example/"}, keatest.StubTransport{Status: http.StatusOK, Body: body})
+	client := NewClient(Settings{URL: keaExample}, keatest.StubTransport{Status: http.StatusOK, Body: body})
 
 	// Act
 	arguments, err := client.Call(t.Context(), "status-get")
@@ -64,13 +81,10 @@ func TestCommandIsValidJSONWhateverTheServiceName(t *testing.T) {
 	// a quote in it would change the command actually sent.
 
 	// Arrange
-	client := NewClient(Settings{URL: "http://kea.example/", Service: `dhcp4","injected":"`}, nil)
+	client := NewClient(Settings{URL: keaExample, Service: `dhcp4","injected":"`}, nil)
 
 	// Act
-	req, cancel, err := client.newRequest(t.Context(), "status-get")
-	if err != nil {
-		t.Fatalf("newRequest: %v", err)
-	}
+	req, cancel := client.newRequest(t.Context(), "status-get")
 	defer cancel()
 	body, err := io.ReadAll(req.Body)
 	if err != nil {
@@ -90,25 +104,121 @@ func TestCommandIsValidJSONWhateverTheServiceName(t *testing.T) {
 	}
 }
 
-func TestMalformedURLFailsTheCallBeforeAnythingIsSent(t *testing.T) {
-	// --kea-url is not parsed until the first scrape, so a typo in it must
-	// surface as a failed command that says what went wrong, without
-	// anything being sent.
+func TestTheRequestIsTheOneNewRequestBuildsFromTheURL(t *testing.T) {
+	// The URL arrives parsed and is set on the request rather than parsed
+	// again, so the request must still be the one NewRequestWithContext
+	// builds from the URL's text: the same target and Host header, an empty
+	// port trimmed from both, and a body whose length is known and which a
+	// redirect can send again.
 
 	// Arrange
-	var sent bool
-	transport := keatest.StubTransport{Err: keatest.ErrNoKea, Observe: func(*http.Request) { sent = true }}
-	client := NewClient(Settings{URL: "://no-scheme", Service: "dhcp4"}, transport)
+	const raw = "http://kea.example:/control?socket=dhcp4"
+	client := NewClient(Settings{URL: parsedURL(t, raw), Service: "dhcp4"}, nil)
+	body, err := json.Marshal(requestBody{Command: "status-get", Service: []string{"dhcp4"}})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	want, err := http.NewRequestWithContext(t.Context(), http.MethodPost, raw, bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("NewRequestWithContext: %v", err)
+	}
 
 	// Act
-	_, err := client.Call(t.Context(), "status-get")
+	req, cancel := client.newRequest(t.Context(), "status-get")
+	defer cancel()
 
 	// Assert
-	if err == nil || !strings.Contains(err.Error(), "build request") {
-		t.Errorf("Call error = %v, want it to report the unusable URL", err)
+	if *req.URL != *want.URL || req.Host != want.Host {
+		t.Errorf("request to %s with Host %q, want %s with Host %q", req.URL, req.Host, want.URL, want.Host)
 	}
-	if sent {
-		t.Error("a request was sent although the URL could not be used")
+	if req.Proto != want.Proto || req.ProtoMajor != want.ProtoMajor || req.ProtoMinor != want.ProtoMinor {
+		t.Errorf("protocol = %s, want %s", req.Proto, want.Proto)
+	}
+	if req.ContentLength != want.ContentLength || req.GetBody == nil {
+		t.Fatalf("content length = %d with GetBody set %v, want %d and set", req.ContentLength, req.GetBody != nil, want.ContentLength)
+	}
+	replayed, err := req.GetBody()
+	if err != nil {
+		t.Fatalf("GetBody: %v", err)
+	}
+	if again, _ := io.ReadAll(replayed); !bytes.Equal(again, body) {
+		t.Errorf("GetBody gives %s, want the body %s", again, body)
+	}
+}
+
+func TestEveryRequestHasItsOwnURL(t *testing.T) {
+	// A request's URL may be changed by whatever handles it, such as a
+	// redirect, and the client's settings must not change with it, or the
+	// next command would go wherever the last one was sent.
+
+	// Arrange
+	client := NewClient(Settings{URL: keaExample, Service: "dhcp4"}, nil)
+	req, cancel := client.newRequest(t.Context(), "status-get")
+	defer cancel()
+
+	// Act
+	req.URL.Host = "elsewhere.example"
+
+	// Assert
+	if client.settings.URL.Host != keaExample.Host {
+		t.Errorf("the client's URL host is %q after its request's changed, want %q", client.settings.URL.Host, keaExample.Host)
+	}
+}
+
+func TestAReplyThatEchoesTheCredentialsDoesNotCarryThemIntoTheError(t *testing.T) {
+	// The collector logs a failed call's error. An upstream that echoes the
+	// request puts the Authorization header in its reply, even in the text
+	// of a reply shaped like Kea's, and the base64 in it is the password, so
+	// the error carries nothing of the reply, under an error status or
+	// under 200.
+	for _, status := range []int{http.StatusUnauthorized, http.StatusOK} {
+		for _, echo := range keatest.Echoes() {
+			t.Run(strconv.Itoa(status)+"/"+echo.String(), func(t *testing.T) {
+				// Arrange
+				settings := Settings{URL: keaExample, User: "exporter", Password: NewPassword(sentinel), Service: "dhcp4"}
+				client := NewClient(settings, keatest.EchoingTransport{Status: status, Echo: echo})
+
+				// Act
+				_, err := client.Call(t.Context(), "status-get")
+
+				// Assert
+				if err == nil {
+					t.Fatal("the echo was accepted as Kea's reply")
+				}
+				if keatest.HoldsCredential(err.Error(), "exporter", sentinel) {
+					t.Errorf("Call error = %v, want no part of the credential in it", err)
+				}
+			})
+		}
+	}
+}
+
+func TestNewClientDropsCredentialsInTheURL(t *testing.T) {
+	// url.Userinfo prints its password, so a client that kept credentials
+	// in its URL would show them wherever it is printed; and the client
+	// sends only the credentials it is configured with.
+
+	// Arrange
+	settings := Settings{URL: parsedURL(t, "http://admin:"+sentinel+"@kea.example/"), Service: "dhcp4"}
+	var userinfo *url.Userinfo
+	var sentAuth bool
+	transport := keatest.StubTransport{Err: keatest.ErrNoKea, Observe: func(req *http.Request) {
+		userinfo = req.URL.User
+		_, _, sentAuth = req.BasicAuth()
+	}}
+
+	// Act
+	client := NewClient(settings, transport)
+	_, _ = client.Call(t.Context(), "status-get")
+
+	// Assert
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
+		if printed := fmt.Sprintf(verb, client); leaks(printed) || strings.Contains(printed, "admin") {
+			t.Errorf("Sprintf(%q, client) = %q, want no credential in it", verb, printed)
+		}
+	}
+	if userinfo != nil || sentAuth {
+		t.Errorf("request URL userinfo = %v, basic auth sent %v; want neither", userinfo, sentAuth)
 	}
 }
 
@@ -118,14 +228,11 @@ func TestRequestIsPostedAsJSONUnderItsOwnDeadline(t *testing.T) {
 	// holds the scrape forever.
 
 	// Arrange
-	client := NewClient(Settings{URL: "http://kea.example/", Service: "dhcp4", Timeout: time.Minute}, nil)
+	client := NewClient(Settings{URL: keaExample, Service: "dhcp4", Timeout: time.Minute}, nil)
 	before := time.Now()
 
 	// Act
-	req, cancel, err := client.newRequest(t.Context(), "status-get")
-	if err != nil {
-		t.Fatalf("newRequest: %v", err)
-	}
+	req, cancel := client.newRequest(t.Context(), "status-get")
 	defer cancel()
 
 	// Assert
@@ -149,12 +256,9 @@ func TestCallersCancellationReachesTheRequest(t *testing.T) {
 	// fresh one, so a caller that gives up stops the request with it.
 
 	// Arrange
-	client := NewClient(Settings{URL: "http://kea.example/", Service: "dhcp4", Timeout: time.Minute}, nil)
+	client := NewClient(Settings{URL: keaExample, Service: "dhcp4", Timeout: time.Minute}, nil)
 	parent, cancelParent := context.WithCancel(t.Context())
-	req, cancel, err := client.newRequest(parent, "status-get")
-	if err != nil {
-		t.Fatalf("newRequest: %v", err)
-	}
+	req, cancel := client.newRequest(parent, "status-get")
 	defer cancel()
 
 	// Act
@@ -169,11 +273,13 @@ func TestCallersCancellationReachesTheRequest(t *testing.T) {
 func TestTransportFailureNamesTheCommand(t *testing.T) {
 	// A refused connection or a timeout never reaches decodeReply, so
 	// Call itself must say which command failed and why; it is all the log
-	// shows for a Kea that is down.
+	// shows for a Kea that is down. It says so without the URL, which may
+	// hold credentials or, mistyped, a password in its path.
 
 	// Arrange
 	refused := errors.New("connection refused")
-	client := NewClient(Settings{URL: "http://kea.example/"}, keatest.StubTransport{Err: refused})
+	client := NewClient(Settings{URL: parsedURL(t, "http://kea.example/"+sentinel)}, keatest.StubTransport{Err: refused})
+	const want = `kea call "status-get": POST to the control socket: connection refused`
 
 	// Act
 	_, err := client.Call(t.Context(), "status-get")
@@ -182,8 +288,8 @@ func TestTransportFailureNamesTheCommand(t *testing.T) {
 	if !errors.Is(err, refused) {
 		t.Errorf("Call error = %v, want it to wrap the transport's error", err)
 	}
-	if err == nil || !strings.Contains(err.Error(), "status-get") {
-		t.Errorf("Call error = %v, want it to name status-get", err)
+	if err == nil || err.Error() != want {
+		t.Errorf("Call error = %v, want %q", err, want)
 	}
 }
 
@@ -195,7 +301,7 @@ func TestCallDrainsAndClosesTheReply(t *testing.T) {
 	// Arrange: more trailing bytes than the decoder's first read takes, and
 	// no more than drainLimit, so only the drain can consume them.
 	body := newTrackedBody(`[{"result":0,"arguments":{}}]` + strings.Repeat(" ", drainLimit))
-	client := NewClient(Settings{URL: "http://kea.example/"}, keatest.StubTransport{Status: http.StatusOK, Body: body})
+	client := NewClient(Settings{URL: keaExample}, keatest.StubTransport{Status: http.StatusOK, Body: body})
 
 	// Act
 	_, err := client.Call(t.Context(), "status-get")
@@ -212,21 +318,39 @@ func TestCallDrainsAndClosesTheReply(t *testing.T) {
 	}
 }
 
-func TestARefusedCallCarriesKeasStatusAndExplanation(t *testing.T) {
-	// Call only sends and receives; what the reply means is
-	// decodeReply's decision, so the status and body Kea answered with
-	// must reach it unchanged.
+func TestKeasOwnRefusalsAreReportedByTheirFixedDescriptions(t *testing.T) {
+	// Kea 3.2.1 answers a wrong password and an unsupported command with
+	// these replies; Call reports each by its fixed description, and reads
+	// the refused reply away so its connection can be reused.
+	cases := []struct {
+		name   string
+		status int
+		body   string
+		want   string
+	}{
+		{"a wrong password", http.StatusUnauthorized, `{ "result": 401, "text": "Unauthorized" }`, `kea call "status-get": HTTP 401 (Unauthorized)`},
+		{
+			"an unsupported command", http.StatusOK, `[ { "result": 2, "text": "'status-get' command not supported." } ]`,
+			`kea "status-get" returned result=2 (command unsupported)`,
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			body := newTrackedBody(testCase.body)
+			client := NewClient(Settings{URL: keaExample}, keatest.StubTransport{Status: testCase.status, Body: body})
 
-	// Arrange
-	body := newTrackedBody("credentials rejected\n")
-	client := NewClient(Settings{URL: "http://kea.example/"}, keatest.StubTransport{Status: http.StatusUnauthorized, Body: body})
+			// Act
+			_, err := client.Call(t.Context(), "status-get")
 
-	// Act
-	_, err := client.Call(t.Context(), "status-get")
-
-	// Assert
-	if err == nil || !strings.Contains(err.Error(), "HTTP 401") || !strings.Contains(err.Error(), "credentials rejected") {
-		t.Errorf("Call error = %v, want the 401 and Kea's explanation", err)
+			// Assert
+			if err == nil || err.Error() != testCase.want {
+				t.Errorf("Call error = %v, want %q", err, testCase.want)
+			}
+			if !body.closed || body.unreadAtClose != 0 {
+				t.Errorf("reply closed %v with %d bytes unread, want it read away and closed", body.closed, body.unreadAtClose)
+			}
+		})
 	}
 }
 
@@ -279,9 +403,9 @@ func TestNewClientCarriesItsSettingsAndABackstop(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
 			settings := Settings{
-				URL:      "http://kea.example:8001/",
+				URL:      parsedURL(t, "http://kea.example:8001/"),
 				User:     "exporter",
-				Password: "kea-password",
+				Password: NewPassword("kea-password"),
 				Service:  "dhcp4",
 				Timeout:  testCase.timeout,
 			}
@@ -319,13 +443,11 @@ func TestBasicAuthIsSentOnlyWhenAUserIsConfigured(t *testing.T) {
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			client := NewClient(Settings{URL: "http://kea.example/", User: testCase.user, Password: testCase.password}, nil)
+			settings := Settings{URL: keaExample, User: testCase.user, Password: NewPassword(testCase.password)}
+			client := NewClient(settings, nil)
 
 			// Act
-			req, cancel, err := client.newRequest(t.Context(), "status-get")
-			if err != nil {
-				t.Fatalf("newRequest: %v", err)
-			}
+			req, cancel := client.newRequest(t.Context(), "status-get")
 			defer cancel()
 
 			// Assert
