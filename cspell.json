@@ -12,6 +12,7 @@
     "buildx",
     "CDPATH",
     "clocktest",
+    "cmdline",
     "collecttest",
     "commitlint",
     "conventionalcommit",

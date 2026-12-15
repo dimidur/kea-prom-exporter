@@ -4,8 +4,9 @@ package main
 // which settings are refused.
 //
 // One reason to change: a knob is added, renamed or refused, or its
-// precedence changes. Reading the credential lives in secret.go, and the
-// logger it configures in logging.go.
+// precedence changes. Where the Kea credential comes from is in
+// credentials.go, what makes a --kea-url usable is in control_url.go, and the
+// logger the options configure is in logging.go.
 
 import (
 	"errors"
@@ -26,10 +27,10 @@ const supportedService = "dhcp4"
 type options struct {
 	showVersion     bool
 	listen          string
-	keaURL          string
+	keaURL          controlURL
 	keaUser         string
-	keaPasswordFile string
-	keaPassword     string
+	keaPasswordFile passwordFile
+	keaPassword     kea.Password
 	keaTimeout      time.Duration
 	keaService      string
 	logLevel        string
@@ -38,19 +39,30 @@ type options struct {
 
 // defineFlags registers every flag on a new FlagSet called name, which is the
 // program name its usage message starts with, and returns it with the
-// options the flags parse into. Errors and usage are written to output, and
-// commands is how many control commands a scrape sends, which the
-// --kea-timeout help counts the scrape budget in.
+// options the flags parse into. Usage is written to output, and commands is
+// how many control commands a scrape sends, which the --kea-timeout help
+// counts the scrape budget in. --kea-password, and a password in --kea-url,
+// are held as a kea.Password from the moment they are read, and
+// --kea-password-file as a passwordFile, and none of these flags' values
+// prints a password or its path, so nothing that prints a flag's value can
+// print one.
 func defineFlags(name string, output io.Writer, commands int) (*flag.FlagSet, *options) {
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(output)
 	opts := &options{}
 	flags.BoolVar(&opts.showVersion, "version", false, "Print version information and exit.")
 	flags.StringVar(&opts.listen, "listen", ":9547", "Prometheus metrics listen address.")
-	flags.StringVar(&opts.keaURL, "kea-url", "http://127.0.0.1:8001/", "Kea HTTP control socket URL.")
+	_ = opts.keaURL.Set("http://127.0.0.1:8001/")
+	flags.Var(&opts.keaURL, "kea-url", "Kea HTTP control socket `URL`.")
 	flags.StringVar(&opts.keaUser, "kea-user", "", "Kea HTTP basic auth user. Empty disables auth.")
-	flags.StringVar(&opts.keaPasswordFile, "kea-password-file", "", "Path to a file containing the Kea HTTP basic auth password. Takes precedence over --kea-password.")
-	flags.StringVar(&opts.keaPassword, "kea-password", "", "Kea HTTP basic auth password. Prefer --kea-password-file for production.")
+	flags.Func("kea-password-file", "Path to a `file` containing the Kea HTTP basic auth password. Takes precedence over --kea-password.", func(path string) error {
+		opts.keaPasswordFile = newPasswordFile(path)
+		return nil
+	})
+	flags.Func("kea-password", "Kea HTTP basic auth `password`. Prefer --kea-password-file for production.", func(value string) error {
+		opts.keaPassword = kea.NewPassword(value)
+		return nil
+	})
 	flags.DurationVar(&opts.keaTimeout, "kea-timeout", kea.DefaultTimeout, fmt.Sprintf("Per-request Kea API timeout. Each control command is bounded separately, so budget %d of these under Prometheus's scrape_timeout.", commands))
 	flags.StringVar(&opts.keaService, "kea-service", supportedService, "Kea service name to scrape. Only "+supportedService+" is implemented.")
 	flags.StringVar(&opts.logLevel, "log-level", "info", "Log level: debug, info, warn or error.")
@@ -58,16 +70,30 @@ func defineFlags(name string, output io.Writer, commands int) (*flag.FlagSet, *o
 	return flags, opts
 }
 
-// keaSettings is the Kea part of the options, with the password as loaded
-// from whichever flag supplied it.
-func (o *options) keaSettings(password string) kea.Settings {
-	return kea.Settings{
-		URL:      o.keaURL,
-		User:     o.keaUser,
+// keaSettings is the Kea part of the options: the URL --kea-url gives, the
+// credentials as credentials resolves them, with readFile reading the
+// password file, and the service and timeout. Settings the exporter cannot
+// run with are refused, with the first problem found: the URL's, the
+// credentials', or the service's.
+func (o *options) keaSettings(readFile func(string) ([]byte, error)) (kea.Settings, error) {
+	if o.keaURL.problem != nil {
+		return kea.Settings{}, o.keaURL.problem
+	}
+	user, password, err := o.credentials(readFile)
+	if err != nil {
+		return kea.Settings{}, err
+	}
+	settings := kea.Settings{
+		URL:      o.keaURL.target,
+		User:     user,
 		Password: password,
 		Service:  o.keaService,
 		Timeout:  o.keaTimeout,
 	}
+	if err := refuseUnsupportedService(settings.Service); err != nil {
+		return kea.Settings{}, err
+	}
+	return settings, nil
 }
 
 // envForFlag maps each flag to the environment variable that can set it.
@@ -112,7 +138,9 @@ func applyEnv(flags *flag.FlagSet, lookup func(string) (string, bool)) []error {
 		// rather than at the value the problem reports it is keeping.
 		previous := flags.Lookup(name).Value.String()
 		if err := flags.Set(name, value); err != nil {
-			problems = append(problems, fmt.Errorf("%s=%q is not a valid --%s, keeping %s: %w", env, value, name, previous, err))
+			// Neither the value nor the flag's error is quoted: either may
+			// hold a password set in the wrong variable.
+			problems = append(problems, fmt.Errorf("%s is not a valid --%s, keeping %s", env, name, previous))
 			if restoreErr := flags.Set(name, previous); restoreErr != nil {
 				problems = append(problems, fmt.Errorf("could not restore --%s to %s: %w", name, previous, restoreErr))
 			}
@@ -121,17 +149,18 @@ func applyEnv(flags *flag.FlagSet, lookup func(string) (string, bool)) []error {
 	return problems
 }
 
-// validateConfig refuses Kea settings the exporter cannot run with. The
-// password in settings is the loaded one, from whichever flag supplied it.
-func validateConfig(settings kea.Settings) error {
-	if settings.User != "" && settings.Password == "" {
-		return errors.New("--kea-user is set but no password was provided; use --kea-password-file or --kea-password")
-	}
+// errUnsupportedService refuses a --kea-service the exporter does not
+// implement, without quoting it.
+var errUnsupportedService = errors.New("unsupported --kea-service; only " + supportedService + " is implemented")
+
+// refuseUnsupportedService is errUnsupportedService for a service other than
+// the one the exporter implements, and nil for that one.
+func refuseUnsupportedService(service string) error {
 	// Without this, --kea-service=dhcp6 returns a valid response whose every
 	// key is unmapped: an empty metric set under a kea_dhcp4_ namespace,
 	// reported as kea_up 1.
-	if settings.Service != supportedService {
-		return fmt.Errorf("unsupported --kea-service %q; only %s is implemented", settings.Service, supportedService)
+	if service != supportedService {
+		return errUnsupportedService
 	}
 	return nil
 }

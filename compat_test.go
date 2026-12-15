@@ -13,7 +13,6 @@ import (
 	"os"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
@@ -33,13 +32,16 @@ func compatSettings(t *testing.T) kea.Settings {
 		}
 		return value
 	}
-	return kea.Settings{
-		URL:      setting("KEA_COMPAT_URL"),
-		User:     setting("KEA_COMPAT_USER"),
-		Password: setting("KEA_COMPAT_PASSWORD"),
-		Service:  supportedService,
-		Timeout:  5 * time.Second,
+	_, opts := parsedOptions(t,
+		"--kea-url="+setting("KEA_COMPAT_URL"),
+		"--kea-user="+setting("KEA_COMPAT_USER"),
+		"--kea-password="+setting("KEA_COMPAT_PASSWORD"),
+		"--kea-timeout=5s")
+	settings, err := opts.keaSettings(os.ReadFile)
+	if err != nil {
+		t.Fatalf("the compat settings are refused: %v", err)
 	}
+	return settings
 }
 
 func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {

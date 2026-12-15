@@ -13,15 +13,22 @@ argument is refused with exit 2, as an unknown flag is.
 | Flag | Env | Default | Notes |
 | --- | --- | --- | --- |
 | `--listen` | `LISTEN` | `:9547` | |
-| `--kea-url` | `KEA_URL` | `http://127.0.0.1:8001/` | |
+| `--kea-url` | `KEA_URL` | `http://127.0.0.1:8001/` | an absolute `http` or `https` URL, checked at startup, else exit 1; `http://` sends basic auth in the clear, so use `https://` for a Kea that is not local |
 | `--kea-user` | `KEA_USER` | *(empty)* | empty disables basic auth |
 | `--kea-password-file` | `KEA_PASSWORD_FILE` | *(empty)* | preferred over the inline form |
-| `--kea-password` | `KEA_PASSWORD` | *(empty)* | visible in `docker inspect` |
+| `--kea-password` | `KEA_PASSWORD` | *(empty)* | visible in `docker inspect`, and as a flag to any local user in the process list (`ps`, `/proc/<pid>/cmdline`), so prefer the file |
 | `--kea-timeout` | `KEA_TIMEOUT` | `5s` | **per control command**, and a scrape sends its commands one after another; zero or less means `5s` |
 | `--kea-service` | `KEA_SERVICE` | `dhcp4` | only `dhcp4` is implemented |
 | `--log-level` | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `--log-format` | `LOG_FORMAT` | `text` | `text` or `json` |
 | `--version` | *(none)* | *(none)* | prints build identity and exits; deliberately has no env form |
+
+Credentials in `--kea-url`, as in `http://user:password@host:8001/`, are
+accepted as a pair. `--kea-user` replaces both the URL's user and its
+password, and takes its password from `--kea-password-file` or
+`--kea-password`. Without `--kea-user`, the URL's user takes its password from
+`--kea-password-file`, else `--kea-password`, else the URL. A password with no
+user is refused at startup. Percent-encode any reserved character in them.
 
 `--log-level=debug` additionally names each Kea statistic the exporter has no
 mapping for or whose value is not a number, each mapped statistic left out of

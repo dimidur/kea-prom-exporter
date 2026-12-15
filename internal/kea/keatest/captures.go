@@ -1,9 +1,6 @@
-// Package keatest holds what Kea says: replies captured from a live Kea
-// control socket, payloads derived from them or written for what no capture
-// holds, what a later Kea release would report, and an HTTP transport that
-// answers in Kea's place. It also finds a server's half of an HA
-// relationship in status-get's arguments. The fake Kea a scrape calls is
-// collecttest.Kea.
+// Package keatest is test support for code that talks to Kea: what Kea
+// says, and stand-ins that answer in its place. The fake Kea a scrape calls
+// is collecttest.Kea.
 package keatest
 
 // Replies captured from a live Kea 3.2.0 control socket, with hostnames

@@ -65,6 +65,13 @@ holds wiring only: logic belongs in `run.go` or a package under `internal/`,
 where its tests can reach it. Production code never carries
 anything that exists only for a test, such as a variable a test swaps.
 
+A log record, an error or the usage output never carries a secret's value or
+where it is kept, such as a password file's path. Name the secret by its flag
+or environment variable instead, and hold it behind a pointer in a type that
+embeds `redact.Marker`, as `kea.Password` does. Nor does it carry anything a
+peer sent: report a reply by its status or result code, which a peer that
+echoes the request back cannot fill with its credentials.
+
 Logic that decides what CI commits or publishes lives in `.github/scripts/`,
 not in a workflow, so that it can be tested; a workflow only chooses, by event,
 branch or tag, which runs get to call it. A change to a script there comes with

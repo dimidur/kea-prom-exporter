@@ -12,9 +12,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -28,11 +31,14 @@ const DefaultTimeout = 5 * time.Second
 // closing it, so its connection can be reused.
 const drainLimit = 512
 
-// Settings is how to reach one Kea control socket.
+// Settings is how to reach one Kea control socket. URL is already parsed, and
+// the client never parses it again. User and Password are the credentials,
+// sent as basic auth when User is set. URL is to hold none, since
+// url.Userinfo prints its password, and NewClient drops any it holds.
 type Settings struct {
-	URL      string
+	URL      url.URL
 	User     string
-	Password string
+	Password Password
 	Service  string
 	Timeout  time.Duration
 }
@@ -56,8 +62,13 @@ type Client struct {
 // NewClient returns a client for settings whose requests go through
 // transport; nil means http.DefaultTransport. The command timeout bounds each
 // command, and the HTTP client's limit is twice that, a backstop for anything
-// the per-command deadline does not cover.
+// the per-command deadline does not cover. Credentials in the settings' URL
+// are dropped: the client sends only User and Password, and holds nothing
+// that prints a password. An empty port is trimmed from the URL's host, as
+// http.NewRequestWithContext trims one.
 func NewClient(settings Settings, transport http.RoundTripper) *Client {
+	settings.URL.User = nil
+	settings.URL.Host = strings.TrimSuffix(settings.URL.Host, ":")
 	return &Client{
 		settings:   settings,
 		httpClient: &http.Client{Transport: transport, Timeout: 2 * settings.CommandTimeout()},
@@ -72,16 +83,18 @@ type requestBody struct {
 }
 
 // Call sends command to Kea and returns the arguments of its reply, as
-// decodeReply reads it.
+// decodeReply reads it. A request that fails is reported by its cause alone,
+// without the *url.Error around it, which names the URL.
 func (c *Client) Call(ctx context.Context, command string) (json.RawMessage, error) {
-	req, cancel, err := c.newRequest(ctx, command)
-	if err != nil {
-		return nil, err
-	}
+	req, cancel := c.newRequest(ctx, command)
 	defer cancel()
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("kea call %q: %w", command, err)
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
+		return nil, fmt.Errorf("kea call %q: POST to the control socket: %w", command, err)
 	}
 	defer func() {
 		// Drain before closing so the connection can be reused: the JSON
@@ -98,21 +111,23 @@ func (c *Client) Call(ctx context.Context, command string) (json.RawMessage, err
 
 // newRequest builds the request that sends command to Kea, under a deadline of
 // its own. The caller calls cancel once the reply has been read.
-func (c *Client) newRequest(ctx context.Context, command string) (*http.Request, context.CancelFunc, error) {
+func (c *Client) newRequest(ctx context.Context, command string) (*http.Request, context.CancelFunc) {
 	// Marshalled rather than formatted into a string, so a quote in the
 	// service name cannot change the command sent. Marshal cannot fail here:
 	// every field of requestBody is a string or a []string.
 	body, _ := json.Marshal(requestBody{Command: command, Service: []string{c.settings.Service}})
 
 	ctx, cancel := context.WithTimeout(ctx, c.settings.CommandTimeout())
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.settings.URL, bytes.NewReader(body))
-	if err != nil {
-		cancel()
-		return nil, nil, fmt.Errorf("build request: %w", err)
-	}
+	// NewRequestWithContext fails only on an invalid method, a nil context
+	// or a URL that does not parse: the method is a constant, WithTimeout
+	// never returns nil, and "" parses. A copy of the client's URL replaces
+	// that empty one, so the URL is never parsed again.
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "", bytes.NewReader(body))
+	target := c.settings.URL
+	req.URL, req.Host = &target, target.Host
 	req.Header.Set("Content-Type", "application/json")
 	if c.settings.User != "" {
-		req.SetBasicAuth(c.settings.User, c.settings.Password)
+		req.SetBasicAuth(c.settings.User, c.settings.Password.reveal())
 	}
-	return req, cancel, nil
+	return req, cancel
 }

@@ -7,9 +7,10 @@ package kea
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"strings"
+	"net/http"
 )
 
 // response is the shape of a single element in Kea's response array.
@@ -17,37 +18,74 @@ import (
 // the command was forwarded to.
 type response struct {
 	Result    int             `json:"result"`
-	Text      string          `json:"text,omitempty"`
 	Arguments json.RawMessage `json:"arguments,omitempty"`
 }
 
-// errBodyLimit caps how much of an error response is quoted back. Kea
-// explains 400/401/403 in the body, and a bare "HTTP 401" is the least
-// useful possible message for the most common misconfiguration.
-const errBodyLimit = 512
+// resultCode is the result of a control command, as Kea's control channel
+// defines it in src/lib/cc/command_interpreter.h.
+type resultCode int
+
+// The result codes Kea defines.
+const (
+	resultSuccess resultCode = iota
+	resultError
+	resultCommandUnsupported
+	resultEmpty
+	resultConflict
+	resultFatal
+
+	resultCodeCount
+)
+
+// resultNames describes each result code Kea defines.
+var resultNames = [resultCodeCount]string{"success", "error", "command unsupported", "empty", "conflict", "fatal error"}
+
+// String describes the result code, or says it is not one Kea defines.
+func (r resultCode) String() string {
+	if r < 0 || r >= resultCodeCount {
+		return "not a code Kea defines"
+	}
+	return resultNames[r]
+}
 
 // decodeReply reads Kea's reply to command: the HTTP status and body it
 // answered with. It returns the reply's first response, or an error saying
-// why there is no usable one.
+// why there is no usable one. The error reports what happened, by fixed
+// descriptions of the status, the result code or the kind of body, and
+// carries nothing the peer sent: a peer that is not Kea, such as a proxy,
+// may echo the request back, credentials and all.
 func decodeReply(command string, status int, body io.Reader) (*response, error) {
 	if status < 200 || status > 299 {
-		detail, _ := io.ReadAll(io.LimitReader(body, errBodyLimit))
-		if explanation := strings.TrimSpace(string(detail)); explanation != "" {
-			return nil, fmt.Errorf("kea call %q: HTTP %d: %s", command, status, explanation)
+		if description := http.StatusText(status); description != "" {
+			return nil, fmt.Errorf("kea call %q: HTTP %d (%s)", command, status, description)
 		}
 		return nil, fmt.Errorf("kea call %q: HTTP %d", command, status)
 	}
 
 	var replies []response
 	if err := json.NewDecoder(body).Decode(&replies); err != nil {
-		return nil, fmt.Errorf("decode response for %q: %w", command, err)
+		return nil, fmt.Errorf("kea call %q: %s", command, decodeFailure(err))
 	}
 	if len(replies) == 0 {
 		return nil, fmt.Errorf("empty response array for %q", command)
 	}
 	first := replies[0]
-	if first.Result != 0 {
-		return nil, fmt.Errorf("kea %q returned result=%d: %s", command, first.Result, first.Text)
+	if code := resultCode(first.Result); code != resultSuccess {
+		return nil, fmt.Errorf("kea %q returned result=%d (%s)", command, first.Result, code)
 	}
 	return &first, nil
+}
+
+// decodeFailure describes why a reply did not decode, by the kind of error
+// alone: json's errors quote the reply.
+func decodeFailure(err error) string {
+	var typeErr *json.UnmarshalTypeError
+	switch {
+	case errors.Is(err, io.EOF):
+		return "empty reply"
+	case errors.As(err, &typeErr):
+		return "reply is not a list of results"
+	default:
+		return "reply is not valid JSON"
+	}
 }
