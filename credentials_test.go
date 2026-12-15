@@ -149,7 +149,7 @@ func TestAnUnreadablePasswordFileIsNamedByItsFlagNeverItsPath(t *testing.T) {
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			file := newPasswordFile(testCase.file)
+			file := newSecretPath(testCase.file)
 
 			// Act
 			_, err := loadPassword(testCase.readFile, file, kea.Password{})
@@ -174,7 +174,7 @@ func TestAPasswordFileErrorWithoutAPathIsKeptWhole(t *testing.T) {
 	readFile := func(string) ([]byte, error) { return nil, busy }
 
 	// Act
-	_, err := loadPassword(readFile, newPasswordFile("/run/secrets/kea"), kea.Password{})
+	_, err := loadPassword(readFile, newSecretPath("/run/secrets/kea"), kea.Password{})
 
 	// Assert
 	if !errors.Is(err, busy) || err.Error() != "read --kea-password-file: device busy" {

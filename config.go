@@ -29,7 +29,7 @@ type options struct {
 	listen          string
 	keaURL          controlURL
 	keaUser         string
-	keaPasswordFile passwordFile
+	keaPasswordFile secretPath
 	keaPassword     kea.Password
 	keaTimeout      time.Duration
 	keaService      string
@@ -43,7 +43,7 @@ type options struct {
 // how many control commands a scrape sends, which the --kea-timeout help
 // counts the scrape budget in. --kea-password, and a password in --kea-url,
 // are held as a kea.Password from the moment they are read, and
-// --kea-password-file as a passwordFile, and none of these flags' values
+// --kea-password-file as a secretPath, and none of these flags' values
 // prints a password or its path, so nothing that prints a flag's value can
 // print one.
 func defineFlags(name string, output io.Writer, commands int) (*flag.FlagSet, *options) {
@@ -56,7 +56,7 @@ func defineFlags(name string, output io.Writer, commands int) (*flag.FlagSet, *o
 	flags.Var(&opts.keaURL, "kea-url", "Kea HTTP control socket `URL`.")
 	flags.StringVar(&opts.keaUser, "kea-user", "", "Kea HTTP basic auth user. Empty disables auth.")
 	flags.Func("kea-password-file", "Path to a `file` containing the Kea HTTP basic auth password. Takes precedence over --kea-password.", func(path string) error {
-		opts.keaPasswordFile = newPasswordFile(path)
+		opts.keaPasswordFile = newSecretPath(path)
 		return nil
 	})
 	flags.Func("kea-password", "Kea HTTP basic auth `password`. Prefer --kea-password-file for production.", func(value string) error {

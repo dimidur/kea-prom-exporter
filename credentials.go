@@ -46,7 +46,7 @@ func (o *options) credentials(readFile func(string) ([]byte, error)) (string, ke
 // cause, never the file: the path of an *fs.PathError is dropped and its
 // cause kept, which errors.Is still matches, and any other error is kept
 // whole.
-func loadPassword(readFile func(string) ([]byte, error), file passwordFile, inline kea.Password) (kea.Password, error) {
+func loadPassword(readFile func(string) ([]byte, error), file secretPath, inline kea.Password) (kea.Password, error) {
 	if file.IsZero() {
 		return inline, nil
 	}

@@ -8,31 +8,31 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/redact"
 )
 
-// passwordFile is the path of a file that holds the Kea password. Where a
+// secretPath is the path of a file that holds the Kea password. Where a
 // secret is kept is sensitive too, so formatted by fmt or logged through
 // slog it shows the marker of the redact.Marker it embeds, and the path is
 // behind a pointer, so where fmt does not call its methods it shows an
-// address. The zero passwordFile names no file.
-type passwordFile struct {
+// address. The zero secretPath names no file.
+type secretPath struct {
 	redact.Marker
 	value *string
 }
 
-// newPasswordFile returns the passwordFile for path; for "", the zero one.
-func newPasswordFile(path string) passwordFile {
+// newSecretPath returns the secretPath for path; for "", the zero one.
+func newSecretPath(path string) secretPath {
 	if path == "" {
-		return passwordFile{}
+		return secretPath{}
 	}
-	return passwordFile{value: &path}
+	return secretPath{value: &path}
 }
 
 // IsZero reports whether no file is named.
-func (f passwordFile) IsZero() bool {
+func (f secretPath) IsZero() bool {
 	return f.value == nil
 }
 
 // path returns the file's path; "" when no file is named.
-func (f passwordFile) path() string {
+func (f secretPath) path() string {
 	if f.value == nil {
 		return ""
 	}

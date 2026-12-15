@@ -10,7 +10,7 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/redact"
 )
 
-// Tests for password.go: a password that cannot be printed. How the marker
+// Tests for secret.go: a password that cannot be printed. How the marker
 // shows under each verb and handler is redact's to pin; these pin what a
 // Password adds: that it shows the marker it embeds, and that its own field
 // layout, and the settings and client that hold it, keep the value out of

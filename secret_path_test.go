@@ -9,24 +9,24 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/redact"
 )
 
-// Tests for password_file.go: the password file's path, held so that it
+// Tests for secret_path.go: the password file's path, held so that it
 // cannot be printed. How the marker shows under each verb and handler is
-// redact's to pin; these pin what a passwordFile adds: that it shows the
+// redact's to pin; these pin what a secretPath adds: that it shows the
 // marker it embeds, and that its own field layout keeps the path out of
 // sight where fmt does not call its methods.
 
-// pathHolder holds a passwordFile in a field fmt cannot call methods on.
+// pathHolder holds a secretPath in a field fmt cannot call methods on.
 type pathHolder struct {
-	file passwordFile
+	file secretPath
 }
 
-func TestAPasswordFileShowsTheMarkerItEmbeds(t *testing.T) {
+func TestASecretPathShowsTheMarkerItEmbeds(t *testing.T) {
 	// Where a secret is kept is sensitive too, and the path may be the
-	// password itself, so a passwordFile prints and logs as the
+	// password itself, so a secretPath prints and logs as the
 	// redact.Marker it embeds, never as its path.
 
 	// Arrange
-	file := newPasswordFile("/run/secrets/" + sentinelPassword)
+	file := newSecretPath("/run/secrets/" + sentinelPassword)
 	logger, records := logtest.CapturingLogger(slog.LevelInfo)
 
 	// Act
@@ -42,11 +42,11 @@ func TestAPasswordFileShowsTheMarkerItEmbeds(t *testing.T) {
 	}
 }
 
-func TestWhatHoldsAPasswordFileDoesNotShowItsPath(t *testing.T) {
-	// Where fmt does not call a passwordFile's methods, for %p and for a
+func TestWhatHoldsASecretPathDoesNotShowIt(t *testing.T) {
+	// Where fmt does not call a secretPath's methods, for %p and for a
 	// field it cannot reach methods through, the path is behind a pointer and
 	// only an address shows.
-	file := newPasswordFile("/run/secrets/" + sentinelPassword)
+	file := newSecretPath("/run/secrets/" + sentinelPassword)
 	cases := []struct {
 		verb  string
 		value any
@@ -76,7 +76,7 @@ func TestOnlyAnEmptyPathNamesNoFile(t *testing.T) {
 	// file; any other path names one and is given back unchanged to read.
 
 	// Arrange
-	empty, named := newPasswordFile(""), newPasswordFile("/run/secrets/kea")
+	empty, named := newSecretPath(""), newSecretPath("/run/secrets/kea")
 
 	// Act
 	emptyIsZero, emptyPath := empty.IsZero(), empty.path()

@@ -155,7 +155,7 @@
     "internal/kea/keatest/transport.go": {
       "statements": 95
     },
-    "internal/kea/password.go": {
+    "internal/kea/secret.go": {
       "statements": 95
     },
     "internal/logtest/logs.go": {
@@ -182,10 +182,10 @@
     "logging.go": {
       "statements": 95
     },
-    "password_file.go": {
+    "run.go": {
       "statements": 95
     },
-    "run.go": {
+    "secret_path.go": {
       "statements": 95
     },
     "server.go": {
