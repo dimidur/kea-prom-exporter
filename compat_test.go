@@ -5,12 +5,11 @@ package main
 // The compatibility check: the exporter against a running Kea. How to run it
 // is in CONTRIBUTING.md, "Tests against a real Kea"; why it exists and when CI
 // runs it is in docs/explanation/project.md, "Compatibility is checked against
-// a real Kea". The Kea under test is the one .github/compat/kea.sh starts.
+// a real Kea". The Kea under test is the one startKea starts.
 
 import (
 	"log/slog"
 	"net/http"
-	"os"
 	"slices"
 	"testing"
 
@@ -21,37 +20,17 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 )
 
-// compatSettings are the settings for the Kea under test, from the
-// environment.
-func compatSettings(t *testing.T) kea.Settings {
-	t.Helper()
-	setting := func(name string) string {
-		value := os.Getenv(name)
-		if value == "" {
-			t.Fatalf("%s is not set; the compat tests need a running Kea", name)
-		}
-		return value
-	}
-	_, opts := parsedOptions(t,
-		"--kea-url="+setting("KEA_COMPAT_URL"),
-		"--kea-user="+setting("KEA_COMPAT_USER"),
-		"--kea-password="+setting("KEA_COMPAT_PASSWORD"),
-		"--kea-timeout=5s")
-	settings, err := opts.keaSettings(os.ReadFile)
-	if err != nil {
-		t.Fatalf("the compat settings are refused: %v", err)
-	}
-	return settings
-}
-
 func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 	// One scrape of the Kea under test, held to each property the exporter
 	// depends on. Each subtest is one property; its name is what a failure
-	// reports.
+	// reports. Kea's replies are saved to t.ArtifactDir() as the exporter
+	// parsed them.
 
 	// Arrange
+	settings := startKea(t)
+	transport := recordingTransport{dir: t.ArtifactDir(), next: http.DefaultTransport}
 	logger, records := logtest.CapturingLogger(slog.LevelDebug)
-	collector := keaCollector(kea.NewClient(compatSettings(t), http.DefaultTransport), logger, clocktest.Stopped)
+	collector := keaCollector(kea.NewClient(settings, transport), logger, clocktest.Stopped)
 
 	// Act
 	families := promtest.Gather(t, collector, buildInfoGauge(testBuild))

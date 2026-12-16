@@ -11,14 +11,18 @@ name: compat
     branches: [main]
     paths:
       - compat_test.go
+      - config_test.go
       - contract_test.go
       - fake_process_test.go
+      - kea_container_test.go
+      - recording_transport_test.go
+      - testdata/kea-dhcp4.json
+      - go.sum
       - internal/clocktest/**
       - internal/collect/collecttest/**
       - internal/kea/keatest/**
       - internal/logtest/**
       - internal/promtest/**
-      - .github/compat/**
       - .github/workflows/compat.yml
 
 permissions:
@@ -27,17 +31,16 @@ permissions:
 env:
   # The supported Kea; .github/renovate.json moves this pin.
   KEA_IMAGE: jonasal/kea-dhcp4:3.2.1@sha256:a0cc33221c70e03f3a8a3e50290d6b24d84eae5b8122eeecae90e51fa8941084
-  KEA_COMPAT_URL: http://127.0.0.1:8001/
-  KEA_COMPAT_USER: exporter
+  # testcontainers-go starts no reaper container; project.md says why.
+  TESTCONTAINERS_RYUK_DISABLED: "true"
 
 jobs:
   compat:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      kea: ${{ steps.kea.outcome }}
       test: ${{ steps.test.outcome }}
-      replies: ${{ steps.save.outputs.replies }}
+      replies: ${{ steps.replies.outputs.replies }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -50,53 +53,43 @@ jobs:
       # Building the test and pulling Kea are steps of their own, so a module
       # or registry failure is not reported as Kea's.
       - name: build the test
-        run: go test -tags compat -c -o "${RUNNER_TEMP}/compat.test" .
+        run: go test -tags compat -run '^$' .
       - name: pull Kea
         run: docker pull --quiet "${KEA_IMAGE}"
 
-      - name: start Kea
-        id: kea
-        run: |
-          password=$(openssl rand -hex 16)
-          echo "::add-mask::${password}"
-          echo "KEA_COMPAT_PASSWORD=${password}" >> "${GITHUB_ENV}"
-          KEA_COMPAT_PASSWORD=${password} .github/compat/kea.sh start
-
+      # The test starts Kea, and saves its log and replies under _artifacts.
       - name: compatibility test
         id: test
         run: >-
-          "${RUNNER_TEMP}/compat.test"
-          -test.run "^TestARealKeaMeetsWhatTheExporterDependsOn$" -test.count=1 -test.v
+          go test -tags compat -run '^TestARealKeaMeetsWhatTheExporterDependsOn$'
+          -count=1 -v -artifacts -outputdir "${RUNNER_TEMP}" .
 
-      - name: save Kea's log and replies
-        id: save
-        if: always() && steps.kea.outcome != 'skipped'
+      - name: find Kea's replies
+        id: replies
+        if: always() && steps.test.outcome != 'skipped'
         run: |
-          .github/compat/kea.sh save "${RUNNER_TEMP}/kea"
-          if [[ -f "${RUNNER_TEMP}/kea/statistic-get-all.json" ]]; then
+          shopt -s globstar nullglob
+          replies=("${RUNNER_TEMP}"/_artifacts/**/statistic-get-all.json)
+          if ((${#replies[@]} > 0)); then
             echo replies=true >> "${GITHUB_OUTPUT}"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        if: always() && steps.kea.outcome != 'skipped'
+        if: always() && steps.test.outcome != 'skipped'
         with:
           name: kea-replies
-          path: ${{ runner.temp }}/kea
+          path: ${{ runner.temp }}/_artifacts
           if-no-files-found: ignore
           overwrite: true
 
-      - name: Kea log
-        if: failure() && steps.kea.outcome != 'skipped'
-        run: docker logs kea
-
   # A Kea update that fails the check gets an issue, once per version. Renovate
   # names the branch after the dependency, so a pull request that only bumps an
-  # action pinned in this file does not count. Only starting Kea and the test
-  # itself are Kea's failures; the steps around them are not.
+  # action pinned in this file does not count. Only the test itself is Kea's
+  # failure; the steps around it are not.
   report:
     needs: compat
     if: >-
       failure()
-      && (needs.compat.outputs.kea == 'failure' || needs.compat.outputs.test == 'failure')
+      && needs.compat.outputs.test == 'failure'
       && github.event_name == 'pull_request'
       && startsWith(github.head_ref, 'renovate/jonasal-kea-dhcp4-')
       && github.event.pull_request.head.repo.full_name == github.repository
