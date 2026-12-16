@@ -1,0 +1,36 @@
+---
+name: category-label
+
+# A pull request carries exactly one release-notes category: CONTRIBUTING.md,
+# "Pull requests". Its own workflow, run when the labels, the commit or the
+# base branch can have changed (`edited` covers a new base). The action reads
+# the labels from the API when it runs, not from the event, and with no
+# concurrency group no run is cancelled.
+
+"on":
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, edited, labeled, unlabeled, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  category-label:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    steps:
+      # The categories of .github/release.yml, as
+      # .github/scripts/tests/category-labels.bats keeps them.
+      - uses: mheap/github-action-required-labels@23e10fde7e062233401931a0eece796cd9bf3177  # v5.6.0
+        with:
+          mode: exactly
+          count: 1
+          labels: |
+            breaking-change
+            bug
+            enhancement
+            dependencies
+            documentation
+            maintenance
