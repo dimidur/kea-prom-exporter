@@ -47,6 +47,10 @@ func startKea(t *testing.T) kea.Settings {
 	if image == "" {
 		t.Fatal("KEA_IMAGE is not set: set it to the image .github/workflows/compat.yml pins, and under sudo pass it on with --preserve-env=KEA_IMAGE")
 	}
+	// Taken before any cleanup is registered: without -artifacts the
+	// directory is removed by a cleanup of its own, which must run after the
+	// one that writes Kea's log into it.
+	artifacts := t.ArtifactDir()
 	password := rand.Text()
 	ctx := t.Context()
 
@@ -73,7 +77,7 @@ func startKea(t *testing.T) kea.Settings {
 	// is removed too. Cleanups run last first: the log is read while the
 	// container still exists.
 	testcontainers.CleanupContainer(t, container)
-	t.Cleanup(func() { saveKeaLog(t, container) })
+	t.Cleanup(func() { saveKeaLog(t, container, artifacts) })
 	if err != nil {
 		t.Fatalf("start Kea: %v", err)
 	}
@@ -161,10 +165,10 @@ func droppedPackets(t *testing.T, client *kea.Client) float64 {
 	return count
 }
 
-// saveKeaLog writes Kea's log to t.ArtifactDir() as kea.log, and to t's log
-// when t has failed. It reads the log under a context of its own, so it
-// works after t's context is cancelled.
-func saveKeaLog(t *testing.T, container *testcontainers.DockerContainer) {
+// saveKeaLog writes Kea's log to dir as kea.log, and to t's log when t has
+// failed. It reads the log under a context of its own, so it works after t's
+// context is cancelled.
+func saveKeaLog(t *testing.T, container *testcontainers.DockerContainer, dir string) {
 	if container == nil {
 		return
 	}
@@ -180,7 +184,7 @@ func saveKeaLog(t *testing.T, container *testcontainers.DockerContainer) {
 	if err != nil {
 		t.Logf("read Kea's log: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(t.ArtifactDir(), "kea.log"), text, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "kea.log"), text, 0o644); err != nil {
 		t.Errorf("save Kea's log: %v", err)
 	}
 	if t.Failed() {
