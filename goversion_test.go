@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"runtime"
 	"strings"
 	"testing"
@@ -13,11 +12,7 @@ import (
 // goLine returns the version a go.mod file's `go` line names.
 func goLine(t *testing.T, path string) string {
 	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read %s: %v", path, err)
-	}
-	for line := range strings.Lines(string(data)) {
+	for line := range strings.Lines(string(readFile(t, path))) {
 		if fields := strings.Fields(line); len(fields) >= 2 && fields[0] == "go" {
 			return fields[1]
 		}

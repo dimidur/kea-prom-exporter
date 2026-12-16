@@ -12,6 +12,7 @@
     "buildx",
     "CDPATH",
     "clocktest",
+    "Cloudsmith",
     "cmdline",
     "collecttest",
     "commitlint",

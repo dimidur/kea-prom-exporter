@@ -16,7 +16,8 @@
 # final newline, and gh's own message on stderr.
 #
 # `gh release` logs its arguments to release-calls; `view <tag>` succeeds
-# when release-<tag> exists.
+# when release-<tag> exists. `gh issue` logs its arguments to issue-calls,
+# one per line, and exits with the status in issue-status (default 0).
 set -euo pipefail
 fake="${FAKE:?FAKE is not set: this fake runs under .github/scripts/test-scripts.sh}"
 
@@ -32,6 +33,14 @@ if [[ "$1" == release ]]; then
 	if [[ "$2" == view && ! -f "${fake}/release-$3" ]]; then
 		echo "release not found" >&2
 		exit 1
+	fi
+	exit 0
+fi
+if [[ "$1" == issue ]]; then
+	printf '%s\n' "$@" >>"${fake}/issue-calls"
+	status="$(cat "${fake}/issue-status" 2>/dev/null || true)"
+	if [[ "${status:-0}" != 0 ]]; then
+		fail '{"message":"refused"}' "gh: refused" "${status}"
 	fi
 	exit 0
 fi

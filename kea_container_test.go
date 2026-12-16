@@ -45,7 +45,7 @@ func startKea(t *testing.T) kea.Settings {
 	t.Helper()
 	image := os.Getenv("KEA_IMAGE")
 	if image == "" {
-		t.Fatal("KEA_IMAGE is not set: set it to the image .github/workflows/compat.yml pins, and under sudo pass it on with --preserve-env=KEA_IMAGE")
+		t.Fatal("KEA_IMAGE is not set: set it to one of the images .github/workflows/compat.yml's matrix pins, and under sudo pass it on with --preserve-env=KEA_IMAGE")
 	}
 	// Taken before any cleanup is registered: without -artifacts the
 	// directory is removed by a cleanup of its own, which must run after the
@@ -69,6 +69,9 @@ func startKea(t *testing.T) kea.Settings {
 			configFile("/kea/config/control-user", []byte(keaUser)),
 			configFile("/kea/config/control-password", []byte(password)),
 		),
+		// The images keep kea-dhcp4 in different directories, both on PATH,
+		// and start it differently; this starts both the same way.
+		testcontainers.WithEntrypoint("kea-dhcp4"),
 		testcontainers.WithCmd("-c", "/kea/config/dhcp4.json"),
 		testcontainers.WithExposedPorts("8001/tcp", "67/udp"),
 		testcontainers.WithWaitStrategy(ready),

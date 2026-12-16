@@ -15,13 +15,14 @@ jobs:
     permissions:
       contents: write
 
-  # The tagged tree against the Kea it pins (docs/explanation/project.md,
+  # The tagged tree against each Kea line it pins (docs/explanation/project.md,
   # "Compatibility is checked against a real Kea"). The called workflow's issue
-  # job needs issues: write to be granted here, but it runs only on a Renovate
-  # pull request, never on a release.
+  # job needs actions: read and issues: write to be granted here, but it runs
+  # only on a Renovate pull request, never on a release.
   compat:
     uses: ./.github/workflows/compat.yml
     permissions:
+      actions: read
       contents: read
       issues: write
 
