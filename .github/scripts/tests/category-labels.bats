@@ -1,13 +1,13 @@
 #!/usr/bin/env bats
-# The labels the pr workflow's category-label job accepts against the release
-# notes' categories in .github/release.yml.
+# The labels the category-label workflow accepts against the release notes'
+# categories in .github/release.yml.
 
 # shellcheck source-path=SCRIPTDIR source=helpers.bash
 source "${BATS_TEST_DIRNAME:?}/helpers.bash"
 
 github="$(CDPATH='' cd -- "${BATS_TEST_DIRNAME:?}/../.." && pwd)"
 
-@test "category labels: the pr workflow accepts exactly the release notes' categories, in order" {
+@test "category labels: the category-label workflow accepts exactly the release notes' categories, in order" {
 	# The job holds its own copy of the list. A category added to the release
 	# notes but not to the job would refuse every pull request labelled with
 	# it; one only in the job would accept a label that the release notes
@@ -27,7 +27,7 @@ github="$(CDPATH='' cd -- "${BATS_TEST_DIRNAME:?}/../.." && pwd)"
 	accepted="$(awk '/^ +labels: \|/ { match($0, /^ +/); key = RLENGTH; next }
 		key && /^ *$/ { next }
 		key { match($0, /^ */); if (RLENGTH <= key) exit; sub(/^ +/, ""); print }' \
-		"${github}/workflows/pr.yml")"
+		"${github}/workflows/category-label.yml")"
 
 	# Act
 	run diff <(printf '%s\n' "${categories}") <(printf '%s\n' "${accepted}")

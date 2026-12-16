@@ -1,0 +1,36 @@
+---
+name: conventional-commits
+
+# A pull request's commits and title follow Conventional Commits:
+# CONTRIBUTING.md, "Pull requests". Its own workflow, run only when the
+# commits or the title can have changed; a label change does not re-run it.
+
+"on":
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, edited, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  conventional-commits:
+    runs-on: ubuntu-latest
+    steps:
+      # The merge commit GitHub tests the pull request as: its parents are
+      # main and the pull request's head.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # go.mod's Go, which tools/go.mod follows; the cache is keyed on the
+      # tools module's tools/go.sum.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: tools/go.sum
+      - name: commits and title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: .github/scripts/check-pr-commits.sh HEAD^1 HEAD^2 "${TITLE}"
