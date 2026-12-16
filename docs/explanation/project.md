@@ -12,23 +12,34 @@ changes is exactly what they cannot see. The compatibility check
 and holds it to the properties the exporter depends on rather than to
 particular numbers.
 
-- **One version.** The supported Kea is pinned by digest as well as version,
-  so the check is reproducible. Renovate moves the pin within 3.x only:
-  supporting Kea 4 is a decision to make, not an update to take.
-- **When.** On the Renovate pull request that moves the pin, which tests the
+- **Two lines.** ISC supports a long-term line for years and each stable line
+  for about one, and a site that does not follow every stable release stays on
+  the long-term one, so the check runs against both: ISC's LTS line, 3.0, and
+  the latest stable. Each is pinned by digest as well as version, so the check
+  is reproducible.
+- **Which image.** The stable line runs `jonasal/kea-dhcp4`, the community
+  image the exporter has always been checked against. It publishes no 3.0
+  release after 3.0.3, so the LTS line runs ISC's own image, which ISC
+  publishes on Cloudsmith.
+- **How the pins move.** Renovate moves the stable pin to newer stable
+  releases within 3.x, and the LTS pin within 3.0 only: a new LTS line, or
+  Kea 4, is a decision to make, not an update to take.
+- **When.** On the Renovate pull request that moves a pin, which tests the
   new Kea against current `main`; on a pull request that changes the check
   itself; and on one that changes `go.sum`, since a dependency update, the
   container library's included, can change what the check runs. Not on other
   pull requests: supporting a new Kea is a task of its own, and must not block
-  unrelated work. Before every release, against the Kea the tagged tree pins,
+  unrelated work. Before every release, against each Kea the tagged tree pins,
   so a regression in the exporter cannot reach a release.
 - **What a failure means.** On a Renovate pull request, a break the new Kea
   brings: the check opens an issue, and the fix comes with a unit test, so the
-  corrected behaviour stays tested after the pin moves on.
+  corrected behaviour stays tested after the pin moves on. When the line the
+  pull request does not move fails, the break is in `main`, not in the new
+  Kea, so the pull request fails without an issue.
 - **What it leaves out.** The Kea under test has one subnet and no HA hook, so
   the values of the allocation-failure and HA metrics stay covered by the unit
   tests alone.
-- **The test starts its own Kea.** It runs the pinned image through
+- **The test starts its own Kea.** It runs each pinned image through
   testcontainers-go, so a run on a laptop and a run in CI start, check and
   remove Kea the same way, and a run that is killed leaves no container
   behind: Ryuk, the library's reaper, removes it. CI turns Ryuk off, since

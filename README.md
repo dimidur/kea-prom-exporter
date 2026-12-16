@@ -5,6 +5,7 @@
 [![Docker pulls](https://img.shields.io/docker/pulls/dimidur/kea-prom-exporter?label=docker%20pulls)](https://hub.docker.com/r/dimidur/kea-prom-exporter)
 [![Coverage](https://raw.githubusercontent.com/dimidur/kea-prom-exporter/refs/heads/badges/coverage.svg)](docs/explanation/project.md#coverage-is-held-to-a-ratchet)
 [![Tested with Kea](https://img.shields.io/badge/tested%20with%20Kea-3.2.1-blue)](docs/explanation/project.md#compatibility-is-checked-against-a-real-kea)
+[![Tested with Kea LTS](https://img.shields.io/badge/tested%20with%20Kea%20LTS-3.0.5-blue)](docs/explanation/project.md#compatibility-is-checked-against-a-real-kea)
 
 Prometheus exporter for **ISC Kea DHCP 3.x**, written in Go.
 
@@ -21,7 +22,7 @@ one path not exercised against real hardware is **multiple HA relationships**
 (hub-and-spoke), which needs a topology this project has no lab for; it is
 covered by constructed `status-get` payloads only, shaped to the example in the
 Kea Administrator Reference Manual (ARM).
-Every statistic the supported Kea reports is exported or deliberately not
+Every statistic each supported Kea reports is exported or deliberately not
 exported; what comes next is on the roadmap.
 
 Unit tests run mostly against **response fixtures captured from that same live
@@ -31,11 +32,17 @@ captured without breaking a production DHCP server (allocation failures, a
 downed partner, a hub), the payload is constructed instead, and CONTRIBUTING
 says how those are derived.
 
-### Supported Kea version
+### Supported Kea versions
 
-The latest stable Kea **3.x** release, currently tested against **Kea 3.2.1**.
-How CI checks it, and why, is in
+Two Kea lines, each checked against a real Kea in CI:
+
+- the latest stable **3.x** release, currently tested against **Kea 3.2.1**;
+- ISC's long-term support line, **3.0**, currently
+  tested against **Kea LTS 3.0.5**.
+
+How CI checks them, and why, is in
 [docs/explanation/project.md](docs/explanation/project.md#compatibility-is-checked-against-a-real-kea).
+How long ISC supports each line is in [ISC's support policy][isc-versions].
 
 Stable means an even minor version. ISC ships odd minors (3.1, 3.3) as
 [development releases][isc-versions] that are EOL as soon as the next stable
@@ -111,7 +118,7 @@ Grouped by milestone rather than date.
 
 ### v0.5: every statistic, HA detail and Kea health
 
-- [x] Full `statistic-get-all` coverage: every statistic the supported Kea
+- [x] Full `statistic-get-all` coverage: every statistic each supported Kea
   reports is exported or deliberately not exported, the lease counters both
   server-wide and per subnet.
 - [x] HA partner-side state (`remote.last-state`, `remote.role`) as a labelled
@@ -144,7 +151,7 @@ Grouped by milestone rather than date.
   default and `statistic-get-all` returns them all, while the exporter reads
   only the newest, so lowering the count with
   `statistic-sample-count-set-all` shrinks every scrape.
-- [ ] Support a long-term Kea line alongside the latest stable one, each
+- [x] Support a long-term Kea line alongside the latest stable one, each
   checked against a real Kea in CI, so a site that does not follow every
   stable release is supported too; which line, and for how long, is set by
   [ISC's support policy][isc-versions].

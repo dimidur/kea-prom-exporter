@@ -166,11 +166,13 @@ for that field.
 
 `compat_test.go` runs only with `-tags compat`. It starts the Kea that
 `KEA_IMAGE` names in Docker and removes it when the test ends, as the `compat`
-workflow does; `compat.yml` pins the image. To run it:
+workflow does; the workflow's matrix pins one image per supported Kea line. To
+run it against each:
 
 ```bash
-KEA_IMAGE=$(sed -n 's/^  KEA_IMAGE: //p' .github/workflows/compat.yml) \
-  go test -tags compat -run '^TestARealKeaMeetsWhatTheExporterDependsOn$' -count=1 -v .
+(for image in $(grep -o -E '[a-z0-9./-]+/kea-dhcp4:[^ ]+' .github/workflows/compat.yml); do
+  KEA_IMAGE=$image go test -tags compat -run '^TestARealKeaMeetsWhatTheExporterDependsOn$' -count=1 -v . || exit
+done)
 ```
 
 Where Docker needs root, add `-exec 'sudo --preserve-env=KEA_IMAGE'`, so only
@@ -183,7 +185,8 @@ Mapping a statistic listed in `UnmappedStatistics`, in
 that list in the same change.
 
 A fix for a break the check found comes with a unit test that reproduces it,
-built from the replies the failing run saved as its `kea-replies` artifact.
+built from the replies the failing run saved in its `kea-replies-<version>`
+artifact.
 
 ## Documentation
 
