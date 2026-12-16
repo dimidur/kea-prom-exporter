@@ -16,16 +16,24 @@ particular numbers.
   so the check is reproducible. Renovate moves the pin within 3.x only:
   supporting Kea 4 is a decision to make, not an update to take.
 - **When.** On the Renovate pull request that moves the pin, which tests the
-  new Kea against current `main`, and on a pull request that changes the check
-  itself. Not on other pull requests: supporting a new Kea is a task of its
-  own, and must not block unrelated work. Before every release, against the Kea
-  the tagged tree pins, so a regression in the exporter cannot reach a release.
+  new Kea against current `main`; on a pull request that changes the check
+  itself; and on one that changes `go.sum`, since a dependency update, the
+  container library's included, can change what the check runs. Not on other
+  pull requests: supporting a new Kea is a task of its own, and must not block
+  unrelated work. Before every release, against the Kea the tagged tree pins,
+  so a regression in the exporter cannot reach a release.
 - **What a failure means.** On a Renovate pull request, a break the new Kea
   brings: the check opens an issue, and the fix comes with a unit test, so the
   corrected behaviour stays tested after the pin moves on.
 - **What it leaves out.** The Kea under test has one subnet and no HA hook, so
   the values of the allocation-failure and HA metrics stay covered by the unit
   tests alone.
+- **The test starts its own Kea.** It runs the pinned image through
+  testcontainers-go, so a run on a laptop and a run in CI start, check and
+  remove Kea the same way, and a run that is killed leaves no container
+  behind: Ryuk, the library's reaper, removes it. CI turns Ryuk off, since
+  its runner is thrown away after the job and pulling the reaper would add a
+  step that can fail where a failure is blamed on Kea.
 
 ## Coverage is held to a ratchet
 

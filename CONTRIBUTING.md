@@ -164,10 +164,19 @@ for that field.
 
 ## Tests against a real Kea
 
-`compat_test.go` runs only with `-tags compat`, against a running Kea.
-`.github/compat/kea.sh` starts and stops one in Docker as the `compat` workflow
-does; its header lists the variables it and the test read, and the `env` block
-of `compat.yml` has their values.
+`compat_test.go` runs only with `-tags compat`. It starts the Kea that
+`KEA_IMAGE` names in Docker and removes it when the test ends, as the `compat`
+workflow does; `compat.yml` pins the image. To run it:
+
+```bash
+KEA_IMAGE=$(sed -n 's/^  KEA_IMAGE: //p' .github/workflows/compat.yml) \
+  go test -tags compat -run '^TestARealKeaMeetsWhatTheExporterDependsOn$' -count=1 -v .
+```
+
+Where Docker needs root, add `-exec 'sudo --preserve-env=KEA_IMAGE'`, so only
+the test binary runs as root. To keep Kea's replies and log, add
+`-artifacts -outputdir "$(mktemp -d)"`; leaving `-outputdir` out would put a
+root-owned `_artifacts/` in the working tree when the test runs as root.
 
 Mapping a statistic listed in `UnmappedStatistics`, in
 `internal/collect/collecttest/unmapped_statistics.go`, means removing it from
