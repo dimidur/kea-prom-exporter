@@ -22,7 +22,7 @@
 # it, and when that differs from the image's own Go, Go downloads and
 # checksum-verifies it. The image itself sets GOTOOLCHAIN=local, which would
 # compile with whatever Go it carries.
-FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 WORKDIR /src
 
 # Cache module downloads, and the toolchain, independently of source edits.
