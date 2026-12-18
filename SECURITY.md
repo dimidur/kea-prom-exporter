@@ -37,8 +37,8 @@ internal address and let your scraper reach it there rather than publishing it.
   entry rather than the shared `nobody`. Kubernetes `runAsNonRoot` and
   PodSecurity `restricted` accept it without a `securityContext` override.
   A bind-mounted password file must be readable by that uid.
-- No capabilities required; the process makes one outbound HTTP connection and
-  binds one port.
+- No capabilities required; the process connects out only to the Kea control
+  socket, and binds one port.
 - CI runs `govulncheck` and `gosec` on every push, so a dependency advisory or a
   new unsafe pattern fails the build rather than shipping.
 

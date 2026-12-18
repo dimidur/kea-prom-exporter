@@ -53,7 +53,9 @@ func (r resultCode) String() string {
 // why there is no usable one. The error reports what happened, by fixed
 // descriptions of the status, the result code or the kind of body, and
 // carries nothing the peer sent: a peer that is not Kea, such as a proxy,
-// may echo the request back, credentials and all.
+// may echo the request back, credentials and all. A body that could not be
+// read to the end is reported by the read's own error, such as the
+// cancellation of the call's context, which callers tell apart by type.
 func decodeReply(command string, status int, body io.Reader) (*response, error) {
 	if status < 200 || status > 299 {
 		if description := http.StatusText(status); description != "" {
@@ -64,7 +66,10 @@ func decodeReply(command string, status int, body io.Reader) (*response, error) 
 
 	var replies []response
 	if err := json.NewDecoder(body).Decode(&replies); err != nil {
-		return nil, fmt.Errorf("kea call %q: %s", command, decodeFailure(err))
+		if description, ok := decodeFailure(err); ok {
+			return nil, fmt.Errorf("kea call %q: %s", command, description)
+		}
+		return nil, fmt.Errorf("kea call %q: reading the reply: %w", command, err)
 	}
 	if len(replies) == 0 {
 		return nil, fmt.Errorf("empty response array for %q", command)
@@ -77,15 +82,21 @@ func decodeReply(command string, status int, body io.Reader) (*response, error) 
 }
 
 // decodeFailure describes why a reply did not decode, by the kind of error
-// alone: json's errors quote the reply.
-func decodeFailure(err error) string {
-	var typeErr *json.UnmarshalTypeError
+// alone: json's errors quote the reply. It is false for an error that is not
+// the decoder's own, which came from reading the reply.
+func decodeFailure(err error) (string, bool) {
+	var (
+		typeErr   *json.UnmarshalTypeError
+		syntaxErr *json.SyntaxError
+	)
 	switch {
 	case errors.Is(err, io.EOF):
-		return "empty reply"
+		return "empty reply", true
 	case errors.As(err, &typeErr):
-		return "reply is not a list of results"
+		return "reply is not a list of results", true
+	case errors.As(err, &syntaxErr), errors.Is(err, io.ErrUnexpectedEOF):
+		return "reply is not valid JSON", true
 	default:
-		return "reply is not valid JSON"
+		return "", false
 	}
 }

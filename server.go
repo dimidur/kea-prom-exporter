@@ -1,6 +1,7 @@
 package main
 
-// Assembling the metrics server, serving /metrics and draining on a signal.
+// Assembling the HTTP server and draining it on a signal. What /metrics
+// answers is scrape_handler.go.
 //
 // One reason to change: how the exporter serves and shuts down.
 
@@ -8,13 +9,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
 	"time"
-
-	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 // readHeaderTimeout bounds how long a client may take to send its request
@@ -22,39 +21,12 @@ import (
 // indefinitely; a scraper sends its headers at once, so seconds are ample.
 const readHeaderTimeout = 5 * time.Second
 
-// newHTTPServer returns the HTTP server: /metrics serves reg, and a failure
-// to gather it, like the server's own errors, is logged to logger. Writing a
-// response fails once writeTimeout has passed since its request was read, so
-// a client that stops reading cannot hold the response, or the collection it
-// shares, open for longer; it does not interrupt a gather in progress.
-func newHTTPServer(reg *prometheus.Registry, logger *slog.Logger, writeTimeout time.Duration) *http.Server {
-	errorLog := slog.NewLogLogger(logger.Handler(), slog.LevelError)
+// newHTTPServer returns the HTTP server: /metrics is served by metrics, and
+// the server's own errors are logged to errorLog. It sets no write timeout:
+// each /metrics response sets its own, from its scrape's limit.
+func newHTTPServer(metrics http.Handler, errorLog *log.Logger) *http.Server {
 	mux := http.NewServeMux()
-	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{
-		Registry: reg,
-		// Overlapping scrapes (two Prometheus servers, a readiness probe, a
-		// human with curl) would each drive their own scrape round at a
-		// daemon that is also answering DHCP. CoalesceGather makes concurrent
-		// scrapes share one collection instead, so the socket sees one round
-		// per cycle no matter how many scrapers there are.
-		// MaxRequestsInFlight is the wrong instrument here: it counts /metrics
-		// requests rather than Kea requests, and it answers the excess with
-		// 503, which reaches Prometheus as up=0, indistinguishable from Kea
-		// actually being down, and drops the per-command diagnostics with it.
-		//
-		// Joined scrapers observe the same snapshot and timestamp, and a
-		// collection stays shared until every response using it is written.
-		// A client that stalls while reading would therefore hand later
-		// scrapers a stale snapshot; writeTimeout bounds how long that can
-		// last.
-		//
-		// client_golang marks the option experimental, so a bump of it is
-		// checked against what is described here.
-		CoalesceGather: true,
-		// Surfaces the reason behind promhttp_metric_handler_errors_total,
-		// which otherwise counts failures without ever saying why.
-		ErrorLog: errorLog,
-	}))
+	mux.Handle("/metrics", metrics)
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintln(w, "kea-prom-exporter: see /metrics")
 	})
@@ -62,17 +34,8 @@ func newHTTPServer(reg *prometheus.Registry, logger *slog.Logger, writeTimeout t
 	return &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: readHeaderTimeout,
-		WriteTimeout:      writeTimeout,
 		ErrorLog:          errorLog,
 	}
-}
-
-// shutdownGrace is how long a shutdown waits for in-flight scrapes, given the
-// longest a scrape can take. A grace shorter than the work it is waiting for
-// cuts the response off anyway, which is the thing graceful shutdown exists to
-// prevent; the extra second covers writing the response out.
-func shutdownGrace(slowestScrape time.Duration) time.Duration {
-	return slowestScrape + time.Second
 }
 
 // httpServer serves until shut down, and shuts down within a context's
@@ -99,27 +62,12 @@ type drainingServer struct {
 	log        *slog.Logger
 }
 
-// newMetricsServer returns the server that serves collectors on listener,
-// logging to logger, for scrapes that take at most slowestScrape.
-func newMetricsServer(slowestScrape time.Duration, collectors []prometheus.Collector, listener net.Listener, logger *slog.Logger) drainingServer {
-	return newDrainingServer(newRegistry(collectors...), listener, logger, slowestScrape)
-}
-
-// newRegistry returns a registry holding collectors.
-func newRegistry(collectors ...prometheus.Collector) *prometheus.Registry {
-	reg := prometheus.NewRegistry()
-	reg.MustRegister(collectors...)
-	return reg
-}
-
-// newDrainingServer returns a drainingServer serving reg on listener,
-// logging to logger, for scrapes that take at most slowestScrape. A shutdown
-// waits shutdownGrace for them, and a response may take the same span: the
-// slowest scrape plus the time to write it out.
-func newDrainingServer(reg *prometheus.Registry, listener net.Listener, logger *slog.Logger, slowestScrape time.Duration) drainingServer {
-	grace := shutdownGrace(slowestScrape)
+// newDrainingServer returns a drainingServer serving metrics on listener,
+// logging to logger and writing the server's own errors to errorLog. A
+// shutdown waits grace for the requests in flight.
+func newDrainingServer(metrics http.Handler, listener net.Listener, logger *slog.Logger, errorLog *log.Logger, grace time.Duration) drainingServer {
 	return drainingServer{
-		httpServer: listeningServer{Server: newHTTPServer(reg, logger, grace), listener: listener},
+		httpServer: listeningServer{Server: newHTTPServer(metrics, errorLog), listener: listener},
 		grace:      grace,
 		log:        logger,
 	}

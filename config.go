@@ -32,6 +32,7 @@ type options struct {
 	keaPasswordFile secretPath
 	keaPassword     kea.Password
 	keaTimeout      time.Duration
+	scrapeOffset    time.Duration
 	keaService      string
 	logLevel        string
 	logFormat       string
@@ -39,14 +40,12 @@ type options struct {
 
 // defineFlags registers every flag on a new FlagSet called name, which is the
 // program name its usage message starts with, and returns it with the
-// options the flags parse into. Usage is written to output, and commands is
-// how many control commands a scrape sends, which the --kea-timeout help
-// counts the scrape budget in. --kea-password, and a password in --kea-url,
-// are held as a kea.Password from the moment they are read, and
-// --kea-password-file as a secretPath, and none of these flags' values
-// prints a password or its path, so nothing that prints a flag's value can
-// print one.
-func defineFlags(name string, output io.Writer, commands int) (*flag.FlagSet, *options) {
+// options the flags parse into. Usage is written to output. --kea-password,
+// and a password in --kea-url, are held as a kea.Password from the moment
+// they are read, and --kea-password-file as a secretPath, and none of these
+// flags' values prints a password or its path, so nothing that prints a
+// flag's value can print one.
+func defineFlags(name string, output io.Writer) (*flag.FlagSet, *options) {
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(output)
 	opts := &options{}
@@ -63,19 +62,28 @@ func defineFlags(name string, output io.Writer, commands int) (*flag.FlagSet, *o
 		opts.keaPassword = kea.NewPassword(value)
 		return nil
 	})
-	opts.keaTimeout = kea.DefaultTimeout
-	flags.Var((*duration)(&opts.keaTimeout), "kea-timeout", fmt.Sprintf("Per-request Kea API timeout, as a `duration`. Each control command is bounded separately, so budget %d of these under Prometheus's scrape_timeout.", commands))
+	opts.keaTimeout = defaultScrapeTimeout
+	flags.Var((*duration)(&opts.keaTimeout), "kea-timeout", "Longest a whole scrape may take, as a `duration`. Prometheus's scrape timeout ("+scrapeTimeoutHeader+") less --scrape-timeout-offset takes its place when shorter.")
+	opts.scrapeOffset = defaultScrapeOffset
+	flags.Var((*duration)(&opts.scrapeOffset), "scrape-timeout-offset", "Taken off Prometheus's scrape timeout to leave time to answer, as a `duration`.")
 	flags.StringVar(&opts.keaService, "kea-service", supportedService, "Kea service name to scrape. Only "+supportedService+" is implemented.")
 	flags.StringVar(&opts.logLevel, "log-level", "info", "Log level: debug, info, warn or error.")
 	flags.StringVar(&opts.logFormat, "log-format", "text", "Log format: text or json.")
 	return flags, opts
 }
 
+// scrapeTimeouts chooses each scrape's time limit from --kea-timeout and
+// --scrape-timeout-offset.
+func (o *options) scrapeTimeouts() scrapeTimeouts {
+	return newScrapeTimeouts(o.keaTimeout, o.scrapeOffset)
+}
+
 // keaSettings is the Kea part of the options: the URL --kea-url gives, the
 // credentials as credentials resolves them, with readFile reading the
-// password file, and the service and timeout. Settings the exporter cannot
-// run with are refused, with the first problem found: the URL's, the
-// credentials', or the service's.
+// password file, the service, and the longest a scrape may take as the
+// longest one command may. Settings the exporter cannot run with are refused,
+// with the first problem found: the URL's, the credentials', or the
+// service's.
 func (o *options) keaSettings(readFile func(string) ([]byte, error)) (kea.Settings, error) {
 	if o.keaURL.problem != nil {
 		return kea.Settings{}, o.keaURL.problem
@@ -89,7 +97,7 @@ func (o *options) keaSettings(readFile func(string) ([]byte, error)) (kea.Settin
 		User:     user,
 		Password: password,
 		Service:  o.keaService,
-		Timeout:  o.keaTimeout,
+		Timeout:  o.scrapeTimeouts().longest,
 	}
 	if err := refuseUnsupportedService(settings.Service); err != nil {
 		return kea.Settings{}, err

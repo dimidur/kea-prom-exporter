@@ -54,8 +54,7 @@ var shutdownSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
 // run is the exporter, from the command line to its exit code. name is the
 // program name the usage message starts with, and args the arguments after it.
 func run(name string, args []string, proc process) int {
-	scrapers := collect.NewScrapers(proc.now)
-	flags, opts := defineFlags(name, proc.stderr, len(scrapers))
+	flags, opts := defineFlags(name, proc.stderr)
 	if code, stop := parseCommandLine(flags, args); stop {
 		return code
 	}
@@ -74,12 +73,12 @@ func run(name string, args []string, proc process) int {
 	for _, err := range append(envProblems, logProblems...) {
 		logger.Warn("configuration problem", "err", err)
 	}
-	return runExporter(opts, proc, scrapers, logger, build)
+	return runExporter(opts, proc, logger, build)
 }
 
-// runExporter serves the exporter that opts describe, scraping Kea with
-// scrapers, until a shutdown signal, and returns the exit code.
-func runExporter(opts *options, proc process, scrapers collect.Scrapers, logger *slog.Logger, build buildID) int {
+// runExporter serves the exporter that opts describe until a shutdown
+// signal, and returns the exit code.
+func runExporter(opts *options, proc process, logger *slog.Logger, build buildID) int {
 	settings, err := opts.keaSettings(proc.readFile)
 	if err != nil {
 		logger.Error("invalid configuration", "err", err)
@@ -96,13 +95,29 @@ func runExporter(opts *options, proc process, scrapers collect.Scrapers, logger 
 		return exitFailure
 	}
 	logger.Info("listening", "addr", listener.Addr().String())
-	collector := collect.NewCollector(kea.NewClient(settings, proc.keaTransport), scrapers, logger, proc.now)
-	collectors := append([]prometheus.Collector{collector, buildInfoGauge(build)}, proc.runtimeCollectors...)
-	server := newMetricsServer(collector.MaxScrapeDuration(settings.CommandTimeout()), collectors, listener, logger)
+	runner := newKeaRoundRunner(settings, proc.keaTransport, logger, proc.now)
+	ownMetrics := newRegistry(append([]prometheus.Collector{buildInfoGauge(build)}, proc.runtimeCollectors...)...)
+	errorLog := errorLogFor(logger)
+	metrics := newScrapeHandler(runner, ownMetrics, opts.scrapeTimeouts(), logger, errorLog)
+	server := newDrainingServer(metrics, listener, logger, errorLog, metrics.longestResponse())
 
 	if err := server.serveUntilSignal(ctx, stop); err != nil {
 		logger.Error("http server failed", "err", err)
 		return exitFailure
 	}
 	return exitOK
+}
+
+// newKeaRoundRunner returns the runner of the exporter's rounds against the
+// Kea that settings name, its commands sent through transport, logging to
+// log and reading the time from now.
+func newKeaRoundRunner(settings kea.Settings, transport http.RoundTripper, log *slog.Logger, now func() time.Time) *collect.RoundRunner {
+	return collect.NewRoundRunner(kea.NewClient(settings, transport), log, now)
+}
+
+// newRegistry returns a registry holding collectors.
+func newRegistry(collectors ...prometheus.Collector) *prometheus.Registry {
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(collectors...)
+	return reg
 }

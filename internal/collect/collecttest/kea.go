@@ -12,14 +12,16 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 )
 
 // Call is one command a Kea received, with what its context held when it
 // arrived.
 type Call struct {
-	Command     string
-	HadDeadline bool
-	CtxErr      error
+	Command string
+	// Deadline is the context's deadline, the zero time when it had none.
+	Deadline time.Time
+	CtxErr   error
 }
 
 // Kea is a collect.Caller that answers each command with the arguments
@@ -39,9 +41,9 @@ type Kea struct {
 
 // Call records command and answers it as described on Kea.
 func (k *Kea) Call(ctx context.Context, command string) (json.RawMessage, error) {
-	_, hadDeadline := ctx.Deadline()
+	deadline, _ := ctx.Deadline()
 	k.mu.Lock()
-	k.calls = append(k.calls, Call{Command: command, HadDeadline: hadDeadline, CtxErr: ctx.Err()})
+	k.calls = append(k.calls, Call{Command: command, Deadline: deadline, CtxErr: ctx.Err()})
 	k.mu.Unlock()
 	if k.OnCall != nil {
 		k.OnCall(command)

@@ -29,7 +29,7 @@
     "internal/collect/boolean.go": {
       "statements": 95
     },
-    "internal/collect/collector.go": {
+    "internal/collect/collecttest/hanging_kea.go": {
       "statements": 95
     },
     "internal/collect/collecttest/healthy_kea.go": {
@@ -59,6 +59,9 @@
     "internal/collect/field.go": {
       "statements": 95
     },
+    "internal/collect/gather.go": {
+      "statements": 95
+    },
     "internal/collect/ha.go": {
       "statements": 95
     },
@@ -75,6 +78,9 @@
       "statements": 95
     },
     "internal/collect/ha_scopes.go": {
+      "statements": 95
+    },
+    "internal/collect/round.go": {
       "statements": 95
     },
     "internal/collect/scrapers.go": {
@@ -140,6 +146,9 @@
     "internal/kea/keatest/captures.go": {
       "statements": 95
     },
+    "internal/kea/keatest/control_socket.go": {
+      "statements": 95
+    },
     "internal/kea/keatest/derived.go": {
       "statements": 95
     },
@@ -186,6 +195,12 @@
       "statements": 95
     },
     "run.go": {
+      "statements": 95
+    },
+    "scrape_handler.go": {
+      "statements": 95
+    },
+    "scrape_timeout.go": {
       "statements": 95
     },
     "secret_path.go": {

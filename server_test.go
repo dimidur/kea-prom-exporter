@@ -5,23 +5,14 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
-	"slices"
-	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
-	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
-	"github.com/dimidur/kea-prom-exporter/internal/kea"
-	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
-	"github.com/prometheus/client_golang/prometheus"
 )
 
-// Tests for server.go: assembling the metrics server, serving /metrics and
-// draining on a signal.
+// Tests for server.go: assembling the HTTP server, routing /metrics to the
+// handler it is given, and draining on a signal.
 
 // errShutdownFailed is a shutdown that fails to close its listener.
 var errShutdownFailed = errors.New("close listener: bad file descriptor")
@@ -35,204 +26,112 @@ func signalledContext(t *testing.T) context.Context {
 	return ctx
 }
 
-func TestTheHTTPServerServesTheRegistry(t *testing.T) {
+// markerHandler answers every request with marker.
+type markerHandler struct{ marker string }
+
+// ServeHTTP writes the marker.
+func (m markerHandler) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+	_, _ = w.Write([]byte(m.marker))
+}
+
+func TestTheHTTPServerServesMetricsAndPointsTheRootAtThem(t *testing.T) {
 	// /metrics is the whole product, and / is what a person opening the port
-	// in a browser sees; it has to say where the metrics are. The handler
-	// registers its own error counter on the registry it serves.
+	// in a browser sees; it has to say where the metrics are.
 
 	// Arrange
-	reg := prometheus.NewRegistry()
-	reg.MustRegister(prometheus.NewCounter(prometheus.CounterOpts{Name: "marker_total", Help: "Marker."}))
-	handler := newHTTPServer(reg, logtest.QuietLogger, time.Minute).Handler
+	handler := newHTTPServer(markerHandler{"metrics"}, errorLogFor(logtest.QuietLogger)).Handler
 
 	// Act
 	metrics := serve(handler, "/metrics")
 	root := serve(handler, "/")
 
 	// Assert
-	if metrics.Code != http.StatusOK || !strings.Contains(metrics.Body.String(), "marker_total 0") {
-		t.Errorf("/metrics = %d %q, want 200 with the registry's metrics", metrics.Code, metrics.Body)
-	}
-	if !strings.Contains(metrics.Body.String(), "promhttp_metric_handler_errors_total") {
-		t.Errorf("/metrics = %q, want the handler's error counter on the served registry", metrics.Body)
+	if metrics.Code != http.StatusOK || metrics.Body.String() != "metrics" {
+		t.Errorf("/metrics = %d %q, want 200 from the metrics handler", metrics.Code, metrics.Body)
 	}
 	if root.Code != http.StatusOK || root.Body.String() != "kea-prom-exporter: see /metrics\n" {
 		t.Errorf("/ = %d %q, want 200 pointing at /metrics", root.Code, root.Body)
 	}
 }
 
-// stalledWriter is a ResponseWriter whose first Write announces itself on
-// writing and then waits for release, holding its response open.
-type stalledWriter struct {
-	header           http.Header
-	writing, release chan struct{}
-	stalled          bool
-}
-
-// Header is the response's header.
-func (w *stalledWriter) Header() http.Header { return w.header }
-
-// WriteHeader accepts any status.
-func (w *stalledWriter) WriteHeader(int) {}
-
-// Write stalls on the first call as described on stalledWriter.
-func (w *stalledWriter) Write(body []byte) (int, error) {
-	if !w.stalled {
-		w.stalled = true
-		close(w.writing)
-		<-w.release
-	}
-	return len(body), nil
-}
-
-func TestConcurrentScrapesShareOneCollection(t *testing.T) {
-	// Every collection is a scrape round sent to a daemon that is also
-	// answering DHCP, so a scrape arriving while another is still in flight
-	// must share its collection rather than drive a round of its own. A
-	// response that is still being written keeps its collection shared, so
-	// a second scrape arriving then needs no timing to overlap the first.
-
-	// Arrange
-	var collections atomic.Int32
-	reg := prometheus.NewRegistry()
-	reg.MustRegister(countingCollector{prometheus.NewDesc("counted", "Counted.", nil, nil), &collections})
-	handler := newHTTPServer(reg, logtest.QuietLogger, time.Minute).Handler
-	first := &stalledWriter{header: http.Header{}, writing: make(chan struct{}), release: make(chan struct{})}
-	firstDone := make(chan struct{})
-	go func() {
-		defer close(firstDone)
-		handler.ServeHTTP(first, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	}()
-	receive(t, first.writing, "the first scrape to start writing")
-
-	// Act
-	second := serve(handler, "/metrics")
-	close(first.release)
-	receive(t, firstDone, "the first scrape to finish")
-
-	// Assert
-	if got := collections.Load(); got != 1 {
-		t.Errorf("collections = %d for two overlapping scrapes, want 1 shared", got)
-	}
-	if second.Code != http.StatusOK {
-		t.Errorf("second scrape = %d, want 200 from the shared collection", second.Code)
-	}
-}
-
 func TestTheHTTPServerBoundsItsConnectionsAndLogsItsErrors(t *testing.T) {
 	// Without a header timeout a client can hold a connection open by never
-	// finishing its headers. Without a write timeout a client that never
-	// reads holds its response open, and with it the shared collection later
-	// scrapers join. The server's own errors (failed accepts, handler panics,
-	// TLS handshakes) must reach the configured logger and level.
+	// finishing its headers. The write deadline is each scrape's own, so
+	// the server sets none of its own. The server's own errors (failed
+	// accepts, handler panics, TLS handshakes) must reach the configured
+	// logger and level.
 
 	// Arrange
 	logger, records := logtest.CapturingLogger(slog.LevelError)
-	const writeTimeout = 7 * time.Second
 
 	// Act
-	server := newHTTPServer(prometheus.NewRegistry(), logger, writeTimeout)
+	server := newHTTPServer(markerHandler{}, errorLogFor(logger))
 	server.ErrorLog.Print(serverErrorProbe)
 
 	// Assert
 	if server.ReadHeaderTimeout != 5*time.Second {
 		t.Errorf("ReadHeaderTimeout = %v, want 5s", server.ReadHeaderTimeout)
 	}
-	if server.WriteTimeout != writeTimeout {
-		t.Errorf("WriteTimeout = %v, want the %v given", server.WriteTimeout, writeTimeout)
+	if server.WriteTimeout != 0 {
+		t.Errorf("WriteTimeout = %v, want none: each scrape sets its own", server.WriteTimeout)
 	}
 	assertServerErrorLogged(t, records)
 }
 
-// failingCollector reports a collection error for its only metric.
-type failingCollector struct{ desc *prometheus.Desc }
-
-// Describe sends the collector's only descriptor.
-func (f failingCollector) Describe(out chan<- *prometheus.Desc) { out <- f.desc }
-
-// Collect sends a metric that fails to gather.
-func (f failingCollector) Collect(out chan<- prometheus.Metric) {
-	out <- prometheus.NewInvalidMetric(f.desc, errors.New("collector exploded"))
-}
-
-func TestTheHTTPServerLogsWhyAScrapeFailed(t *testing.T) {
-	// promhttp_metric_handler_errors_total counts failed scrapes but never
-	// says why; the log is the only place the reason appears.
-
-	// Arrange
-	reg := prometheus.NewRegistry()
-	reg.MustRegister(failingCollector{prometheus.NewDesc("failing", "Always fails.", nil, nil)})
-	logger, records := logtest.CapturingLogger(slog.LevelInfo)
-	handler := newHTTPServer(reg, logger, time.Minute).Handler
-
-	// Act
-	response := serve(handler, "/metrics")
-
-	// Assert
-	if response.Code != http.StatusInternalServerError {
-		t.Errorf("/metrics = %d, want 500 when gathering fails", response.Code)
-	}
-	gatherError := func(record logtest.Record) bool {
-		return record.Level == slog.LevelError && strings.Contains(record.Message, "collector exploded")
-	}
-	if !slices.ContainsFunc(records.All(), gatherError) {
-		t.Errorf("logged %+v, want the gather error at level ERROR", records.All())
-	}
-}
-
-func TestShutdownGraceOutlastsTheSlowestScrape(t *testing.T) {
-	// A grace shorter than the slowest scrape cuts off the very response that
-	// graceful shutdown exists to deliver; the extra second is for writing the
-	// response out.
-	tests := []struct {
-		slowest time.Duration
-		want    time.Duration
-	}{
-		{0, time.Second},
-		{time.Second, 2 * time.Second},
-		{10 * time.Second, 11 * time.Second},
-		{time.Minute, 61 * time.Second},
-	}
-	for _, testCase := range tests {
-		t.Run(testCase.slowest.String(), func(t *testing.T) {
-			// Arrange
-			scrape := testCase.slowest
-
-			// Act
-			grace := shutdownGrace(scrape)
-
-			// Assert
-			if grace != testCase.want {
-				t.Errorf("shutdownGrace(%v) = %v, want %v", scrape, grace, testCase.want)
-			}
-		})
-	}
-}
-
-func TestAResponseIsBoundedByTheShutdownGrace(t *testing.T) {
-	// A shutdown waits the slowest scrape plus a second, and a response may
-	// take the same span: shorter cuts off a legitimate scrape, longer lets a
-	// client that stops reading hold the shared collection open.
-
-	// Arrange
-	listener := newFakeListener()
-	const slowestScrape = 6 * time.Second
-	const wantSpan = 7 * time.Second
-
-	// Act
-	server := newDrainingServer(prometheus.NewRegistry(), listener, logtest.QuietLogger, slowestScrape)
-
-	// Assert
+// listeningServerOf is the listeningServer server serves through, failing
+// the test if it serves through anything else.
+func listeningServerOf(t *testing.T, server drainingServer) listeningServer {
+	t.Helper()
 	served, ok := server.httpServer.(listeningServer)
-	if !ok || served.listener != listener {
-		t.Fatalf("the server serves %#v, want an http.Server on the given listener", server.httpServer)
+	if !ok {
+		t.Fatalf("the server serves %#v, want an http.Server", server.httpServer)
 	}
-	if server.grace != wantSpan || served.WriteTimeout != wantSpan {
-		t.Errorf("grace %v and write timeout %v, want both %v", server.grace, served.WriteTimeout, wantSpan)
+	return served
+}
+
+func TestTheDrainingServerHasItsListenerGraceAndLogger(t *testing.T) {
+	// The exporter serves on the listener it is given, a shutdown waits the
+	// grace it is given, and the shutdown messages reach the logger that
+	// carries --log-level and --log-format.
+
+	// Arrange
+	logger := logtest.QuietLogger
+	listener := newFakeListener()
+	const grace = 6 * time.Second
+
+	// Act
+	server := newDrainingServer(markerHandler{"metrics"}, listener, logger, errorLogFor(logger), grace)
+
+	// Assert
+	if listeningServerOf(t, server).listener != listener {
+		t.Error("the server does not serve on the given listener")
 	}
-	if server.log != logtest.QuietLogger {
+	if server.grace != grace {
+		t.Errorf("grace = %v, want %v", server.grace, grace)
+	}
+	if server.log != logger {
 		t.Error("the server does not log to the given logger")
 	}
+}
+
+func TestTheDrainingServerServesMetricsAndWritesItsErrorsToTheErrorLog(t *testing.T) {
+	// /metrics is the handler the server is given, and the server's own
+	// errors reach the error log it is given, which carries the configured
+	// level and format.
+
+	// Arrange
+	logger, records := logtest.CapturingLogger(slog.LevelError)
+	served := listeningServerOf(t, newDrainingServer(markerHandler{"metrics"}, newFakeListener(), logger, errorLogFor(logger), time.Second))
+
+	// Act
+	metrics := serve(served.Handler, "/metrics").Body.String()
+	served.ErrorLog.Print(serverErrorProbe)
+
+	// Assert
+	if metrics != "metrics" {
+		t.Errorf("/metrics = %q, want the metrics handler's answer", metrics)
+	}
+	assertServerErrorLogged(t, records)
 }
 
 func TestServeUntilSignalReturnsWhatServeFailedWith(t *testing.T) {
@@ -399,82 +298,5 @@ func TestServingEndsCleanWhenOnlyTheGraceExpired(t *testing.T) {
 				t.Errorf("grace-expired warning logged = %v, want %v; logged %+v", warned, testCase.wantWarning, records.All())
 			}
 		})
-	}
-}
-
-func TestTheMetricsServerServesOnTheListenerAndLogsToTheGivenLogger(t *testing.T) {
-	// The exporter serves on the listener it is given, and the server's own
-	// errors (failed accepts, handler panics) and the shutdown messages must
-	// reach the logger that carries --log-level and --log-format; anywhere
-	// else they ignore both. The collectors it is given are on /metrics.
-
-	// Arrange
-	logger, records := logtest.CapturingLogger(slog.LevelError)
-	listener := newFakeListener()
-	settings := kea.Settings{Service: supportedService, Timeout: 3 * time.Second}
-	collector := keaCollector(kea.NewClient(settings, keatest.StubTransport{Err: keatest.ErrNoKea}), logger, clocktest.Stopped)
-
-	// Act
-	server := newMetricsServer(time.Second, []prometheus.Collector{collector, runtimeProbe()}, listener, logger)
-	served, ok := server.httpServer.(listeningServer)
-	if !ok {
-		t.Fatalf("the server serves %#v, want an http.Server", server.httpServer)
-	}
-	metrics := serve(served.Handler, "/metrics").Body.String()
-	served.ErrorLog.Print(serverErrorProbe)
-
-	// Assert
-	if served.listener != listener {
-		t.Error("the server does not serve on the given listener")
-	}
-	if server.log != logger {
-		t.Error("the server does not log to the given logger")
-	}
-	if !strings.Contains(metrics, runtimeProbeSample) {
-		t.Errorf("/metrics = %q, want the runtime collectors' %s", metrics, runtimeProbeSample)
-	}
-	assertServerErrorLogged(t, records)
-}
-
-func TestTheMetricsServerWaitsForTheSlowestScrapeItIsGiven(t *testing.T) {
-	// A shutdown waits for the slowest scrape the server is given, plus a
-	// second to write it out.
-
-	// Arrange
-	const slowestScrape = 6 * time.Second
-	want := slowestScrape + time.Second
-
-	// Act
-	server := newMetricsServer(slowestScrape, nil, newFakeListener(), logtest.QuietLogger)
-
-	// Assert
-	if server.grace != want {
-		t.Errorf("grace = %v, want %v", server.grace, want)
-	}
-}
-
-func TestTheRegistryHoldsTheKeaCollectorAndTheExportersOwn(t *testing.T) {
-	// The registry is everything /metrics shows. A collector left out of it
-	// is a whole family of metrics that silently stops existing. Registering
-	// a second copy of each is refused exactly when the first is there, and
-	// only describes the collectors, so nothing is collected.
-
-	// Arrange
-	copies := []struct {
-		name      string
-		collector prometheus.Collector
-	}{
-		{"kea", keaCollector(&collecttest.Kea{}, logtest.QuietLogger, clocktest.Stopped)},
-		{"build info", buildInfoGauge(testBuild)},
-		{"runtime", runtimeProbe()},
-	}
-
-	// Act
-	reg := newRegistry(keaCollector(&collecttest.Kea{}, logtest.QuietLogger, clocktest.Stopped),
-		buildInfoGauge(testBuild), runtimeProbe())
-
-	// Assert
-	for _, second := range copies {
-		assertAlreadyRegistered(t, reg, second.name, second.collector)
 	}
 }

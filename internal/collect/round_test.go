@@ -18,7 +18,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// Tests for collector.go: one scrape round over scrapers that only send their
+// Tests for round.go: one scrape round over scrapers that only send their
 // command, so a round is tested apart from what any real scraper makes of
 // Kea's reply, and what the exporter reports about its own work. A command
 // fails by having no reply in the fake Kea, or the error set for it.
@@ -55,11 +55,11 @@ func TestDescribeSendsTheRoundsOwnFamiliesThenEachScrapers(t *testing.T) {
 
 	// Arrange
 	family := prometheus.NewDesc("scraper_family", "A scraper's family.", nil, nil)
-	scraper := sendOnlyScraper{name: "first", families: []*prometheus.Desc{family}}
-	collector := NewCollector(nil, Scrapers{scraper}, logtest.QuietLogger, clocktest.Stopped)
+	describing := sendOnlyScraper{name: "first", families: []*prometheus.Desc{family}}
+	runner := newRoundRunner(nil, []scraper{describing}, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
-	described := promtest.DescribedNames(t, collector)
+	described := promtest.DescribedNames(t, runner.collectorFor(t.Context()))
 
 	// Assert
 	want := []string{"kea_up", "kea_command_up", "kea_scrape_errors_total", "kea_scrape_duration_seconds", "scraper_family"}
@@ -68,19 +68,43 @@ func TestDescribeSendsTheRoundsOwnFamiliesThenEachScrapers(t *testing.T) {
 	}
 }
 
+// panicOf calls f and returns what it panicked with, nil when it returned.
+func panicOf(f func()) (recovered any) {
+	defer func() { recovered = recover() }()
+	f()
+	return nil
+}
+
+func TestInconsistentDescriptorsStopTheExporterAtStart(t *testing.T) {
+	// A runner that describes one family two ways would fail every round, so
+	// building it panics, as prometheus.MustRegister does at start.
+
+	// Arrange
+	otherUp := prometheus.NewDesc("kea_up", "Another help string.", nil, nil)
+	inconsistent := sendOnlyScraper{name: "first", families: []*prometheus.Desc{otherUp}}
+
+	// Act
+	recovered := panicOf(func() {
+		newRoundRunner(&collecttest.Kea{}, []scraper{inconsistent}, logtest.QuietLogger, clocktest.Stopped)
+	})
+
+	// Assert
+	if recovered == nil {
+		t.Error("newRoundRunner accepted scrapers that describe kea_up two ways")
+	}
+}
+
 func TestCollectSendsTheCommandOfEachScraperOnceInOrder(t *testing.T) {
-	// MaxScrapeDuration, and through it the shutdown grace, counts one
-	// command per scraper. A command sent twice, or one the round sends
-	// beside its scrapers, would let a shutdown cut off a scrape still in
-	// flight.
+	// A round sends Kea each scraper's command once, in order, and nothing
+	// beside them: every extra command is load on a daemon answering DHCP.
 
 	// Arrange
 	kea := &collecttest.Kea{}
-	scrapers := Scrapers{sendOnlyScraper{name: "first"}, sendOnlyScraper{name: "second"}}
-	collector := NewCollector(kea, scrapers, logtest.QuietLogger, clocktest.Stopped)
+	scrapers := []scraper{sendOnlyScraper{name: "first"}, sendOnlyScraper{name: "second"}}
+	runner := newRoundRunner(kea, scrapers, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
-	promtest.CollectAll(collector)
+	promtest.CollectAll(runner.collectorFor(t.Context()))
 
 	// Assert
 	sent := kea.Commands()
@@ -89,38 +113,38 @@ func TestCollectSendsTheCommandOfEachScraperOnceInOrder(t *testing.T) {
 	}
 }
 
-func TestEveryScraperLogsToTheCollectorsLogger(t *testing.T) {
-	// The collector passes the logger it was built with to every scraper's
-	// Scrape, so what a scraper logs goes where the collector's own records
-	// go.
+func TestEveryScraperLogsToTheRunnersLogger(t *testing.T) {
+	// The runner passes the logger it was built with to every scraper's
+	// Scrape, so what a scraper logs goes where the runner's own records go.
 
 	// Arrange
 	logger, records := logtest.CapturingLogger(slog.LevelDebug)
-	scrapers := Scrapers{sendOnlyScraper{name: "first"}, sendOnlyScraper{name: "second"}}
-	collector := NewCollector(&collecttest.Kea{}, scrapers, logger, clocktest.Stopped)
+	scrapers := []scraper{sendOnlyScraper{name: "first"}, sendOnlyScraper{name: "second"}}
+	runner := newRoundRunner(&collecttest.Kea{}, scrapers, logger, clocktest.Stopped)
 
 	// Act
-	promtest.CollectAll(collector)
+	promtest.CollectAll(runner.collectorFor(t.Context()))
 
 	// Assert
 	if logged := records.Values("scraped", "command"); !slices.Equal(logged, []string{"first", "second"}) {
-		t.Errorf("the collector's logger got %q, want each scraper's command", logged)
+		t.Errorf("the runner's logger got %q, want each scraper's command", logged)
 	}
 }
 
-func TestCollectLeavesEachCommandItsOwnDeadline(t *testing.T) {
-	// A Caller sets each call's own deadline, and the round passes a context
-	// without one. A deadline Collect set would be shared by every command,
-	// so a slow first command would eat into the time of the ones after it.
-	// This is the round's half of that contract.
+func TestEveryCommandRunsUnderTheRoundsContext(t *testing.T) {
+	// The round's deadline is its context's: every command is sent
+	// under that context, so one deadline bounds them all.
 
 	// Arrange
 	kea := &collecttest.Kea{}
-	scrapers := Scrapers{sendOnlyScraper{name: "first"}, sendOnlyScraper{name: "second"}}
-	collector := NewCollector(kea, scrapers, logtest.QuietLogger, clocktest.Stopped)
+	scrapers := []scraper{sendOnlyScraper{name: "first"}, sendOnlyScraper{name: "second"}}
+	runner := newRoundRunner(kea, scrapers, logtest.QuietLogger, clocktest.Stopped)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
 
 	// Act
-	promtest.CollectAll(collector)
+	promtest.CollectAll(runner.collectorFor(ctx))
 
 	// Assert
 	calls := kea.Calls()
@@ -128,36 +152,31 @@ func TestCollectLeavesEachCommandItsOwnDeadline(t *testing.T) {
 		t.Fatalf("Collect sent %d commands, want 2", len(calls))
 	}
 	for _, call := range calls {
-		if call.HadDeadline {
-			t.Errorf("%s reached the client with a deadline already on its context", call.Command)
-		}
-		if call.CtxErr != nil {
-			t.Errorf("%s reached the client with its context already done: %v", call.Command, call.CtxErr)
+		if !call.Deadline.Equal(deadline) || call.CtxErr != nil {
+			t.Errorf("%s reached the client with deadline %v and error %v, want the round's context's %v, not yet passed",
+				call.Command, call.Deadline, call.CtxErr, deadline)
 		}
 	}
 }
 
-func TestMaxScrapeDurationIsEveryScrapersCommandAtItsTimeout(t *testing.T) {
-	// The shutdown grace is built on this bound. A scrape whose commands each
-	// run to their timeout must fit inside it, so the bound grows with every
-	// scraper added.
-	for _, count := range []int{1, 3} {
-		t.Run(fmt.Sprintf("%d scrapers", count), func(t *testing.T) {
-			// Arrange
-			scrapers := make(Scrapers, count)
-			for i := range scrapers {
-				scrapers[i] = sendOnlyScraper{name: "command"}
-			}
-			collector := NewCollector(nil, scrapers, logtest.QuietLogger, clocktest.Stopped)
+func TestARoundWhoseDeadlineHasPassedIsKeaDown(t *testing.T) {
+	// A round that runs out of time has failed its commands: kea_up says so,
+	// and each command is counted as failed.
 
-			// Act
-			got := collector.MaxScrapeDuration(time.Second)
+	// Arrange
+	runner := runnerOf(answeringKea(), logtest.QuietLogger)
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
 
-			// Assert
-			if want := time.Duration(count) * time.Second; got != want {
-				t.Errorf("MaxScrapeDuration(1s) over %d scrapers = %v, want %v", count, got, want)
-			}
-		})
+	// Act
+	families := promtest.Gather(t, runner.collectorFor(ctx))
+
+	// Assert
+	if got := promtest.SumOf(families, "kea_up"); got != 0 {
+		t.Errorf("kea_up = %v, want 0 for a round out of time", got)
+	}
+	if got := promtest.SumOf(families, "kea_scrape_errors_total"); got != 1 {
+		t.Errorf("kea_scrape_errors_total = %v, want the command counted as failed", got)
 	}
 }
 
@@ -168,15 +187,14 @@ func TestScrapeErrorCountSurvivesASuccess(t *testing.T) {
 
 	// Arrange: a command that fails three scrapes, then is answered.
 	kea := &collecttest.Kea{}
-	collector := NewCollector(kea, Scrapers{sendOnlyScraper{name: "first"}},
-		logtest.QuietLogger, clocktest.Stopped)
+	runner := runnerOf(kea, logtest.QuietLogger)
 	for range 3 {
-		promtest.CollectAll(collector)
+		promtest.CollectAll(runner.collectorFor(t.Context()))
 	}
 	kea.Replies = map[string]json.RawMessage{"first": json.RawMessage(`{}`)}
 
 	// Act
-	families := promtest.Gather(t, collector)
+	families := promtest.Gather(t, runner.collectorFor(t.Context()))
 
 	// Assert
 	if got := promtest.SumOf(families, "kea_command_up"); got != 1 {
@@ -212,15 +230,15 @@ func TestPartialFailureIsVisible(t *testing.T) {
 			}
 			failing := sendOnlyScraper{name: testCase.failing}
 			working := sendOnlyScraper{name: testCase.working}
-			scrapers := Scrapers{working, failing}
+			scrapers := []scraper{working, failing}
 			if testCase.failingIsFirst {
-				scrapers = Scrapers{failing, working}
+				scrapers = []scraper{failing, working}
 			}
 			logger, records := logtest.CapturingLogger(slog.LevelInfo)
-			collector := NewCollector(kea, scrapers, logger, clocktest.Stopped)
+			runner := newRoundRunner(kea, scrapers, logger, clocktest.Stopped)
 
 			// Act
-			families := promtest.Gather(t, collector)
+			families := promtest.Gather(t, runner.collectorFor(t.Context()))
 
 			// Assert
 			if got := promtest.SumOf(families, "kea_up"); got != 0 {
@@ -244,17 +262,54 @@ func TestPartialFailureIsVisible(t *testing.T) {
 	}
 }
 
+func TestOnlyAFailureOnKeasSideIsCountedAndLogged(t *testing.T) {
+	// A command cancelled by whoever the round runs for, such as a scrape
+	// whose client went away, says nothing about Kea: counted, it would raise
+	// kea_scrape_errors_total for every later scrape and fire an alert on its
+	// increase. A command whose deadline passed is Kea too slow, and counts.
+	// Either way the round itself did not get its metrics, so kea_up is 0.
+	tests := []struct {
+		name      string
+		err       error
+		wantCount float64
+	}{
+		{"cancelled", fmt.Errorf("kea call: %w", context.Canceled), 0},
+		{"out of time", fmt.Errorf("kea call: %w", context.DeadlineExceeded), 1},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			kea := &collecttest.Kea{Errs: map[string]error{"first": testCase.err}}
+			logger, records := logtest.CapturingLogger(slog.LevelInfo)
+			runner := runnerOf(kea, logger)
+
+			// Act
+			families := promtest.Gather(t, runner.collectorFor(t.Context()))
+
+			// Assert
+			if got := promtest.SumOf(families, "kea_scrape_errors_total"); got != testCase.wantCount {
+				t.Errorf("kea_scrape_errors_total = %v, want %v", got, testCase.wantCount)
+			}
+			if logged := float64(len(records.All())); logged != testCase.wantCount {
+				t.Errorf("logged %+v, want %v records", records.All(), testCase.wantCount)
+			}
+			if got := promtest.SumOf(families, "kea_up"); got != 0 {
+				t.Errorf("kea_up = %v, want 0 for a round without its metrics", got)
+			}
+		})
+	}
+}
+
 func TestEveryCommandSucceedingIsKeaUp(t *testing.T) {
 	// kea_up is the metric alerts are built on; with every command answered
 	// it must say 1.
 
 	// Arrange
-	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{"first": json.RawMessage(`{}`)}}
-	collector := NewCollector(kea, Scrapers{sendOnlyScraper{name: "first"}},
-		logtest.QuietLogger, clocktest.Stopped)
+	kea := answeringKea()
+	runner := runnerOf(kea, logtest.QuietLogger)
 
 	// Act
-	families := promtest.Gather(t, collector)
+	families := promtest.Gather(t, runner.collectorFor(t.Context()))
 
 	// Assert
 	if got := promtest.SumOf(families, "kea_up"); got != 1 {
@@ -280,11 +335,11 @@ func TestScrapeDurationSpansEveryCommand(t *testing.T) {
 			// only then.
 			clock := &clocktest.Clock{}
 			kea := &collecttest.Kea{Replies: testCase.replies, OnCall: func(string) { clock.Advance(time.Second) }}
-			scrapers := Scrapers{sendOnlyScraper{name: "first"}, sendOnlyScraper{name: "second"}}
-			collector := NewCollector(kea, scrapers, logtest.QuietLogger, clock.Now)
+			scrapers := []scraper{sendOnlyScraper{name: "first"}, sendOnlyScraper{name: "second"}}
+			runner := newRoundRunner(kea, scrapers, logtest.QuietLogger, clock.Now)
 
 			// Act
-			got := promtest.SumGathered(t, collector, "kea_scrape_duration_seconds")
+			got := promtest.SumGathered(t, runner.collectorFor(t.Context()), "kea_scrape_duration_seconds")
 
 			// Assert
 			if got != 2 {
@@ -295,24 +350,23 @@ func TestScrapeDurationSpansEveryCommand(t *testing.T) {
 }
 
 func TestConcurrentScrapesCountEveryFailure(t *testing.T) {
-	// Prometheus may call Collect concurrently when scrapes overlap, so the
-	// failure count must be safe under that: an unsynchronised increment is
-	// what `go test -race` flags here, and a lost one shows in the count.
+	// Overlapping scrapes each run a round, concurrently, so the failure
+	// count must be safe under that: an unsynchronised increment is what
+	// `go test -race` flags here, and a lost one shows in the count.
 
 	// Arrange
-	collector := NewCollector(&collecttest.Kea{}, Scrapers{sendOnlyScraper{name: "first"}},
-		logtest.QuietLogger, clocktest.Stopped)
+	runner := runnerOf(&collecttest.Kea{}, logtest.QuietLogger)
 	const scrapes = 8
 
 	// Act
 	var running sync.WaitGroup
 	for range scrapes {
-		running.Go(func() { promtest.CollectAll(collector) })
+		running.Go(func() { promtest.CollectAll(runner.collectorFor(t.Context())) })
 	}
 	running.Wait()
 
 	// Assert
-	if got := promtest.SumGathered(t, collector, "kea_scrape_errors_total"); got != scrapes+1 {
+	if got := promtest.SumGathered(t, runner.collectorFor(t.Context()), "kea_scrape_errors_total"); got != scrapes+1 {
 		t.Errorf("kea_scrape_errors_total = %v after %d failing scrapes and the one that read it, want %d", got, scrapes, scrapes+1)
 	}
 }

@@ -20,25 +20,25 @@ import (
 // the scraper's command sent through the caller it was built with, logging
 // to log, or nowhere while log is nil, and keeps the scrape's error in err.
 type scraperCollector struct {
-	scraper Scraper
+	scraper scraper
 	log     *slog.Logger
 	err     error
 
 	request command
 }
 
-// newScraperCollector returns a scraperCollector of scraper, its command
+// newScraperCollector returns a scraperCollector of subject, its command
 // sent through caller, logging nowhere.
-func newScraperCollector(scraper Scraper, caller Caller) *scraperCollector {
-	return &scraperCollector{scraper: scraper, request: command{caller: caller, name: scraper.CommandName()}}
+func newScraperCollector(subject scraper, caller Caller) *scraperCollector {
+	return &scraperCollector{scraper: subject, request: command{caller: caller, name: subject.CommandName()}}
 }
 
-// scraperCollectorOf returns a scraperCollector of scraper, logging nowhere,
+// scraperCollectorOf returns a scraperCollector of subject, logging nowhere,
 // against a Kea that answers its command with arguments, or with no reply
 // while arguments is nil.
-func scraperCollectorOf(scraper Scraper, arguments json.RawMessage) *scraperCollector {
-	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{scraper.CommandName(): arguments}}
-	return newScraperCollector(scraper, kea)
+func scraperCollectorOf(subject scraper, arguments json.RawMessage) *scraperCollector {
+	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{subject.CommandName(): arguments}}
+	return newScraperCollector(subject, kea)
 }
 
 // Describe sends the scraper's families.

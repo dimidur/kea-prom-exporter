@@ -51,7 +51,7 @@ means. How to query them without double-counting is in
 | `kea_dhcp4_ha_scope_served` | gauge | `relationship`, `peer`, `server`, `scope` | 1 when the server serves the HA scope, else 0: `server` is `local` for this peer, `partner` for the partner as this peer last heard from it; one series per scope, each the name of a primary or secondary server, or any other name Kea reports; the partner's series are **absent until in touch, while Kea records it as `unavailable`, and while communication is interrupted** |
 | `kea_up` | gauge | *(none)* | 1 only when **every** control command succeeded |
 | `kea_command_up` | gauge | `command` | 1 when that specific command succeeded |
-| `kea_scrape_errors_total` | counter | `command` | cumulative failures, per command |
+| `kea_scrape_errors_total` | counter | `command` | cumulative failures, per command; a command cancelled because the scrape's client went away is not counted |
 | `kea_scrape_duration_seconds` | gauge | *(none)* | time spent collecting from Kea, emitted even when the scrape failed |
 | `kea_exporter_unhandled_statistics` | gauge | *(none)* | count of Kea statistics with no mapping here, or whose value is not a number |
 | `kea_exporter_unhandled_status_fields` | gauge | *(none)* | count of `status-get` fields, or states in them, this exporter cannot read: a state it does not know, or a value of the wrong type or shape |

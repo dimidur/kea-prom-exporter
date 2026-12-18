@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -21,17 +22,25 @@ import (
 
 	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
 	"github.com/dimidur/kea-prom-exporter/internal/collect"
-	"github.com/dimidur/kea-prom-exporter/internal/kea"
+	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
+	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
 // Tests for run.go: the process from command line to exit code.
 
-// commandsPerScrape is the number of commands one scrape by the scrapers
-// collect.NewScrapers builds sends.
-var commandsPerScrape = len(collect.NewScrapers(clocktest.Stopped))
+// commandsPerScrape is the number of commands one round of the exporter's
+// scrapers sends, counted on a healthy Kea.
+func commandsPerScrape(t *testing.T) int {
+	t.Helper()
+	kea := collecttest.HealthyKea(t)
+	if _, err := collect.NewRoundRunner(kea, logtest.QuietLogger, clocktest.Stopped).Gather(t.Context()); err != nil {
+		t.Fatalf("gather a round of a healthy Kea: %v", err)
+	}
+	return len(kea.Commands())
+}
 
 // fakeProcess is a process with nothing real behind it, and what it records.
 // It listens on listener, and the shutdown signal arrives on deliverSignal.
@@ -145,30 +154,49 @@ func jsonLogRecords(t *testing.T, stderr string) []logRecord {
 // scrapeMetrics sends GET /metrics over conn and returns the body of a 200.
 func scrapeMetrics(t *testing.T, conn net.Conn) string {
 	t.Helper()
+	return scrapeMetricsWithHeader(t, conn, http.Header{})
+}
+
+// scrapeMetricsWithHeader sends GET /metrics with header over conn and
+// returns the body of a 200.
+func scrapeMetricsWithHeader(t *testing.T, conn net.Conn, header http.Header) string {
+	t.Helper()
+	body, err := fetchMetrics(conn, header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+// fetchMetrics sends GET /metrics with header over conn and returns the body
+// of a 200, or why there is none. It fails no test, so a goroutine of a test
+// may call it.
+func fetchMetrics(conn net.Conn, header http.Header) (string, error) {
 	if err := conn.SetDeadline(time.Now().Add(testWait)); err != nil {
-		t.Fatalf("set deadline: %v", err)
+		return "", fmt.Errorf("set deadline: %w", err)
 	}
 	req, err := http.NewRequest(http.MethodGet, "http://exporter/metrics", nil)
 	if err != nil {
-		t.Fatalf("new request: %v", err)
+		return "", fmt.Errorf("new request: %w", err)
 	}
+	req.Header = header
 	req.Close = true
 	if err := req.Write(conn); err != nil {
-		t.Fatalf("write request: %v", err)
+		return "", fmt.Errorf("write request: %w", err)
 	}
 	resp, err := http.ReadResponse(bufio.NewReader(conn), req)
 	if err != nil {
-		t.Fatalf("read response: %v", err)
+		return "", fmt.Errorf("read response: %w", err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		t.Fatalf("read body: %v", err)
+		return "", fmt.Errorf("read body: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("/metrics = %d %q, want 200", resp.StatusCode, body)
+		return "", fmt.Errorf("/metrics = %d %q, want 200", resp.StatusCode, body)
 	}
-	return string(body)
+	return string(body), nil
 }
 
 func TestExitCodesAreTheConventionalOnes(t *testing.T) {
@@ -198,15 +226,15 @@ func TestRunServesUntilASignalAndExitsCleanly(t *testing.T) {
 	// The ordinary life of the process: listen where --listen says and log
 	// the address actually bound, serve, and on SIGINT or SIGTERM release the
 	// signals, so a second one kills the process, then shut down within a
-	// grace long enough for the slowest scrape --kea-timeout allows, and exit
-	// 0.
+	// grace long enough for a scrape at --kea-timeout's limit and the time to
+	// write it out, and exit 0.
 
 	// Arrange
 	fake := newFakeProcess(nil, nil)
 	fake.deliverSignal()
 	wantLogged := []logRecord{
 		{Level: "INFO", Msg: "listening", Addr: "127.0.0.1:9547"},
-		{Level: "INFO", Msg: "shutting down", Grace: 7 * time.Second},
+		{Level: "INFO", Msg: "shutting down", Grace: 3*time.Second + writeMargin},
 	}
 	wantListened := []string{"tcp :9999"}
 	wantSignals := []os.Signal{os.Interrupt, syscall.SIGTERM}
@@ -250,11 +278,6 @@ func TestRunServesMetricsFromTheConfiguredKea(t *testing.T) {
 		hosts = append(hosts, req.URL.Host)
 		clock.Advance(time.Second)
 	}}
-	wantMetrics := []string{
-		"kea_up 0", `revision="abc123"`, `goversion="go0.0.0-sentinel"`,
-		fmt.Sprintf("kea_scrape_duration_seconds %d", commandsPerScrape),
-		runtimeProbeSample,
-	}
 	exited := startRun(t, fake, "kea-prom-exporter", "--kea-url=http://kea.test:8001/", "--log-format=json")
 
 	// Act
@@ -266,12 +289,25 @@ func TestRunServesMetricsFromTheConfiguredKea(t *testing.T) {
 
 	// Assert
 	fake.assertExited(t, code, exitOK)
-	for _, want := range wantMetrics {
-		if !strings.Contains(body, want) {
-			t.Errorf("/metrics = %q, want %s", body, want)
-		}
+	families := slices.Collect(maps.Values(exposed(t, body)))
+	samples := map[string]float64{
+		"kea_up":                      promtest.SumOf(families, "kea_up"),
+		"kea_scrape_duration_seconds": promtest.SumOf(families, "kea_scrape_duration_seconds"),
+		"runtime_probe":               promtest.SumOf(families, "runtime_probe"),
+		"build info of the revision":  promtest.ValuesByLabel(families, "kea_exporter_build_info", "revision")["abc123"],
+		"build info of the Go":        promtest.ValuesByLabel(families, "kea_exporter_build_info", "goversion")["go0.0.0-sentinel"],
 	}
-	if want := slices.Repeat([]string{"kea.test:8001"}, 2*commandsPerScrape); !slices.Equal(hosts, want) {
+	want := map[string]float64{
+		"kea_up":                      0,
+		"kea_scrape_duration_seconds": float64(commandsPerScrape(t)),
+		"runtime_probe":               1,
+		"build info of the revision":  1,
+		"build info of the Go":        1,
+	}
+	if !maps.Equal(samples, want) {
+		t.Errorf("/metrics = %v, want %v", samples, want)
+	}
+	if want := slices.Repeat([]string{"kea.test:8001"}, 2*commandsPerScrape(t)); !slices.Equal(hosts, want) {
 		t.Errorf("commands sent to %q, want %q", hosts, want)
 	}
 	failed := func(record logRecord) bool {
@@ -280,6 +316,115 @@ func TestRunServesMetricsFromTheConfiguredKea(t *testing.T) {
 	}
 	if logged := jsonLogRecords(t, fake.stderr.String()); !slices.ContainsFunc(logged, failed) {
 		t.Errorf("logged %+v, want a failed command through the process's transport", logged)
+	}
+}
+
+func TestRunReportsAHungKeaDownWithinTheScrapesLimit(t *testing.T) {
+	// A Kea that never answers is the failure kea_up exists to report: the
+	// scrape is answered, 200 with kea_up 0, not with nothing. That the
+	// answer comes within the scrape's limit is pinned without a real clock:
+	// the handler gathers under the limit (scrape_handler_test.go) and a
+	// round ends short of it (internal/collect/gather_test.go).
+
+	// Arrange
+	fake := newFakeProcess(nil, nil)
+	fake.proc.keaTransport = keatest.HungControlSocket()
+	exited := startRun(t, fake, "kea-prom-exporter", "--scrape-timeout-offset=0")
+	header := http.Header{}
+	header.Set(scrapeTimeoutHeader, "0.5")
+
+	// Act
+	body := scrapeMetricsWithHeader(t, fake.listener.dial(t), header)
+	fake.deliverSignal()
+	receive(t, exited, "run to exit")
+
+	// Assert
+	if up, ok := keaUp(t, body); !ok || up != 0 {
+		t.Errorf("kea_up = %v (present %v), want 0", up, ok)
+	}
+}
+
+// fetched is what one fetchMetrics returned.
+type fetched struct {
+	body string
+	err  error
+}
+
+func TestRunGivesEachOverlappingScrapeARoundOfItsOwn(t *testing.T) {
+	// Each scrape runs a round under its own limit, as each scrape of
+	// node_exporter and mysqld_exporter does, so two at once are two rounds
+	// in flight together, never one waiting on or sharing the other's.
+
+	// Arrange
+	fake := newFakeProcess(nil, nil)
+	perScrape := commandsPerScrape(t)
+	arrived := make(chan struct{}, 2*perScrape)
+	release := make(chan struct{})
+	healthy := keatest.HealthyControlSocket(t)
+	fake.proc.keaTransport = keatest.ControlSocket{Replies: healthy.Replies, Observe: func(req *http.Request) {
+		arrived <- struct{}{}
+		select {
+		case <-release:
+		case <-req.Context().Done():
+		}
+	}}
+	exited := startRun(t, fake, "kea-prom-exporter")
+	results := make(chan fetched, 2)
+
+	// Act
+	for range 2 {
+		conn := fake.listener.dial(t)
+		go func() {
+			body, err := fetchMetrics(conn, http.Header{})
+			results <- fetched{body, err}
+		}()
+	}
+	receive(t, arrived, "the first scrape's first command")
+	receive(t, arrived, "the second scrape's first command")
+	close(release)
+	first, second := receive(t, results, "the first scrape"), receive(t, results, "the second scrape")
+	fake.deliverSignal()
+	receive(t, exited, "run to exit")
+
+	// Assert
+	for _, result := range []fetched{first, second} {
+		if result.err != nil {
+			t.Fatalf("scrape: %v", result.err)
+		}
+		if up, ok := keaUp(t, result.body); !ok || up != 1 {
+			t.Errorf("kea_up = %v (present %v), want its own round's 1", up, ok)
+		}
+	}
+	if sent := 2 + len(arrived); sent != 2*perScrape {
+		t.Errorf("Kea was sent %d commands for two overlapping scrapes, want a round each, %d", sent, 2*perScrape)
+	}
+}
+
+func TestRunTakesTheOffsetOffThePrometheusTimeout(t *testing.T) {
+	// A scrape that carries Prometheus's timeout reaches Kea under that
+	// timeout less --scrape-timeout-offset, and the round's own short margin.
+
+	// Arrange
+	fake := newFakeProcess(nil, nil)
+	remaining := make(chan time.Duration, commandsPerScrape(t))
+	fake.proc.keaTransport = keatest.StubTransport{Err: keatest.ErrNoKea, Observe: func(req *http.Request) {
+		deadline, _ := req.Context().Deadline()
+		remaining <- time.Until(deadline)
+	}}
+	exited := startRun(t, fake, "kea-prom-exporter", "--kea-timeout=1m", "--scrape-timeout-offset=5s")
+	header := http.Header{}
+	header.Set(scrapeTimeoutHeader, "30")
+
+	// Act
+	scrapeMetricsWithHeader(t, fake.listener.dial(t), header)
+	fake.deliverSignal()
+	receive(t, exited, "run to exit")
+	first := receive(t, remaining, "a command to reach Kea")
+
+	// Assert
+	limit := 25 * time.Second
+	if first > limit || first < limit-testWait {
+		t.Errorf("a command reached Kea with %v left, want just under %v", first, limit)
 	}
 }
 
@@ -326,7 +471,7 @@ func TestRunSendsKeaTheCredentialsItIsGiven(t *testing.T) {
 					userinfo = append(userinfo, req.URL.User)
 				},
 			}
-			want := slices.Repeat([]string{testCase.want}, commandsPerScrape)
+			want := slices.Repeat([]string{testCase.want}, commandsPerScrape(t))
 			exited := startRun(t, fake, "kea-prom-exporter", testCase.args...)
 
 			// Act
@@ -601,14 +746,14 @@ func TestRunRefusesToStartWithoutWhatItNeeds(t *testing.T) {
 }
 
 func TestRunGivesAZeroKeaTimeoutTheDefaultShutdownGrace(t *testing.T) {
-	// --kea-timeout=0 means the default command timeout, not none: the process
-	// hands the server the timeout each command really gets, so a shutdown
-	// still waits for the slowest scrape.
+	// --kea-timeout=0 means the default longest scrape, not none: the
+	// process hands the server the limit a scrape really gets, so a shutdown
+	// still waits for the longest one.
 
 	// Arrange
 	fake := newFakeProcess(nil, nil)
 	fake.deliverSignal()
-	want := time.Duration(commandsPerScrape)*kea.DefaultTimeout + time.Second
+	want := defaultScrapeTimeout + writeMargin
 
 	// Act
 	code := runToExit(t, fake, "--kea-timeout=0", "--log-format=json")
@@ -618,6 +763,31 @@ func TestRunGivesAZeroKeaTimeoutTheDefaultShutdownGrace(t *testing.T) {
 	shutdown := func(record logRecord) bool { return record.Msg == "shutting down" && record.Grace == want }
 	if logged := jsonLogRecords(t, fake.stderr.String()); !slices.ContainsFunc(logged, shutdown) {
 		t.Errorf("logged %+v, want shutting down with a grace of %v", logged, want)
+	}
+}
+
+func TestTheRegistryHoldsTheCollectorsItIsGiven(t *testing.T) {
+	// The registry holds the exporter's own metrics, which /metrics shows
+	// beside every round. A collector left out of it is a whole family of
+	// metrics that silently stops existing. Registering a second copy of each
+	// is refused exactly when the first is there, and only describes the
+	// collectors, so nothing is collected.
+
+	// Arrange
+	copies := []struct {
+		name      string
+		collector prometheus.Collector
+	}{
+		{"build info", buildInfoGauge(testBuild)},
+		{"runtime", runtimeProbe()},
+	}
+
+	// Act
+	reg := newRegistry(buildInfoGauge(testBuild), runtimeProbe())
+
+	// Assert
+	for _, second := range copies {
+		assertAlreadyRegistered(t, reg, second.name, second.collector)
 	}
 }
 
@@ -727,7 +897,7 @@ func TestRunExporterLogsNoSecretWhenItRefusesToStart(t *testing.T) {
 			logger, records := logtest.CapturingLogger(slog.LevelDebug)
 
 			// Act
-			code := runExporter(opts, fake.proc, collect.NewScrapers(clocktest.Stopped), logger, testBuild)
+			code := runExporter(opts, fake.proc, logger, testBuild)
 
 			// Assert
 			fake.assertExited(t, code, exitFailure)
@@ -852,7 +1022,7 @@ func TestRunWarnsOfABadSettingWithoutQuotingIt(t *testing.T) {
 		env  map[string]string
 		want string
 	}{
-		{name: "KEA_TIMEOUT", env: map[string]string{"KEA_TIMEOUT": sentinelPassword}, want: "KEA_TIMEOUT is not a valid --kea-timeout, keeping 5s"},
+		{name: "KEA_TIMEOUT", env: map[string]string{"KEA_TIMEOUT": sentinelPassword}, want: "KEA_TIMEOUT is not a valid --kea-timeout, keeping 10s"},
 		{
 			name: "LOG_LEVEL",
 			env:  map[string]string{"LOG_LEVEL": sentinelPassword},

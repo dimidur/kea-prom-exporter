@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"flag"
-	"fmt"
 	"strings"
 	"testing"
 )
@@ -12,14 +11,13 @@ import (
 // without quoting it.
 
 func TestRunAnswersHelpAndBadFlags(t *testing.T) {
-	// -h is a request, not an error, so it exits 0, and its usage counts the
-	// scrape budget in the round's own commands; a command line the flag
-	// package cannot parse exits 2, as Go programs conventionally do, and so
-	// does a stray argument, which would otherwise silently drop every flag
-	// after it. Each says what was wrong, then the usage under the name the
-	// program was run as. Nothing of the arguments is quoted, since any of
-	// them may be a password: split from its flag by a space, or typed where
-	// a flag belongs.
+	// -h is a request, not an error, so it exits 0, and its usage shows the
+	// flags; a command line the flag package cannot parse exits 2, as Go
+	// programs conventionally do, and so does a stray argument, which would
+	// otherwise silently drop every flag after it. Each says what was wrong,
+	// then the usage under the name the program was run as. Nothing of the
+	// arguments is quoted, since any of them may be a password: split from
+	// its flag by a space, or typed where a flag belongs.
 	const (
 		refused  = "the command line was refused; see the usage below\n"
 		notAFlag = " is not a flag, and the flags stop there; quote a flag value that contains a space\n"
@@ -30,7 +28,7 @@ func TestRunAnswersHelpAndBadFlags(t *testing.T) {
 		want     int
 		wantSaid string
 	}{
-		{"help", []string{"-h"}, exitOK, fmt.Sprintf("budget %d of these", commandsPerScrape)},
+		{"help", []string{"-h"}, exitOK, "Longest a whole scrape may take"},
 		{"unknown flag", []string{"--" + sentinelPassword}, exitUsage, refused},
 		{"a password where a flag belongs", []string{"--kea-password=abc", "-" + sentinelPassword}, exitUsage, refused},
 		{"a password in a flag's name", []string{"-KEA_" + sentinelPassword + "=tail"}, exitUsage, refused},
