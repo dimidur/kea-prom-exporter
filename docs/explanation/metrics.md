@@ -331,9 +331,35 @@ HA state the exporter does not know adds one series, and is counted
 
 ## Where the numbers come from
 
-On each `/metrics` request the exporter POSTs `statistic-get-all` and
-`status-get` to the `kea-dhcp4` HTTP control socket and translates the replies.
-Requests that arrive while a round is in progress share it.
+On each `/metrics` request the exporter POSTs the control command of each of
+its scrapers to the `kea-dhcp4` HTTP control socket and translates the
+replies.
+
+**Every scrape runs a round of its own.** Overlapping scrapes, from two
+Prometheus servers or a person with `curl`, each send Kea their own round, as
+each scrape of node_exporter, mysqld_exporter and blackbox_exporter runs on
+its own. Sharing a round would hand one scraper a result gathered under
+another's time limit: a round cut short for a scraper with little time would
+report Kea down to one that could have waited, and a round run for a scraper
+with a long time would outlast the limit of one with little. The price is one
+round per scraper for Kea.
+
+**A scrape runs under Prometheus's own timeout.** Prometheus sends its scrape
+timeout with each scrape, in `X-Prometheus-Scrape-Timeout-Seconds`. The scrape
+is answered within that timeout less `--scrape-timeout-offset`, so before
+Prometheus gives up, as mysqld_exporter and blackbox_exporter do.
+`--kea-timeout` caps that limit, as blackbox_exporter's module timeout does,
+and is the limit itself without the header, as from `curl`. One deadline, a
+little short of the limit, bounds every command of the round, so a round that
+runs out of time still reports `kea_up` 0 and the failed commands rather than
+nothing, and nobody has to work out a budget per command. A scrape whose
+client goes away takes its round with it, and its cancelled commands are
+neither logged nor counted in `kea_scrape_errors_total`: they say nothing
+about Kea, and an alert on that counter would fire for every interrupted
+scrape. A command that ran out of time does count. The Kea client also gives
+each command `--kea-timeout` at most, whatever deadline it is sent under, as
+haproxy_exporter and elasticsearch_exporter bound theirs, so no command can
+outlast the longest scrape.
 
 **Unknown statistic keys are logged once and not exported, never fatal.**
 A future Kea release that adds statistics degrades to *missing* metrics rather

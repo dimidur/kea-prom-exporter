@@ -3,7 +3,7 @@
 package kea
 
 // Sending a control command to Kea: the request, its authentication and its
-// deadline.
+// time limit.
 //
 // One reason to change: how a command reaches Kea. What counts as Kea's reply
 // is envelope.go.
@@ -21,12 +21,6 @@ import (
 	"time"
 )
 
-// DefaultTimeout is how long a command may take when the timeout set is zero
-// or negative. Either of those on context.WithTimeout is a deadline already
-// past, so this is not a "no limit" fallback: it is what stops such a setting
-// turning every call into an instant failure.
-const DefaultTimeout = 5 * time.Second
-
 // drainLimit is the most of a reply left unread that a call reads away before
 // closing it, so its connection can be reused.
 const drainLimit = 512
@@ -34,7 +28,9 @@ const drainLimit = 512
 // Settings is how to reach one Kea control socket. URL is already parsed, and
 // the client never parses it again. User and Password are the credentials,
 // sent as basic auth when User is set. URL is to hold none, since
-// url.Userinfo prints its password, and NewClient drops any it holds.
+// url.Userinfo prints its password, and NewClient drops any it holds. Timeout
+// is the longest one command may take, whatever the context it is sent
+// under; zero or less is no limit, as for http.Client.
 type Settings struct {
 	URL      url.URL
 	User     string
@@ -43,27 +39,17 @@ type Settings struct {
 	Timeout  time.Duration
 }
 
-// CommandTimeout is how long one command may take: Timeout, or DefaultTimeout
-// when that is zero or negative.
-func (s Settings) CommandTimeout() time.Duration {
-	if s.Timeout <= 0 {
-		return DefaultTimeout
-	}
-	return s.Timeout
-}
-
-// Client sends control commands to one Kea control socket, bounding each
-// call with a deadline of its own.
+// Client sends control commands to one Kea control socket. Each call ends by
+// the deadline of the context it is given, or by the client's timeout,
+// whichever comes first.
 type Client struct {
 	settings   Settings
 	httpClient *http.Client
 }
 
 // NewClient returns a client for settings whose requests go through
-// transport; nil means http.DefaultTransport. The command timeout bounds each
-// command, and the HTTP client's limit is twice that, a backstop for anything
-// the per-command deadline does not cover. Credentials in the settings' URL
-// are dropped: the client sends only User and Password, and holds nothing
+// transport; nil means http.DefaultTransport. Credentials in the settings'
+// URL are dropped: the client sends only User and Password, and holds nothing
 // that prints a password. An empty port is trimmed from the URL's host, as
 // http.NewRequestWithContext trims one.
 func NewClient(settings Settings, transport http.RoundTripper) *Client {
@@ -71,7 +57,7 @@ func NewClient(settings Settings, transport http.RoundTripper) *Client {
 	settings.URL.Host = strings.TrimSuffix(settings.URL.Host, ":")
 	return &Client{
 		settings:   settings,
-		httpClient: &http.Client{Transport: transport, Timeout: 2 * settings.CommandTimeout()},
+		httpClient: &http.Client{Transport: transport, Timeout: settings.Timeout},
 	}
 }
 
@@ -82,13 +68,11 @@ type requestBody struct {
 	Service []string `json:"service"`
 }
 
-// Call sends command to Kea and returns the arguments of its reply, as
-// decodeReply reads it. A request that fails is reported by its cause alone,
-// without the *url.Error around it, which names the URL.
+// Call sends command to Kea under ctx and returns the arguments of its
+// reply, as decodeReply reads it. A request that fails is reported by its
+// cause alone, without the *url.Error around it, which names the URL.
 func (c *Client) Call(ctx context.Context, command string) (json.RawMessage, error) {
-	req, cancel := c.newRequest(ctx, command)
-	defer cancel()
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.httpClient.Do(c.newRequest(ctx, command))
 	if err != nil {
 		var urlErr *url.Error
 		if errors.As(err, &urlErr) {
@@ -109,19 +93,17 @@ func (c *Client) Call(ctx context.Context, command string) (json.RawMessage, err
 	return first.Arguments, nil
 }
 
-// newRequest builds the request that sends command to Kea, under a deadline of
-// its own. The caller calls cancel once the reply has been read.
-func (c *Client) newRequest(ctx context.Context, command string) (*http.Request, context.CancelFunc) {
+// newRequest builds the request that sends command to Kea under ctx.
+func (c *Client) newRequest(ctx context.Context, command string) *http.Request {
 	// Marshalled rather than formatted into a string, so a quote in the
 	// service name cannot change the command sent. Marshal cannot fail here:
 	// every field of requestBody is a string or a []string.
 	body, _ := json.Marshal(requestBody{Command: command, Service: []string{c.settings.Service}})
 
-	ctx, cancel := context.WithTimeout(ctx, c.settings.CommandTimeout())
 	// NewRequestWithContext fails only on an invalid method, a nil context
-	// or a URL that does not parse: the method is a constant, WithTimeout
-	// never returns nil, and "" parses. A copy of the client's URL replaces
-	// that empty one, so the URL is never parsed again.
+	// or a URL that does not parse: the method is a constant, a caller's
+	// context is never nil, and "" parses. A copy of the client's URL
+	// replaces that empty one, so the URL is never parsed again.
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "", bytes.NewReader(body))
 	target := c.settings.URL
 	req.URL, req.Host = &target, target.Host
@@ -129,5 +111,5 @@ func (c *Client) newRequest(ctx context.Context, command string) (*http.Request,
 	if c.settings.User != "" {
 		req.SetBasicAuth(c.settings.User, c.settings.Password.reveal())
 	}
-	return req, cancel
+	return req
 }

@@ -18,7 +18,8 @@ as an unknown flag is.
 | `--kea-user` | `KEA_USER` | *(empty)* | empty disables basic auth |
 | `--kea-password-file` | `KEA_PASSWORD_FILE` | *(empty)* | preferred over the inline form |
 | `--kea-password` | `KEA_PASSWORD` | *(empty)* | visible in `docker inspect`, and as a flag to any local user in the process list (`ps`, `/proc/<pid>/cmdline`), so prefer the file |
-| `--kea-timeout` | `KEA_TIMEOUT` | `5s` | **per control command**, and a scrape sends its commands one after another; zero or less means `5s` |
+| `--kea-timeout` | `KEA_TIMEOUT` | `10s` | the longest a **whole scrape** may take, and so each command it sends Kea; a scrape that carries `X-Prometheus-Scrape-Timeout-Seconds` runs under that timeout less `--scrape-timeout-offset` when that is shorter; zero or less means `10s` |
+| `--scrape-timeout-offset` | `SCRAPE_TIMEOUT_OFFSET` | `250ms` | taken off Prometheus's scrape timeout, so the answer arrives before Prometheus gives up; an offset as long as that timeout or longer is not taken off; negative means none |
 | `--kea-service` | `KEA_SERVICE` | `dhcp4` | only `dhcp4` is implemented |
 | `--log-level` | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `--log-format` | `LOG_FORMAT` | `text` | `text` or `json` |

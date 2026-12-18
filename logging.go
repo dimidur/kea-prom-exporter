@@ -7,6 +7,7 @@ package main
 import (
 	"errors"
 	"io"
+	"log"
 	"log/slog"
 	"strings"
 )
@@ -53,4 +54,9 @@ func newLogger(output io.Writer, level, format string) (*slog.Logger, []error) {
 		return slog.New(slog.NewJSONHandler(output, opts)), problems
 	}
 	return slog.New(slog.NewTextHandler(output, opts)), problems
+}
+
+// errorLogFor is the log.Logger that writes to logger at level ERROR.
+func errorLogFor(logger *slog.Logger) *log.Logger {
+	return slog.NewLogLogger(logger.Handler(), slog.LevelError)
 }

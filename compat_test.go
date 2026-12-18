@@ -8,17 +8,29 @@ package main
 // a real Kea". The Kea under test is the one startKea starts.
 
 import (
+	"context"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"testing"
 
 	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
-	"github.com/dimidur/kea-prom-exporter/internal/kea"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 )
+
+// withoutOwnMetrics is contract without the families the exporter reports
+// about itself beside each round, which a round of Kea does not yield.
+func withoutOwnMetrics(t *testing.T, contract map[string]family) map[string]family {
+	t.Helper()
+	kept := maps.Clone(contract)
+	for _, name := range promtest.DescribedNames(t, buildInfoGauge(testBuild)) {
+		delete(kept, name)
+	}
+	return kept
+}
 
 func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 	// One scrape of the Kea under test, held to each property the exporter
@@ -30,10 +42,18 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 	settings := startKea(t)
 	transport := recordingTransport{dir: t.ArtifactDir(), next: http.DefaultTransport}
 	logger, records := logtest.CapturingLogger(slog.LevelDebug)
-	collector := keaCollector(kea.NewClient(settings, transport), logger, clocktest.Stopped)
+	runner := newKeaRoundRunner(settings, transport, logger, clocktest.Stopped)
+	// The settings carry the exporter's --kea-timeout, the limit of a scrape
+	// without Prometheus's header, so the round runs under what such a
+	// scrape would get.
+	ctx, cancel := context.WithTimeout(t.Context(), settings.Timeout)
+	defer cancel()
 
 	// Act
-	families := promtest.Gather(t, collector, buildInfoGauge(testBuild))
+	families, err := runner.Gather(ctx)
+	if err != nil {
+		t.Fatalf("gather a round of this Kea: %v", err)
+	}
 
 	// Assert
 	t.Run("kea_up", func(t *testing.T) {
@@ -42,7 +62,7 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 		}
 	})
 	t.Run("metric_set", func(t *testing.T) {
-		assertExportsExactly(t, families, withoutRelationshipMetrics(metricContract))
+		assertExportsExactly(t, families, withoutOwnMetrics(t, withoutRelationshipMetrics(metricContract)))
 	})
 	t.Run("drop_reasons_sum_to_the_total", func(t *testing.T) {
 		total := promtest.SumOf(families, "kea_dhcp4_packets_dropped_total")

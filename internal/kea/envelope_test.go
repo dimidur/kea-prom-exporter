@@ -2,10 +2,14 @@ package kea
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 // Tests for envelope.go: what counts as Kea's reply, and as a failed command.
@@ -70,6 +74,36 @@ func TestAReplyThatDoesNotDecodeIsReportedByItsKind(t *testing.T) {
 				t.Errorf("error = %v, want %q", err, testCase.want)
 			}
 		})
+	}
+}
+
+func TestAReplyThatCannotBeReadIsReportedByTheReadsError(t *testing.T) {
+	// A read cut short, whether at once or part way through the reply, is
+	// not Kea sending bad JSON: the read's own error comes back, so a
+	// scrape tells a cancellation, which it does not count against Kea,
+	// from a deadline that passed, which it does.
+	readErrs := []error{context.Canceled, context.DeadlineExceeded}
+	bodies := map[string]func(error) io.Reader{
+		"at once": iotest.ErrReader,
+		"part way": func(err error) io.Reader {
+			return io.MultiReader(strings.NewReader(`[{"result":`), iotest.ErrReader(err))
+		},
+	}
+	for name, body := range bodies {
+		for _, readErr := range readErrs {
+			t.Run(name+", "+readErr.Error(), func(t *testing.T) {
+				// Arrange
+				reply := body(readErr)
+
+				// Act
+				_, err := decodeReply("status-get", http.StatusOK, reply)
+
+				// Assert
+				if !errors.Is(err, readErr) {
+					t.Errorf("error = %v, want the read's %v", err, readErr)
+				}
+			})
+		}
 	}
 }
 

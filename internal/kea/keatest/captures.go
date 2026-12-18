@@ -31,6 +31,15 @@ const (
 	StatusGetStandby            = "status-get-standby.json"
 )
 
+// HealthyCaptures maps each command a scrape sends to the capture of the
+// healthy Kea's reply to it.
+func HealthyCaptures() map[string]string {
+	return map[string]string{
+		"statistic-get-all": StatisticGetAll,
+		"status-get":        StatusGet,
+	}
+}
+
 //go:embed testdata/*.json
 var captures embed.FS
 

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
@@ -84,8 +85,7 @@ func TestCommandIsValidJSONWhateverTheServiceName(t *testing.T) {
 	client := NewClient(Settings{URL: keaExample, Service: `dhcp4","injected":"`}, nil)
 
 	// Act
-	req, cancel := client.newRequest(t.Context(), "status-get")
-	defer cancel()
+	req := client.newRequest(t.Context(), "status-get")
 	body, err := io.ReadAll(req.Body)
 	if err != nil {
 		t.Fatalf("read body: %v", err)
@@ -124,8 +124,7 @@ func TestTheRequestIsTheOneNewRequestBuildsFromTheURL(t *testing.T) {
 	}
 
 	// Act
-	req, cancel := client.newRequest(t.Context(), "status-get")
-	defer cancel()
+	req := client.newRequest(t.Context(), "status-get")
 
 	// Assert
 	if *req.URL != *want.URL || req.Host != want.Host {
@@ -153,8 +152,7 @@ func TestEveryRequestHasItsOwnURL(t *testing.T) {
 
 	// Arrange
 	client := NewClient(Settings{URL: keaExample, Service: "dhcp4"}, nil)
-	req, cancel := client.newRequest(t.Context(), "status-get")
-	defer cancel()
+	req := client.newRequest(t.Context(), "status-get")
 
 	// Act
 	req.URL.Host = "elsewhere.example"
@@ -222,18 +220,18 @@ func TestNewClientDropsCredentialsInTheURL(t *testing.T) {
 	}
 }
 
-func TestRequestIsPostedAsJSONUnderItsOwnDeadline(t *testing.T) {
-	// Kea's control socket takes a JSON POST, and each command must carry a
-	// deadline even when the caller's context has none, or a hung socket
-	// holds the scrape forever.
+func TestRequestIsPostedAsJSONUnderTheCallersDeadline(t *testing.T) {
+	// Kea's control socket takes a JSON POST, and the scrape's deadline is
+	// the one that bounds each command: the request carries the caller's.
 
 	// Arrange
-	client := NewClient(Settings{URL: keaExample, Service: "dhcp4", Timeout: time.Minute}, nil)
-	before := time.Now()
+	client := NewClient(Settings{URL: keaExample, Service: "dhcp4"}, nil)
+	want := time.Now().Add(time.Minute)
+	ctx, cancel := context.WithDeadline(t.Context(), want)
+	defer cancel()
 
 	// Act
-	req, cancel := client.newRequest(t.Context(), "status-get")
-	defer cancel()
+	req := client.newRequest(ctx, "status-get")
 
 	// Assert
 	if req.Method != http.MethodPost || req.URL.String() != "http://kea.example/" {
@@ -242,24 +240,19 @@ func TestRequestIsPostedAsJSONUnderItsOwnDeadline(t *testing.T) {
 	if got := req.Header.Get("Content-Type"); got != "application/json" {
 		t.Errorf("Content-Type = %q, want application/json", got)
 	}
-	deadline, ok := req.Context().Deadline()
-	if !ok {
-		t.Fatal("request has no deadline")
-	}
-	if remaining := deadline.Sub(before); remaining < time.Minute || remaining > time.Minute+time.Second {
-		t.Errorf("deadline is %v after the call, want the configured minute", remaining)
+	if deadline, ok := req.Context().Deadline(); !ok || !deadline.Equal(want) {
+		t.Errorf("request deadline = %v (set %v), want the caller's %v", deadline, ok, want)
 	}
 }
 
 func TestCallersCancellationReachesTheRequest(t *testing.T) {
-	// The request's deadline is layered on the caller's context, not on a
-	// fresh one, so a caller that gives up stops the request with it.
+	// The request runs under the caller's context, so a caller that gives up
+	// stops the request with it.
 
 	// Arrange
-	client := NewClient(Settings{URL: keaExample, Service: "dhcp4", Timeout: time.Minute}, nil)
+	client := NewClient(Settings{URL: keaExample, Service: "dhcp4"}, nil)
 	parent, cancelParent := context.WithCancel(t.Context())
-	req, cancel := client.newRequest(parent, "status-get")
-	defer cancel()
+	req := client.newRequest(parent, "status-get")
 
 	// Act
 	cancelParent()
@@ -268,6 +261,54 @@ func TestCallersCancellationReachesTheRequest(t *testing.T) {
 	if req.Context().Err() == nil {
 		t.Error("the request outlived its caller's cancellation")
 	}
+}
+
+func TestACallEndsByTheClientsTimeoutWhateverItsContext(t *testing.T) {
+	// A caller's context may carry no deadline, or a later one than a single
+	// command should ever take; the client's own timeout still ends the call,
+	// so a Kea that never answers cannot hold it open. The failure is not a
+	// cancellation: a scrape counts a Kea too slow to answer, and leaves out
+	// only a command its own caller cancelled.
+	synctest.Test(t, func(t *testing.T) {
+		// Arrange
+		client := NewClient(Settings{URL: keaExample, Service: "dhcp4", Timeout: 3 * time.Second}, keatest.HungControlSocket())
+		start := time.Now()
+
+		// Act
+		_, err := client.Call(context.Background(), "status-get")
+
+		// Assert
+		if waited := time.Since(start); err == nil || waited != 3*time.Second {
+			t.Errorf("Call = %v after %v, want an error when the client's 3s passed", err, waited)
+		}
+		if errors.Is(err, context.Canceled) {
+			t.Errorf("Call = %v, want a timeout, not a cancellation", err)
+		}
+	})
+}
+
+func TestACallItsCallerCancelsFailsAsCancelled(t *testing.T) {
+	// A scrape leaves out of Kea's failure count a command it cancelled
+	// itself, which it can tell only if the cancellation reaches it as one.
+	synctest.Test(t, func(t *testing.T) {
+		// Arrange
+		client := NewClient(Settings{URL: keaExample, Service: "dhcp4", Timeout: time.Minute}, keatest.HungControlSocket())
+		ctx, cancel := context.WithCancel(t.Context())
+		failed := make(chan error, 1)
+		go func() {
+			_, err := client.Call(ctx, "status-get")
+			failed <- err
+		}()
+		synctest.Wait()
+
+		// Act
+		cancel()
+
+		// Assert
+		if err := <-failed; !errors.Is(err, context.Canceled) {
+			t.Errorf("Call = %v, want the caller's cancellation", err)
+		}
+	})
 }
 
 func TestTransportFailureNamesTheCommand(t *testing.T) {
@@ -354,77 +395,28 @@ func TestKeasOwnRefusalsAreReportedByTheirFixedDescriptions(t *testing.T) {
 	}
 }
 
-func TestTimeoutFallsBackRatherThanExpiringImmediately(t *testing.T) {
-	// A zero timeout is not "no limit": context.WithTimeout(ctx, 0) is a
-	// deadline already past, so every call would fail before being sent. The
-	// fallback is what stops an unset field doing that, and naming the
-	// constant lets this pin the value rather than the presence of a branch.
-	cases := []struct {
-		name string
-		in   time.Duration
-		want time.Duration
-	}{
-		{"unset", 0, DefaultTimeout},
-		{"negative", -time.Second, DefaultTimeout},
-		{"configured", 2 * time.Second, 2 * time.Second},
-		// The boundary: one nanosecond is a real setting, however useless.
-		{"smallest positive", time.Nanosecond, time.Nanosecond},
+func TestNewClientCarriesItsSettingsAndTransport(t *testing.T) {
+	// The settings and the transport must reach the client unchanged.
+
+	// Arrange
+	settings := Settings{
+		URL:      parsedURL(t, "http://kea.example:8001/"),
+		User:     "exporter",
+		Password: NewPassword("kea-password"),
+		Service:  "dhcp4",
+		Timeout:  3 * time.Second,
 	}
-	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
-			// Arrange
-			settings := Settings{Timeout: testCase.in}
+	transport := &keatest.StubTransport{Status: http.StatusOK}
 
-			// Act
-			got := settings.CommandTimeout()
+	// Act
+	client := NewClient(settings, transport)
 
-			// Assert
-			if got != testCase.want {
-				t.Errorf("CommandTimeout() with Timeout %v = %v, want %v", testCase.in, got, testCase.want)
-			}
-		})
+	// Assert
+	if client.httpClient == nil || client.httpClient.Transport != transport || client.httpClient.Timeout != settings.Timeout {
+		t.Fatalf("HTTP client = %+v, want one using the transport and timeout passed in", client.httpClient)
 	}
-}
-
-func TestNewClientCarriesItsSettingsAndABackstop(t *testing.T) {
-	// The settings and the transport must reach the client unchanged, and the
-	// HTTP client's own limit must outlast the per-command deadline: a zero
-	// there would mean no limit at all for anything the deadline does not
-	// cover.
-	tests := []struct {
-		name        string
-		timeout     time.Duration
-		wantTimeout time.Duration
-	}{
-		{"configured timeout", 3 * time.Second, 6 * time.Second},
-		{"unset timeout", 0, 2 * DefaultTimeout},
-	}
-	for _, testCase := range tests {
-		t.Run(testCase.name, func(t *testing.T) {
-			// Arrange
-			settings := Settings{
-				URL:      parsedURL(t, "http://kea.example:8001/"),
-				User:     "exporter",
-				Password: NewPassword("kea-password"),
-				Service:  "dhcp4",
-				Timeout:  testCase.timeout,
-			}
-			transport := &keatest.StubTransport{Status: http.StatusOK}
-
-			// Act
-			client := NewClient(settings, transport)
-
-			// Assert
-			if client.httpClient == nil || client.httpClient.Timeout != testCase.wantTimeout {
-				t.Fatalf("HTTP client = %+v, want a Timeout of %v", client.httpClient, testCase.wantTimeout)
-			}
-			if client.httpClient.Transport != transport {
-				t.Errorf("transport = %v, want the one passed in", client.httpClient.Transport)
-			}
-			if client.settings != settings {
-				t.Errorf("settings = %+v, want %+v carried unchanged", client.settings, settings)
-			}
-		})
+	if client.settings != settings {
+		t.Errorf("settings = %+v, want %+v carried unchanged", client.settings, settings)
 	}
 }
 
@@ -447,8 +439,7 @@ func TestBasicAuthIsSentOnlyWhenAUserIsConfigured(t *testing.T) {
 			client := NewClient(settings, nil)
 
 			// Act
-			req, cancel := client.newRequest(t.Context(), "status-get")
-			defer cancel()
+			req := client.newRequest(t.Context(), "status-get")
 
 			// Assert
 			gotUser, gotPassword, gotAuth := req.BasicAuth()

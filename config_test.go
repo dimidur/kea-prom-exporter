@@ -29,7 +29,7 @@ func parse(t *testing.T, flags *flag.FlagSet, args ...string) {
 // parsedOptions is the production flag set with args parsed into it.
 func parsedOptions(t *testing.T, args ...string) (*flag.FlagSet, *options) {
 	t.Helper()
-	flags, opts := defineFlags("test", io.Discard, commandsPerScrape)
+	flags, opts := defineFlags("test", io.Discard)
 	parse(t, flags, args...)
 	return flags, opts
 }
@@ -157,7 +157,7 @@ func TestApplyEnvFillsUnsetFlagsAndReportsBadValues(t *testing.T) {
 		// the value refused, which may be a password set in the wrong
 		// variable.
 		flags, opts := parsedOptions(t)
-		const wantProblem = "KEA_TIMEOUT is not a valid --kea-timeout, keeping 5s"
+		const wantProblem = "KEA_TIMEOUT is not a valid --kea-timeout, keeping 10s"
 
 		// Act
 		problems := applyEnv(flags, envOf(map[string]string{"KEA_TIMEOUT": sentinelPassword, "LOG_LEVEL": ""}))
@@ -169,7 +169,7 @@ func TestApplyEnvFillsUnsetFlagsAndReportsBadValues(t *testing.T) {
 		if problems[0].Error() != wantProblem {
 			t.Errorf("problem = %v, want %s", problems[0], wantProblem)
 		}
-		if opts.keaTimeout != 5*time.Second {
+		if opts.keaTimeout != 10*time.Second {
 			t.Errorf("kea-timeout = %v, want the default kept after a bad value", opts.keaTimeout)
 		}
 	})
@@ -249,10 +249,11 @@ func TestFlagDefaultsAreTheDocumentedOnes(t *testing.T) {
 		{"kea-user", ""},
 		{"kea-password-file", ""},
 		{"kea-password", ""},
-		{"kea-timeout", "5s"},
+		{"kea-timeout", "10s"},
 		{"kea-service", "dhcp4"},
 		{"log-level", "info"},
 		{"log-format", "text"},
+		{"scrape-timeout-offset", "250ms"},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.flag, func(t *testing.T) {
@@ -286,6 +287,7 @@ func TestEnvNamesAreTheDocumentedOnes(t *testing.T) {
 		"LISTEN",
 		"LOG_FORMAT",
 		"LOG_LEVEL",
+		"SCRAPE_TIMEOUT_OFFSET",
 	}
 	flags, _ := parsedOptions(t)
 	var queried []string
@@ -299,23 +301,6 @@ func TestEnvNamesAreTheDocumentedOnes(t *testing.T) {
 	// Assert
 	if got := slices.Sorted(slices.Values(queried)); !slices.Equal(got, documented) {
 		t.Errorf("variables looked up = %v, want the documented %v", got, documented)
-	}
-}
-
-func TestTimeoutFallbackIsTheDocumentedDefault(t *testing.T) {
-	// A zero or negative --kea-timeout falls back to kea.DefaultTimeout,
-	// which docs/reference/configuration.md states is the same 5s as the
-	// flag's default.
-
-	// Arrange
-	const documented = "5s"
-
-	// Act
-	fallback := kea.DefaultTimeout.String()
-
-	// Assert
-	if fallback != documented {
-		t.Errorf("a zero timeout falls back to %s, want the documented %s", fallback, documented)
 	}
 }
 
@@ -362,6 +347,29 @@ func TestKeaSettingsCarryWhatTheFlagsSay(t *testing.T) {
 	}
 }
 
+func TestEveryCommandHasATimeoutWhateverKeaTimeoutSays(t *testing.T) {
+	// A zero or negative --kea-timeout stands for the default longest scrape,
+	// and so does the Kea client's timeout: http.Client reads zero as no
+	// limit, which would let a command outlast every scrape.
+	for _, value := range []string{"0", "-1s"} {
+		t.Run(value, func(t *testing.T) {
+			// Arrange
+			_, opts := parsedOptions(t, "--kea-timeout="+value)
+
+			// Act
+			settings, err := opts.keaSettings(filesOf(nil))
+
+			// Assert
+			if err != nil {
+				t.Fatalf("keaSettings: %v", err)
+			}
+			if settings.Timeout != defaultScrapeTimeout {
+				t.Errorf("Timeout = %v, want %v", settings.Timeout, defaultScrapeTimeout)
+			}
+		})
+	}
+}
+
 func TestKeaSettingsRefuseWithTheFirstProblemFound(t *testing.T) {
 	// Settings the exporter cannot run with stop it at start, where the
 	// error names the setting, rather than surface later as failed or empty
@@ -395,21 +403,20 @@ func TestKeaSettingsRefuseWithTheFirstProblemFound(t *testing.T) {
 }
 
 func TestFlagHelpStatesWhatTheCodeUses(t *testing.T) {
-	// --help is where a deployment learns how many commands share the scrape
-	// budget and which service is implemented, so the help must follow the
-	// count it is given and the code.
-	const commands = 7
+	// --help is where a deployment learns which header the scrape limit
+	// comes from and which service is implemented, so the help must follow
+	// the code.
 	tests := []struct {
 		flag string
 		want string
 	}{
-		{"kea-timeout", fmt.Sprintf("budget %d of these", commands)},
+		{"kea-timeout", scrapeTimeoutHeader},
 		{"kea-service", "Only " + supportedService + " is implemented"},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.flag, func(t *testing.T) {
 			// Arrange
-			flags, _ := defineFlags("test", io.Discard, commands)
+			flags, _ := defineFlags("test", io.Discard)
 
 			// Act
 			usage := flags.Lookup(testCase.flag).Usage

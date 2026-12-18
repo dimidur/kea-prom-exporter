@@ -35,13 +35,16 @@ KEA_PASSWORD_FILE=/etc/kea/control-password \
 ```
 
 On `SIGTERM` or `SIGINT` the exporter stops accepting connections and lets
-in-flight scrapes finish before exiting. The grace period is one effective
-`--kea-timeout` (`5s` when it is zero or less) for every control command a
-scrape sends, which is the longest a legitimate scrape can take, plus one
-second. It exits 0 even if that grace expires; a slow shutdown is not a crash.
-The same span bounds every `/metrics` response: one still being written that
-long after its request was read is cut off, so a scraper that stops reading
-cannot hold up the others.
+in-flight scrapes finish before exiting. The grace period is the effective
+`--kea-timeout` (`10s` when it is zero or less) plus one second, the longest a
+scrape may take to be answered and written out. Docker and Docker Compose wait
+10 seconds by default before they kill a container, which is less than that,
+so set `docker run --stop-timeout` or Compose's `stop_grace_period` above the
+grace if a scrape in flight at shutdown should still be answered. The
+exporter exits 0 even if the grace expires; a slow shutdown is not a crash.
+Each `/metrics` response must be written within its scrape's limit plus one
+second, so a scraper that stops reading cannot hold its connection open
+longer.
 
 ## Docker
 

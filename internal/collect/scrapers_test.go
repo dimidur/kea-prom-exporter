@@ -14,28 +14,35 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	dto "github.com/prometheus/client_model/go"
 )
 
 // Tests for scrapers.go: the scrapers one scrape runs, and the whole scrape
-// they make together in a collector.
+// they make together in a round.
 
-// scrapersCollector returns a collector that scrapes caller with the
-// scrapers NewScrapers builds, logging to log and reading the time from now.
-func scrapersCollector(caller collect.Caller, log *slog.Logger, now func() time.Time) *collect.Collector {
-	return collect.NewCollector(caller, collect.NewScrapers(now), log, now)
+// gatherRound returns what one round of runner yields under t's context,
+// failing the test if the round cannot be gathered.
+func gatherRound(t *testing.T, runner *collect.RoundRunner) []*dto.MetricFamily {
+	t.Helper()
+	families, err := runner.Gather(t.Context())
+	if err != nil {
+		t.Fatalf("gather: %v", err)
+	}
+	return families
 }
 
-func TestNewScrapersSendsStatisticsThenStatus(t *testing.T) {
+func TestARoundSendsStatisticsThenStatus(t *testing.T) {
 	// The order is the order of the per-command series and of the log lines
 	// of a failed scrape, and each scraper's command is the one Kea is sent.
 
 	// Arrange
 	kea := collecttest.HealthyKea(t)
-	collector := scrapersCollector(kea, logtest.QuietLogger, clocktest.Stopped)
+	runner := collect.NewRoundRunner(kea, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
-	promtest.CollectAll(collector)
+	gatherRound(t, runner)
 
 	// Assert
 	sent := kea.Commands()
@@ -59,15 +66,13 @@ func driftedKea(t *testing.T) *collecttest.Kea {
 func TestEachScraperCountsWhatItCannotReadInItsOwnGauge(t *testing.T) {
 	// An alert on statistics drift watches one gauge and an alert on
 	// status-get drift the other, so a scraper counting in the other's
-	// gauge, or the two sharing a counter, would page for the wrong one. The
-	// pedantic registry also fails a scraper that emits its gauge without
-	// describing it.
+	// gauge, or the two sharing a counter, would page for the wrong one.
 
 	// Arrange
-	collector := scrapersCollector(driftedKea(t), logtest.QuietLogger, clocktest.Stopped)
+	runner := collect.NewRoundRunner(driftedKea(t), logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
-	families := promtest.Gather(t, collector)
+	families := gatherRound(t, runner)
 
 	// Assert
 	want := map[string]float64{
@@ -88,11 +93,11 @@ func TestEveryScraperLogsWhatItCannotReadOnce(t *testing.T) {
 
 	// Arrange
 	logger, records := logtest.CapturingLogger(slog.LevelDebug)
-	collector := scrapersCollector(driftedKea(t), logger, clocktest.Stopped)
+	runner := collect.NewRoundRunner(driftedKea(t), logger, clocktest.Stopped)
 
 	// Act
-	promtest.CollectAll(collector)
-	promtest.CollectAll(collector)
+	gatherRound(t, runner)
+	gatherRound(t, runner)
 
 	// Assert
 	statistics := slices.Sorted(slices.Values(collecttest.LoggedUnhandledStatistics(records)))
@@ -106,8 +111,8 @@ func TestEveryScraperLogsWhatItCannotReadOnce(t *testing.T) {
 
 func TestAScraperThatReportsTimesReadsTheClockItIsBuiltWith(t *testing.T) {
 	// Kea reports how long ago it started, and the exporter turns that into
-	// when by the clock NewScrapers is given; any other clock would put the
-	// start wherever that clock reads.
+	// when by the clock the round runner is given; any other clock would put
+	// the start wherever that clock reads.
 
 	// Arrange
 	at := time.Unix(1_800_000_000, 0)
@@ -117,10 +122,10 @@ func TestAScraperThatReportsTimesReadsTheClockItIsBuiltWith(t *testing.T) {
 	if err := json.Unmarshal(keatest.Arguments(t, keatest.StatusGet), &reply); err != nil {
 		t.Fatalf("read the capture's uptime: %v", err)
 	}
-	collector := scrapersCollector(collecttest.HealthyKea(t), logtest.QuietLogger, clocktest.At(at).Now)
+	runner := collect.NewRoundRunner(collecttest.HealthyKea(t), logtest.QuietLogger, clocktest.At(at).Now)
 
 	// Act
-	families := promtest.Gather(t, collector)
+	families := gatherRound(t, runner)
 
 	// Assert
 	if got, want := promtest.SumOf(families, "kea_dhcp4_start_time_seconds"), float64(at.Unix()-reply.Uptime); got != want {
@@ -133,10 +138,10 @@ func TestAHealthyKeaIsKeaUp(t *testing.T) {
 	// Kea every scraper reads its reply, so it must say 1.
 
 	// Arrange
-	collector := scrapersCollector(collecttest.HealthyKea(t), logtest.QuietLogger, clocktest.Stopped)
+	runner := collect.NewRoundRunner(collecttest.HealthyKea(t), logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
-	families := promtest.Gather(t, collector)
+	families := gatherRound(t, runner)
 
 	// Assert
 	if got := promtest.SumOf(families, "kea_up"); got != 1 {
@@ -149,10 +154,10 @@ func TestAnUnreachableKeaReportsDownRatherThanFailing(t *testing.T) {
 	// empty scrape: "down" has to be observable.
 
 	// Arrange
-	collector := scrapersCollector(&collecttest.Kea{}, logtest.QuietLogger, clocktest.Stopped)
+	runner := collect.NewRoundRunner(&collecttest.Kea{}, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
-	families := promtest.Gather(t, collector)
+	families := gatherRound(t, runner)
 
 	// Assert
 	if got := promtest.SumOf(families, "kea_up"); got != 0 || len(families) == 0 {
@@ -165,27 +170,27 @@ func TestMetricNamesSatisfyPromlint(t *testing.T) {
 	// _total suffix, which is reserved for counters.
 
 	// Arrange
-	collector := scrapersCollector(collecttest.HealthyKea(t), logtest.QuietLogger, clocktest.Stopped)
+	runner := collect.NewRoundRunner(collecttest.HealthyKea(t), logtest.QuietLogger, clocktest.Stopped)
+	round := prometheus.GathererFunc(func() ([]*dto.MetricFamily, error) { return runner.Gather(t.Context()) })
 
 	// Act
-	problems, err := testutil.CollectAndLint(collector)
+	problems, err := testutil.GatherAndLint(round)
+
+	// Assert
 	if err != nil {
 		t.Fatalf("lint: %v", err)
 	}
-
-	// Assert
 	for _, problem := range problems {
 		t.Errorf("promlint: %s: %s", problem.Metric, problem.Text)
 	}
 }
 
 func TestAHealthyKeaYieldsAtLeastTodaysMetricCount(t *testing.T) {
-	// A scrape of a healthy Kea sends at least as many metrics as it does
-	// today, read through the unbuffered channel promtest.CollectAll gives
-	// Collect, as a registry's Gather does.
+	// A round of a healthy Kea yields at least as many metrics as it does
+	// today.
 
 	// Arrange
-	collector := scrapersCollector(collecttest.HealthyKea(t), logtest.QuietLogger, clocktest.Stopped)
+	runner := collect.NewRoundRunner(collecttest.HealthyKea(t), logtest.QuietLogger, clocktest.Stopped)
 	// A floor, not an equality: adding metrics is expected, losing them is a
 	// regression. emittedToday is what the real captures produce today;
 	// raise it when metrics are added, since a floor below today's count
@@ -193,36 +198,40 @@ func TestAHealthyKeaYieldsAtLeastTodaysMetricCount(t *testing.T) {
 	const emittedToday = 104
 
 	// Act
-	count := len(promtest.CollectAll(collector))
+	families := gatherRound(t, runner)
 
 	// Assert
+	count := 0
+	for _, family := range families {
+		count += len(family.GetMetric())
+	}
 	if count < emittedToday {
-		t.Errorf("collector emitted %d metrics, want at least %d", count, emittedToday)
+		t.Errorf("a round yielded %d metrics, want at least %d", count, emittedToday)
 	}
 }
 
 func TestConcurrentScrapesAreRaceFree(t *testing.T) {
-	// Prometheus may call Collect concurrently when scrapes overlap, so every
-	// scraper's state must be safe under that. Statistics the exporter does not
-	// know make every scrape note unmapped keys, and a failing status-get
+	// Overlapping scrapes each run a round, concurrently, so every scraper's
+	// state must be safe under that. Statistics the exporter does not know
+	// make every scrape note unmapped keys, and a failing status-get
 	// makes every scrape count an error, so an unsynchronised write to either
 	// is what `go test -race` flags here, and a lost or doubled note shows in
 	// the count.
 
 	// Arrange
 	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{"statistic-get-all": keatest.DriftedStatistics(t)}}
-	collector := scrapersCollector(kea, logtest.QuietLogger, clocktest.Stopped)
+	runner := collect.NewRoundRunner(kea, logtest.QuietLogger, clocktest.Stopped)
 	const scrapes = 8
 
 	// Act
 	var running sync.WaitGroup
 	for range scrapes {
-		running.Go(func() { promtest.CollectAll(collector) })
+		running.Go(func() { _, _ = runner.Gather(t.Context()) })
 	}
 	running.Wait()
 
 	// Assert
-	if got := promtest.SumGathered(t, collector, "kea_exporter_unhandled_statistics"); got != float64(len(keatest.FutureStatistics)) {
+	if got := promtest.SumOf(gatherRound(t, runner), "kea_exporter_unhandled_statistics"); got != float64(len(keatest.FutureStatistics)) {
 		t.Errorf("kea_exporter_unhandled_statistics = %v after %d concurrent scrapes, want %d", got, scrapes, len(keatest.FutureStatistics))
 	}
 }
@@ -235,10 +244,10 @@ func TestAnHALabelCollisionDoesNotCostTheStatistics(t *testing.T) {
 	// Arrange
 	kea := collecttest.HealthyKea(t)
 	kea.Replies["status-get"] = keatest.UnnamedRelationships()
-	collector := scrapersCollector(kea, logtest.QuietLogger, clocktest.Stopped)
+	runner := collect.NewRoundRunner(kea, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
-	families := promtest.Gather(t, collector)
+	families := gatherRound(t, runner)
 
 	// Assert
 	if got := promtest.ValuesByLabel(families, "kea_dhcp4_addresses_assigned", "subnet"); got["1"] != 23 {

@@ -14,9 +14,8 @@ import (
 var ErrNoKea = errors.New("no Kea in this test")
 
 // StubTransport stands in for the network under an http.Client. A round trip
-// shows the request to Observe when that is set, then fails with the request
-// context's error once that context is done, as a real transport does, and
-// with Err when it is set; otherwise it answers with Status and Body.
+// shows the request to Observe, as observe describes, then fails with Err
+// when it is set; otherwise it answers with Status and Body.
 type StubTransport struct {
 	Status  int
 	Body    io.ReadCloser
@@ -24,12 +23,19 @@ type StubTransport struct {
 	Observe func(req *http.Request)
 }
 
+// observe shows req to hook when hook is set, and hook may block, as a
+// network that is slow to answer does. It returns the request context's
+// error once that context is done by then, as a real transport fails.
+func observe(req *http.Request, hook func(*http.Request)) error {
+	if hook != nil {
+		hook(req)
+	}
+	return req.Context().Err()
+}
+
 // RoundTrip answers req as described on StubTransport.
 func (s StubTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if s.Observe != nil {
-		s.Observe(req)
-	}
-	if err := req.Context().Err(); err != nil {
+	if err := observe(req, s.Observe); err != nil {
 		return nil, err
 	}
 	if s.Err != nil {

@@ -1,31 +1,44 @@
 package main
 
 import (
-	"log/slog"
 	"maps"
 	"slices"
 	"testing"
-	"time"
 
-	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
-	"github.com/dimidur/kea-prom-exporter/internal/collect"
-	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
-	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
-	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 )
 
 // The exporter's contract with whoever reads its metrics: the metric set it
-// exports, and the collector of Kea's metrics it is checked against. The
-// unit tests and the compatibility check in compat_test.go both hold the
-// exporter to it.
+// exports. The unit tests and the compatibility check in compat_test.go both
+// hold the exporter to it.
 
-// keaCollector returns a collector that scrapes caller with the scrapers
-// collect.NewScrapers builds, logging to log and reading the time from now.
-func keaCollector(caller collect.Caller, log *slog.Logger, now func() time.Time) *collect.Collector {
-	return collect.NewCollector(caller, collect.NewScrapers(now), log, now)
+// promhttpErrors is the family promhttp adds to every /metrics response, the
+// handler's count of failed scrapes; it belongs to client_golang, not to the
+// exporter's contract.
+const promhttpErrors = "promhttp_metric_handler_errors_total"
+
+// exportedFamilies runs the exporter against controlSocket, scrapes /metrics
+// once, and returns every family the scrape held but those known not to be
+// the exporter's own: the fake process's runtime collectors and
+// promhttpErrors. Any other family, whatever its name, is the exporter's.
+func exportedFamilies(t *testing.T, controlSocket keatest.ControlSocket) []*dto.MetricFamily {
+	t.Helper()
+	fake := newFakeProcess(nil, nil)
+	fake.proc.keaTransport = controlSocket
+	notOwn := append(promtest.DescribedNames(t, fake.proc.runtimeCollectors...), promhttpErrors)
+	exited := startRun(t, fake, "kea-prom-exporter")
+	body := scrapeMetrics(t, fake.listener.dial(t))
+	fake.deliverSignal()
+	receive(t, exited, "run to exit")
+	var families []*dto.MetricFamily
+	for name, family := range exposed(t, body) {
+		if !slices.Contains(notOwn, name) {
+			families = append(families, family)
+		}
+	}
+	return families
 }
 
 // family is what the contract fixes of a metric family: its type, and its
@@ -147,10 +160,10 @@ func TestExportedMetricSetIsExactlyTheContract(t *testing.T) {
 	// deliberate edit here rather than a side effect noticed after release.
 
 	// Arrange
-	collector := keaCollector(collecttest.HealthyKea(t), logtest.QuietLogger, clocktest.Stopped)
+	controlSocket := keatest.HealthyControlSocket(t)
 
 	// Act
-	families := promtest.Gather(t, collector, buildInfoGauge(testBuild))
+	families := exportedFamilies(t, controlSocket)
 
 	// Assert
 	assertExportsExactly(t, families, metricContract)
@@ -164,44 +177,12 @@ func TestKeaWithoutHAExportsTheContractWithoutRelationshipMetrics(t *testing.T) 
 	// families fails.
 
 	// Arrange
-	kea := collecttest.HealthyKea(t)
-	kea.Replies["status-get"] = keatest.Arguments(t, keatest.StatusGetNoHA)
-	collector := keaCollector(kea, logtest.QuietLogger, clocktest.Stopped)
+	controlSocket := keatest.HealthyControlSocket(t)
+	controlSocket.Replies["status-get"] = keatest.Reply(t, keatest.StatusGetNoHA)
 
 	// Act
-	families := promtest.Gather(t, collector, buildInfoGauge(testBuild))
+	families := exportedFamilies(t, controlSocket)
 
 	// Assert
 	assertExportsExactly(t, families, withoutRelationshipMetrics(metricContract))
-}
-
-func TestDescribeSendsEveryFamilyOfTheContractOnce(t *testing.T) {
-	// A family is described by the scraper or collector that exports it, so
-	// one left out would be emitted but never described, and one described by
-	// two would fail registration. The pedantic registry that
-	// promtest.Gather uses rejects a family emitted without being described;
-	// this pins the other direction, against the contract rather than against
-	// each scraper.
-
-	// Arrange
-	sources := []prometheus.Collector{keaCollector(nil, logtest.QuietLogger, clocktest.Stopped), buildInfoGauge(testBuild)}
-
-	// Act
-	names := promtest.DescribedNames(t, sources...)
-
-	// Assert
-	described := map[string]int{}
-	for _, name := range names {
-		described[name]++
-	}
-	for name := range metricContract {
-		if count := described[name]; count != 1 {
-			t.Errorf("%s is described %d times, want once", name, count)
-		}
-	}
-	for name := range described {
-		if _, ok := metricContract[name]; !ok {
-			t.Errorf("%s is described but not in metricContract", name)
-		}
-	}
 }

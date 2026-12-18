@@ -255,13 +255,13 @@ have a name ending in `test`: CI refuses a binary that imports one.
   Either way it also needs an entry in `metricContract`, with its type, and a
   row in [docs/reference/metrics.md](docs/reference/metrics.md).
 - **`Collect` can run concurrently.** The Prometheus collector contract allows
-  it, even though the server here makes overlapping scrapes share one call.
+  it, and overlapping scrapes here each run a round of their own at once.
   Per-collector state must be safe under that: the scrape error counter is
   `atomic.Uint64` for exactly this reason, and there is a test that fails under
   `-race` if it regresses.
 - **`Collect` must not start goroutines.** A panic inside `Collect` fails that
-  scrape, and any sharing it; a panic on a goroutine it starts is not recovered
-  and kills the exporter.
+  scrape; a panic on a goroutine it starts is not recovered and kills the
+  exporter.
 - **Unknown statistics must never fail a scrape.** They are logged once and
   skipped. A Kea release that adds statistics should cost you *missing* metrics,
   never *no* metrics.

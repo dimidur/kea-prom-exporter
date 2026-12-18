@@ -12,13 +12,14 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 )
 
-// HealthyKea returns a Kea that answers statistic-get-all and status-get
-// with their captured healthy replies, keatest's StatisticGetAll and
-// StatusGet. A capture that cannot be read fails t.
+// HealthyKea returns a Kea that answers each command of
+// keatest.HealthyCaptures with its capture's arguments. A capture that
+// cannot be read fails t.
 func HealthyKea(t testing.TB) *Kea {
 	t.Helper()
-	return &Kea{Replies: map[string]json.RawMessage{
-		"statistic-get-all": keatest.Arguments(t, keatest.StatisticGetAll),
-		"status-get":        keatest.Arguments(t, keatest.StatusGet),
-	}}
+	replies := map[string]json.RawMessage{}
+	for command, capture := range keatest.HealthyCaptures() {
+		replies[command] = keatest.Arguments(t, capture)
+	}
+	return &Kea{Replies: replies}
 }

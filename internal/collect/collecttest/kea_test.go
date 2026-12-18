@@ -85,13 +85,14 @@ func TestADoneContextFailsACallBeforeTheErrorSetForIt(t *testing.T) {
 }
 
 func TestKeaRecordsWhatEachCallsContextHeld(t *testing.T) {
-	// A test of the collector reads the record to see whether a command
-	// arrived with a deadline, or with its context already done, which then
-	// fails the call as a real client does.
+	// A test of a scrape round reads the record to see whether a command
+	// arrived with a deadline, and which, or with its context already done,
+	// which then fails the call as a real client does.
 
 	// Arrange
 	kea := &Kea{Replies: map[string]json.RawMessage{"command": json.RawMessage(`{}`)}}
-	withDeadline, cancelDeadline := context.WithTimeout(t.Context(), time.Minute)
+	deadline := time.Now().Add(time.Minute)
+	withDeadline, cancelDeadline := context.WithDeadline(t.Context(), deadline)
 	defer cancelDeadline()
 	done, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -102,8 +103,9 @@ func TestKeaRecordsWhatEachCallsContextHeld(t *testing.T) {
 
 	// Assert
 	calls := kea.Calls()
-	if len(calls) != 2 || !calls[0].HadDeadline || calls[0].CtxErr != nil || !errors.Is(calls[1].CtxErr, context.Canceled) {
-		t.Errorf("calls = %+v, want a deadline on the first and a done context on the second", calls)
+	if len(calls) != 2 || !calls[0].Deadline.Equal(deadline) || calls[0].CtxErr != nil ||
+		!calls[1].Deadline.IsZero() || !errors.Is(calls[1].CtxErr, context.Canceled) {
+		t.Errorf("calls = %+v, want the deadline on the first, and a done context without one on the second", calls)
 	}
 	if !errors.Is(doneErr, context.Canceled) {
 		t.Errorf("Call with a done context = %v, want it to fail with the context's error", doneErr)

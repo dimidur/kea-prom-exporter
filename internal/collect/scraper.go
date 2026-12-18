@@ -15,12 +15,12 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// Scraper sends one Kea control command and turns its reply into metrics:
+// scraper sends one Kea control command and turns its reply into metrics:
 // the command it sends, the metric families it exports, and the metrics a
 // reply yields. A scraper emits const metrics from each reply rather than
 // keeping registered gauges, so a label value Kea adds between releases
 // needs no state to drift out of.
-type Scraper interface {
+type scraper interface {
 	// CommandName is the control command the scraper sends.
 	CommandName() string
 	// Describe sends every metric family the scraper exports.
