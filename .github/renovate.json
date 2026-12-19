@@ -42,6 +42,13 @@
       "enabled": true
     },
     {
+      "description": "A new major of a Go module is a different module path, which only the library that imports it can adopt; for an indirect module go mod tidy restores the path that library imports, so the update can never pass. It arrives with the library's own update instead.",
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["indirect"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
       "description": "tools/go.mod pins the tools themselves, which go lists as indirect; the tools' own dependencies move with them, by go mod tidy, rather than one pull request each.",
       "matchManagers": ["gomod"],
       "matchFileNames": ["tools/go.mod"],
