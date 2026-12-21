@@ -151,7 +151,7 @@ func seedDrop(t *testing.T, container *testcontainers.DockerContainer, settings 
 // mapping, so an exporter bug cannot look like a lost datagram.
 func droppedPackets(t *testing.T, client *kea.Client) float64 {
 	t.Helper()
-	arguments, err := client.Call(t.Context(), "statistic-get-all")
+	arguments, err := client.Call(t.Context(), "statistic-get-all", nil)
 	if err != nil {
 		t.Fatalf("read Kea's statistics: %v", err)
 	}

@@ -14,7 +14,7 @@ import (
 type HangingKea struct{}
 
 // Call waits for ctx and returns its error.
-func (HangingKea) Call(ctx context.Context, _ string) (json.RawMessage, error) {
+func (HangingKea) Call(ctx context.Context, _ string, _ json.RawMessage) (json.RawMessage, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }

@@ -61,18 +61,25 @@ func NewClient(settings Settings, transport http.RoundTripper) *Client {
 	}
 }
 
-// requestBody is the JSON body of a control-command request: the command and
-// the services it is sent to.
+// requestBody is the JSON body of a control-command request: the command, the
+// services it is sent to, and the command's arguments, left out when there
+// are none.
 type requestBody struct {
-	Command string   `json:"command"`
-	Service []string `json:"service"`
+	Command   string          `json:"command"`
+	Service   []string        `json:"service"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
 }
 
-// Call sends command to Kea under ctx and returns the arguments of its
-// reply, as decodeReply reads it. A request that fails is reported by its
-// cause alone, without the *url.Error around it, which names the URL.
-func (c *Client) Call(ctx context.Context, command string) (json.RawMessage, error) {
-	resp, err := c.httpClient.Do(c.newRequest(ctx, command))
+// Call sends command to Kea with arguments, none when they are nil, under
+// ctx, and returns the arguments of its reply, as decodeReply reads it. A
+// request that fails is reported by its cause alone, without the *url.Error
+// around it, which names the URL.
+func (c *Client) Call(ctx context.Context, command string, arguments json.RawMessage) (json.RawMessage, error) {
+	req, err := c.newRequest(ctx, command, arguments)
+	if err != nil {
+		return nil, fmt.Errorf("kea call %q: encode the arguments: %w", command, err)
+	}
+	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		var urlErr *url.Error
 		if errors.As(err, &urlErr) {
@@ -93,12 +100,15 @@ func (c *Client) Call(ctx context.Context, command string) (json.RawMessage, err
 	return first.Arguments, nil
 }
 
-// newRequest builds the request that sends command to Kea under ctx.
-func (c *Client) newRequest(ctx context.Context, command string) *http.Request {
+// newRequest builds the request that sends command with arguments to Kea
+// under ctx. It fails only when arguments are not valid JSON.
+func (c *Client) newRequest(ctx context.Context, command string, arguments json.RawMessage) (*http.Request, error) {
 	// Marshalled rather than formatted into a string, so a quote in the
-	// service name cannot change the command sent. Marshal cannot fail here:
-	// every field of requestBody is a string or a []string.
-	body, _ := json.Marshal(requestBody{Command: command, Service: []string{c.settings.Service}})
+	// service name cannot change the command sent.
+	body, err := json.Marshal(requestBody{Command: command, Service: []string{c.settings.Service}, Arguments: arguments})
+	if err != nil {
+		return nil, err
+	}
 
 	// NewRequestWithContext fails only on an invalid method, a nil context
 	// or a URL that does not parse: the method is a constant, a caller's
@@ -111,5 +121,5 @@ func (c *Client) newRequest(ctx context.Context, command string) *http.Request {
 	if c.settings.User != "" {
 		req.SetBasicAuth(c.settings.User, c.settings.Password.reveal())
 	}
-	return req
+	return req, nil
 }

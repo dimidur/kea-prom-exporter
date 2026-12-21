@@ -49,13 +49,14 @@ func (r resultCode) String() string {
 }
 
 // decodeReply reads Kea's reply to command: the HTTP status and body it
-// answered with. It returns the reply's first response, or an error saying
-// why there is no usable one. The error reports what happened, by fixed
-// descriptions of the status, the result code or the kind of body, and
-// carries nothing the peer sent: a peer that is not Kea, such as a proxy,
-// may echo the request back, credentials and all. A body that could not be
-// read to the end is reported by the read's own error, such as the
-// cancellation of the call's context, which callers tell apart by type.
+// answered with. It returns the reply's first response when its result is
+// success or empty, Kea's "completed, but no results", or else an error
+// saying why there is no usable one; a result that says the command failed
+// is a resultFailure. The error reports what happened, by fixed
+// descriptions of the status, the result code or the kind of body. A body
+// that could not be read to the end is reported by the read's own error,
+// such as the cancellation of the call's context, which callers tell apart
+// by type.
 func decodeReply(command string, status int, body io.Reader) (*response, error) {
 	if status < 200 || status > 299 {
 		if description := http.StatusText(status); description != "" {
@@ -75,8 +76,8 @@ func decodeReply(command string, status int, body io.Reader) (*response, error) 
 		return nil, fmt.Errorf("empty response array for %q", command)
 	}
 	first := replies[0]
-	if code := resultCode(first.Result); code != resultSuccess {
-		return nil, fmt.Errorf("kea %q returned result=%d (%s)", command, first.Result, code)
+	if code := resultCode(first.Result); code != resultSuccess && code != resultEmpty {
+		return nil, resultFailure{command: command, code: code}
 	}
 	return &first, nil
 }
@@ -99,4 +100,24 @@ func decodeFailure(err error) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// resultFailure is a reply to command whose result code is neither success
+// nor empty.
+type resultFailure struct {
+	command string
+	code    resultCode
+}
+
+// Error says which command failed, with its result code and what the code
+// means.
+func (f resultFailure) Error() string {
+	return fmt.Sprintf("kea %q returned result=%d (%s)", f.command, int(f.code), f.code)
+}
+
+// Is reports whether the failure is target: errors.ErrUnsupported for a
+// command Kea does not support, as when the hook library that provides it is
+// not loaded.
+func (f resultFailure) Is(target error) bool {
+	return target == errors.ErrUnsupported && f.code == resultCommandUnsupported
 }

@@ -15,10 +15,11 @@ import (
 	"time"
 )
 
-// Call is one command a Kea received, with what its context held when it
-// arrived.
+// Call is one command a Kea received, with its arguments, nil when it had
+// none, and what its context held when it arrived.
 type Call struct {
-	Command string
+	Command   string
+	Arguments json.RawMessage
 	// Deadline is the context's deadline, the zero time when it had none.
 	Deadline time.Time
 	CtxErr   error
@@ -28,8 +29,9 @@ type Call struct {
 // Replies holds for it. A command Errs holds an error for fails with that
 // error, unwrapped, whatever its reply. A command with neither fails with an
 // error naming the command, and any command fails with its context's error
-// once that is done. Every call is recorded with what its context held, and
-// passed to OnCall when that is set. Call is safe for concurrent use.
+// once that is done. Every call is recorded with its arguments and what its
+// context held, and passed to OnCall when that is set. Call is safe for
+// concurrent use.
 type Kea struct {
 	Replies map[string]json.RawMessage
 	Errs    map[string]error
@@ -39,11 +41,12 @@ type Kea struct {
 	calls []Call
 }
 
-// Call records command and answers it as described on Kea.
-func (k *Kea) Call(ctx context.Context, command string) (json.RawMessage, error) {
+// Call records command with its arguments and answers it as described on
+// Kea.
+func (k *Kea) Call(ctx context.Context, command string, arguments json.RawMessage) (json.RawMessage, error) {
 	deadline, _ := ctx.Deadline()
 	k.mu.Lock()
-	k.calls = append(k.calls, Call{Command: command, Deadline: deadline, CtxErr: ctx.Err()})
+	k.calls = append(k.calls, Call{Command: command, Arguments: arguments, Deadline: deadline, CtxErr: ctx.Err()})
 	k.mu.Unlock()
 	if k.OnCall != nil {
 		k.OnCall(command)
@@ -56,11 +59,11 @@ func (k *Kea) Call(ctx context.Context, command string) (json.RawMessage, error)
 	if err := k.Errs[command]; err != nil {
 		return nil, err
 	}
-	arguments, ok := k.Replies[command]
-	if !ok || arguments == nil {
+	reply, ok := k.Replies[command]
+	if !ok || reply == nil {
 		return nil, noReply(command)
 	}
-	return arguments, nil
+	return reply, nil
 }
 
 // Calls returns the calls received so far.
