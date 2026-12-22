@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -19,34 +21,236 @@ import (
 )
 
 // Tests for round.go: one scrape round over scrapers that only send their
-// command, so a round is tested apart from what any real scraper makes of
+// commands, so a round is tested apart from what any real scraper makes of
 // Kea's reply, and what the exporter reports about its own work. A command
-// fails by having no reply in the fake Kea, or the error set for it.
+// fails by having no reply in the fake Kea, or the error set for it. What a
+// command's health carries across rounds is command_health_test.go.
 
-// sendOnlyScraper is a scraper of the command name that sends the command
-// and returns its error, making no metric of the reply. Describe sends
-// families. Scrape logs "scraped" at debug level, with the command under
-// "command", to the logger it is given.
-type sendOnlyScraper struct {
-	name     string
+// fakeScraper is a scraper of the commands it declares that makes no metric.
+// Describe sends families. Scrape logs "scraped" at debug level, with each
+// command under "command", to the logger it is given, then runs script, or
+// while script is nil sends each command.
+type fakeScraper struct {
+	commands []string
 	families []*prometheus.Desc
+	script   func(ctx context.Context, recorder *outcomeRecorder)
 }
 
-// CommandName returns name.
-func (s sendOnlyScraper) CommandName() string { return s.name }
+// sendOnly returns the fakeScraper of name alone that sends it.
+func sendOnly(name string) fakeScraper { return fakeScraper{commands: []string{name}} }
+
+// Commands returns commands.
+func (s fakeScraper) Commands() []string { return s.commands }
 
 // Describe sends families.
-func (s sendOnlyScraper) Describe(out chan<- *prometheus.Desc) {
+func (s fakeScraper) Describe(out chan<- *prometheus.Desc) {
 	for _, family := range s.families {
 		out <- family
 	}
 }
 
-// Scrape logs the command to log, sends it and returns its error.
-func (s sendOnlyScraper) Scrape(ctx context.Context, request command, _ chan<- prometheus.Metric, log *slog.Logger) error {
-	log.Debug("scraped", "command", s.name)
-	_, err := request.Send(ctx)
-	return err
+// Scrape logs each command to log, then runs script or sends each command
+// through recorder.
+func (s fakeScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, _ chan<- prometheus.Metric, log *slog.Logger) {
+	for _, name := range s.commands {
+		log.Debug("scraped", "command", name)
+	}
+	if s.script != nil {
+		s.script(ctx, recorder)
+		return
+	}
+	for _, name := range s.commands {
+		_, _ = recorder.Call(ctx, name, nil)
+	}
+}
+
+// sendBoth is a script that sends first and second.
+func sendBoth(ctx context.Context, recorder *outcomeRecorder) {
+	_, _ = recorder.Call(ctx, "first", nil)
+	_, _ = recorder.Call(ctx, "second", nil)
+}
+
+// sendFirst is a script that sends first.
+func sendFirst(ctx context.Context, recorder *outcomeRecorder) {
+	_, _ = recorder.Call(ctx, "first", nil)
+}
+
+func TestAFailureIsBlamedOnTheCommandItCameFrom(t *testing.T) {
+	// A scraper that sends two commands may see one fail and the other
+	// succeed: the failure fails the scrape, and only its own command's
+	// series and log record say so.
+
+	// Arrange
+	kea := &collecttest.Kea{
+		Replies: map[string]json.RawMessage{"first": json.RawMessage(`{}`)},
+		Errs:    map[string]error{"second": errors.New("refused")},
+	}
+	logger, records := logtest.CapturingLogger(slog.LevelInfo)
+	both := fakeScraper{commands: []string{"first", "second"}, script: sendBoth}
+	runner := newRoundRunner(kea, []scraper{both}, logger, clocktest.Stopped)
+
+	// Act
+	families := promtest.Gather(t, runner.collectorFor(t.Context()))
+
+	// Assert
+	up := promtest.ValuesByLabel(families, "kea_command_up", "command")
+	errs := promtest.ValuesByLabel(families, "kea_scrape_errors_total", "command")
+	if promtest.SumOf(families, "kea_up") != 0 || !maps.Equal(up, map[string]float64{"first": 1, "second": 0}) ||
+		!maps.Equal(errs, map[string]float64{"first": 0, "second": 1}) {
+		t.Errorf("kea_up %v, kea_command_up %v, kea_scrape_errors_total %v; want 0, and only second failed",
+			promtest.SumOf(families, "kea_up"), up, errs)
+	}
+	if logged := records.Values("control command failed", "command"); !slices.Equal(logged, []string{"second"}) {
+		t.Errorf("logged failures of %q, want second alone", logged)
+	}
+}
+
+func TestAStaleFailureFailsItsCommandButNotTheScrape(t *testing.T) {
+	// A scraper that sent the metrics it read last in place of new ones has
+	// a scrape's worth of metrics: kea_up stays 1, and the failure shows in
+	// its command's series and the log.
+
+	// Arrange
+	kea := &collecttest.Kea{}
+	stale := fakeScraper{commands: []string{"first"}, script: func(ctx context.Context, recorder *outcomeRecorder) {
+		if _, err := recorder.Call(ctx, "first", nil); err != nil {
+			recorder.Stale("first", err)
+		}
+	}}
+	logger, records := logtest.CapturingLogger(slog.LevelInfo)
+	runner := newRoundRunner(kea, []scraper{stale}, logger, clocktest.Stopped)
+
+	// Act
+	families := promtest.Gather(t, runner.collectorFor(t.Context()))
+
+	// Assert
+	if promtest.SumOf(families, "kea_up") != 1 || promtest.SumOf(families, "kea_command_up") != 0 ||
+		promtest.SumOf(families, "kea_scrape_errors_total") != 1 {
+		t.Errorf("kea_up %v, kea_command_up %v, kea_scrape_errors_total %v; want 1, 0 and 1",
+			promtest.SumOf(families, "kea_up"), promtest.SumOf(families, "kea_command_up"),
+			promtest.SumOf(families, "kea_scrape_errors_total"))
+	}
+	if logged := records.Values("control command failed", "command"); !slices.Equal(logged, []string{"first"}) {
+		t.Errorf("logged failures of %q, want first", logged)
+	}
+}
+
+func TestACommandNeverSentIsNeitherUpNorDown(t *testing.T) {
+	// A scraper need not send every command it declares in every round. A
+	// command not yet sent fails no scrape, and has no kea_command_up: there
+	// is no attempt for it to report.
+
+	// Arrange
+	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{"first": json.RawMessage(`{}`)}}
+	firstOnly := fakeScraper{commands: []string{"first", "second"}, script: sendFirst}
+	runner := newRoundRunner(kea, []scraper{firstOnly}, logtest.QuietLogger, clocktest.Stopped)
+
+	// Act
+	families := promtest.Gather(t, runner.collectorFor(t.Context()))
+
+	// Assert
+	if up := promtest.ValuesByLabel(families, "kea_command_up", "command"); !maps.Equal(up, map[string]float64{"first": 1}) ||
+		promtest.SumOf(families, "kea_up") != 1 || promtest.SumOf(families, "kea_scrape_errors_total") != 0 {
+		t.Errorf("kea_command_up %v, kea_up %v, kea_scrape_errors_total %v; want first alone up, kea_up 1 and no failure",
+			up, promtest.SumOf(families, "kea_up"), promtest.SumOf(families, "kea_scrape_errors_total"))
+	}
+}
+
+func TestACommandNotSentReportsItsLastAttemptAndFailsNoScrape(t *testing.T) {
+	// A command not sent in a round fails no scrape, and the round reports
+	// its health as its last attempt left it.
+
+	// Arrange: second fails in one round, then is not sent.
+	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{"first": json.RawMessage(`{}`)}}
+	sendSecond := true
+	sometimes := fakeScraper{commands: []string{"first", "second"}, script: func(ctx context.Context, recorder *outcomeRecorder) {
+		if sendSecond {
+			sendBoth(ctx, recorder)
+			return
+		}
+		sendFirst(ctx, recorder)
+	}}
+	runner := newRoundRunner(kea, []scraper{sometimes}, logtest.QuietLogger, clocktest.Stopped)
+	promtest.CollectAll(runner.collectorFor(t.Context()))
+	sendSecond = false
+
+	// Act
+	families := promtest.Gather(t, runner.collectorFor(t.Context()))
+
+	// Assert
+	up := promtest.ValuesByLabel(families, "kea_command_up", "command")
+	errs := promtest.ValuesByLabel(families, "kea_scrape_errors_total", "command")
+	if !maps.Equal(up, map[string]float64{"first": 1, "second": 0}) || errs["second"] != 1 || promtest.SumOf(families, "kea_up") != 1 {
+		t.Errorf("kea_command_up %v, kea_scrape_errors_total %v, kea_up %v; want second 0 with its one failure, and kea_up 1",
+			up, errs, promtest.SumOf(families, "kea_up"))
+	}
+}
+
+func TestAnUndeclaredCommandIsNotSentAndFailsTheScrapersCommands(t *testing.T) {
+	// A round reports only the commands its scrapers declare, so a scraper
+	// that sends one it did not declare must not reach Kea with it, and must
+	// not look healthy: each command it declares fails, and the log says
+	// why.
+
+	// Arrange
+	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{"first": json.RawMessage(`{}`), "other": json.RawMessage(`{}`)}}
+	straying := fakeScraper{commands: []string{"first"}, script: func(ctx context.Context, recorder *outcomeRecorder) {
+		sendFirst(ctx, recorder)
+		_, _ = recorder.Call(ctx, "other", nil)
+	}}
+	logger, records := logtest.CapturingLogger(slog.LevelInfo)
+	runner := newRoundRunner(kea, []scraper{straying}, logger, clocktest.Stopped)
+
+	// Act
+	families := promtest.Gather(t, runner.collectorFor(t.Context()))
+
+	// Assert
+	if sent := kea.Commands(); !slices.Equal(sent, []string{"first"}) {
+		t.Errorf("Kea was sent %v, want first alone", sent)
+	}
+	if promtest.SumOf(families, "kea_up") != 0 || promtest.SumOf(families, "kea_command_up") != 0 {
+		t.Errorf("kea_up %v, kea_command_up %v; want both 0",
+			promtest.SumOf(families, "kea_up"), promtest.SumOf(families, "kea_command_up"))
+	}
+	kept := records.All()
+	if len(kept) != 1 {
+		t.Fatalf("logged %+v, want one failure", kept)
+	}
+	logged, isErr := kept[0].Attrs["err"].Any().(error)
+	if !isErr || !errors.Is(logged, errUndeclaredCommand) || !strings.HasSuffix(logged.Error(), ": other") {
+		t.Errorf("logged %+v, want the undeclared-command failure, naming other", kept[0])
+	}
+}
+
+func TestScrapersWhoseCommandsCannotBeReportedStopTheExporterAtStart(t *testing.T) {
+	// A command declared twice would report its health twice, which the
+	// registry rejects on every gather, and a scraper that declares no
+	// command has none to fail when it strays, so building the runner
+	// panics for either.
+	tests := []struct {
+		name     string
+		scrapers []scraper
+	}{
+		{"two scrapers declaring one command", []scraper{sendOnly("first"), sendOnly("first")}},
+		{"one scraper declaring a command twice", []scraper{fakeScraper{commands: []string{"first", "first"}}}},
+		{"a scraper declaring no command", []scraper{fakeScraper{}}},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			scrapers := testCase.scrapers
+
+			// Act
+			recovered := panicOf(func() {
+				newRoundRunner(&collecttest.Kea{}, scrapers, logtest.QuietLogger, clocktest.Stopped)
+			})
+
+			// Assert
+			if recovered == nil {
+				t.Errorf("newRoundRunner accepted %s", testCase.name)
+			}
+		})
+	}
 }
 
 func TestDescribeSendsTheRoundsOwnFamiliesThenEachScrapers(t *testing.T) {
@@ -55,7 +259,7 @@ func TestDescribeSendsTheRoundsOwnFamiliesThenEachScrapers(t *testing.T) {
 
 	// Arrange
 	family := prometheus.NewDesc("scraper_family", "A scraper's family.", nil, nil)
-	describing := sendOnlyScraper{name: "first", families: []*prometheus.Desc{family}}
+	describing := fakeScraper{commands: []string{"first"}, families: []*prometheus.Desc{family}}
 	runner := newRoundRunner(nil, []scraper{describing}, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
@@ -81,7 +285,7 @@ func TestInconsistentDescriptorsStopTheExporterAtStart(t *testing.T) {
 
 	// Arrange
 	otherUp := prometheus.NewDesc("kea_up", "Another help string.", nil, nil)
-	inconsistent := sendOnlyScraper{name: "first", families: []*prometheus.Desc{otherUp}}
+	inconsistent := fakeScraper{commands: []string{"first"}, families: []*prometheus.Desc{otherUp}}
 
 	// Act
 	recovered := panicOf(func() {
@@ -94,13 +298,14 @@ func TestInconsistentDescriptorsStopTheExporterAtStart(t *testing.T) {
 	}
 }
 
-func TestCollectSendsTheCommandOfEachScraperOnceInOrder(t *testing.T) {
-	// A round sends Kea each scraper's command once, in order, and nothing
-	// beside them: every extra command is load on a daemon answering DHCP.
+func TestARoundRunsEachScraperOnceInOrder(t *testing.T) {
+	// A round runs each scraper once, in order, so Kea gets each scraper's
+	// command once, and nothing beside them: every extra command is load on
+	// a daemon answering DHCP.
 
 	// Arrange
 	kea := &collecttest.Kea{}
-	scrapers := []scraper{sendOnlyScraper{name: "first"}, sendOnlyScraper{name: "second"}}
+	scrapers := []scraper{sendOnly("first"), sendOnly("second")}
 	runner := newRoundRunner(kea, scrapers, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
@@ -119,7 +324,7 @@ func TestEveryScraperLogsToTheRunnersLogger(t *testing.T) {
 
 	// Arrange
 	logger, records := logtest.CapturingLogger(slog.LevelDebug)
-	scrapers := []scraper{sendOnlyScraper{name: "first"}, sendOnlyScraper{name: "second"}}
+	scrapers := []scraper{sendOnly("first"), sendOnly("second")}
 	runner := newRoundRunner(&collecttest.Kea{}, scrapers, logger, clocktest.Stopped)
 
 	// Act
@@ -137,7 +342,7 @@ func TestEveryCommandRunsUnderTheRoundsContext(t *testing.T) {
 
 	// Arrange
 	kea := &collecttest.Kea{}
-	scrapers := []scraper{sendOnlyScraper{name: "first"}, sendOnlyScraper{name: "second"}}
+	scrapers := []scraper{sendOnly("first"), sendOnly("second")}
 	runner := newRoundRunner(kea, scrapers, logtest.QuietLogger, clocktest.Stopped)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
@@ -180,31 +385,6 @@ func TestARoundWhoseDeadlineHasPassedIsKeaDown(t *testing.T) {
 	}
 }
 
-func TestScrapeErrorCountSurvivesASuccess(t *testing.T) {
-	// kea_scrape_errors_total is a counter: a successful scrape after failed
-	// ones must keep the count, because a drop reads to Prometheus as a
-	// counter reset and corrupts rate() and increase().
-
-	// Arrange: a command that fails three scrapes, then is answered.
-	kea := &collecttest.Kea{}
-	runner := runnerOf(kea, logtest.QuietLogger)
-	for range 3 {
-		promtest.CollectAll(runner.collectorFor(t.Context()))
-	}
-	kea.Replies = map[string]json.RawMessage{"first": json.RawMessage(`{}`)}
-
-	// Act
-	families := promtest.Gather(t, runner.collectorFor(t.Context()))
-
-	// Assert
-	if got := promtest.SumOf(families, "kea_command_up"); got != 1 {
-		t.Errorf("kea_command_up = %v after a success, want 1", got)
-	}
-	if got := promtest.SumOf(families, "kea_scrape_errors_total"); got != 3 {
-		t.Errorf("kea_scrape_errors_total = %v after a success, want the 3 earlier failures kept", got)
-	}
-}
-
 func TestPartialFailureIsVisible(t *testing.T) {
 	// When one command fails and the rest succeed, kea_up must be 0, since
 	// the alternative is reporting healthy while part of the metric set is
@@ -228,8 +408,8 @@ func TestPartialFailureIsVisible(t *testing.T) {
 				Replies: map[string]json.RawMessage{testCase.working: json.RawMessage(`{}`)},
 				Errs:    map[string]error{testCase.failing: failure},
 			}
-			failing := sendOnlyScraper{name: testCase.failing}
-			working := sendOnlyScraper{name: testCase.working}
+			failing := sendOnly(testCase.failing)
+			working := sendOnly(testCase.working)
 			scrapers := []scraper{working, failing}
 			if testCase.failingIsFirst {
 				scrapers = []scraper{failing, working}
@@ -335,7 +515,7 @@ func TestScrapeDurationSpansEveryCommand(t *testing.T) {
 			// only then.
 			clock := &clocktest.Clock{}
 			kea := &collecttest.Kea{Replies: testCase.replies, OnCall: func(string) { clock.Advance(time.Second) }}
-			scrapers := []scraper{sendOnlyScraper{name: "first"}, sendOnlyScraper{name: "second"}}
+			scrapers := []scraper{sendOnly("first"), sendOnly("second")}
 			runner := newRoundRunner(kea, scrapers, logtest.QuietLogger, clock.Now)
 
 			// Act

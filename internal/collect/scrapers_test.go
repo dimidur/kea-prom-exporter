@@ -3,6 +3,7 @@ package collect_test
 import (
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"testing"
@@ -146,6 +147,40 @@ func TestAHealthyKeaIsKeaUp(t *testing.T) {
 	// Assert
 	if got := promtest.SumOf(families, "kea_up"); got != 1 {
 		t.Errorf("kea_up = %v, want 1 when every command succeeds", got)
+	}
+}
+
+func TestAReplyThatCannotBeReadIsKeaDown(t *testing.T) {
+	// A reply that arrives but cannot be read leaves its command's metrics
+	// out, the statistics whole or every HA metric, so the scrape is down
+	// and the command is blamed, as when the reply never arrives.
+	healthy := collecttest.HealthyKea(t)
+	tests := []struct {
+		name, command string
+		reply         json.RawMessage
+	}{
+		{"statistics of the wrong type", "statistic-get-all", json.RawMessage(`[1]`)},
+		{
+			"an HA list of the wrong type", "status-get",
+			keatest.DerivedArguments(t, keatest.StatusGet, func(arguments map[string]any) { arguments["high-availability"] = "oops" }),
+		},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			kea := &collecttest.Kea{Replies: maps.Clone(healthy.Replies)}
+			kea.Replies[testCase.command] = testCase.reply
+			runner := collect.NewRoundRunner(kea, logtest.QuietLogger, clocktest.Stopped)
+
+			// Act
+			families := gatherRound(t, runner)
+
+			// Assert
+			up := promtest.ValuesByLabel(families, "kea_command_up", "command")
+			if commandUp, reported := up[testCase.command]; promtest.SumOf(families, "kea_up") != 0 || !reported || commandUp != 0 {
+				t.Errorf("kea_up %v, kea_command_up %v; want 0, and %s 0", promtest.SumOf(families, "kea_up"), up, testCase.command)
+			}
+		})
 	}
 }
 

@@ -106,8 +106,8 @@ kea_dhcp4_addresses_capacity{subnet="1"} 121
 	if err := testutil.CollectAndCompare(collector, strings.NewReader(leaseCountersExpected), leaseCounterNames()...); err != nil {
 		t.Errorf("lease counters: %v", err)
 	}
-	if collector.err != nil {
-		t.Errorf("scraping the healthy capture failed: %v", collector.err)
+	if outcome := collector.outcome(cmdStatisticGetAll); outcome.kind != succeeded {
+		t.Errorf("scraping the healthy capture went %+v, want succeeded", outcome)
 	}
 }
 
@@ -151,8 +151,8 @@ func TestUndecodableStatisticsFailTheScrape(t *testing.T) {
 	promtest.CollectAll(collector)
 
 	// Assert
-	if collector.err == nil || !strings.Contains(collector.err.Error(), "decode statistic-get-all arguments") {
-		t.Errorf("Scrape error = %v, want the decode failure attributed to statistic-get-all", collector.err)
+	if outcome := collector.outcome(cmdStatisticGetAll); !isDecodeFailureOf(outcome, cmdStatisticGetAll) {
+		t.Errorf("statistic-get-all went %+v, want failed by a decode error that names it", outcome)
 	}
 }
 
@@ -296,8 +296,8 @@ func TestNoConfiguredSubnetLeavesOutEveryAssignedGauge(t *testing.T) {
 	if got := promtest.ValuesByLabel(families, "kea_dhcp4_addresses_declined", "subnet"); !maps.Equal(got, map[string]float64{"3": 2}) {
 		t.Errorf("kea_dhcp4_addresses_declined = %v, want map[3:2]", got)
 	}
-	if collector.err != nil {
-		t.Errorf("Scrape error = %v, want none", collector.err)
+	if outcome := collector.outcome(cmdStatisticGetAll); outcome.kind != succeeded {
+		t.Errorf("statistic-get-all went %+v, want succeeded", outcome)
 	}
 }
 
@@ -362,8 +362,8 @@ func TestStatisticsALaterKeaAddsAreNotedAsUnhandled(t *testing.T) {
 	if want := slices.Sorted(slices.Values(keatest.FutureStatistics)); !slices.Equal(noted, want) {
 		t.Errorf("noted %q as unhandled, want each of %q", noted, want)
 	}
-	if collector.err != nil {
-		t.Errorf("Scrape error = %v, want none", collector.err)
+	if outcome := collector.outcome(cmdStatisticGetAll); outcome.kind != succeeded {
+		t.Errorf("statistic-get-all went %+v, want succeeded", outcome)
 	}
 }
 
@@ -383,8 +383,8 @@ func TestTheUnhandledCountIsSentWhenStatisticGetAllFails(t *testing.T) {
 	if unhandled.Emits != 1 {
 		t.Errorf("the unhandled count was sent %d times by a failed scrape, want once", unhandled.Emits)
 	}
-	if collector.err == nil {
-		t.Error("the failed statistic-get-all was not returned")
+	if outcome := collector.outcome(cmdStatisticGetAll); !outcome.metricsMissing() {
+		t.Errorf("statistic-get-all went %+v, want failed", outcome)
 	}
 }
 
@@ -578,8 +578,8 @@ kea_dhcp4_packets_dropped_total 98836
 		"kea_dhcp4_packets_dropped_by_reason_total", "kea_dhcp4_packets_dropped_total"); err != nil {
 		t.Errorf("standby drop metrics: %v", err)
 	}
-	if collector.err != nil {
-		t.Errorf("scraping a healthy standby failed: %v", collector.err)
+	if outcome := collector.outcome(cmdStatisticGetAll); outcome.kind != succeeded {
+		t.Errorf("scraping a healthy standby went %+v, want succeeded", outcome)
 	}
 }
 

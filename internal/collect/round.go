@@ -1,28 +1,43 @@
 package collect
 
 // The scrape round: it runs each scraper it was given and reports how the
-// round went, as a Prometheus collector of one round under its context.
+// round and each command went, as a Prometheus collector of one round under
+// its context.
 //
 // One reason to change: how a scrape round runs, and so what its outcome is.
-// How long a round may run is gather.go.
+// How long a round may run is gather.go; how each command went in a round is
+// command_outcome.go, and what its health carries across rounds is
+// command_health.go.
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"log/slog"
-	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// scraperHealth is a scraper and how often its command has failed.
-type scraperHealth struct {
-	scraper scraper
+// scraperCommands is a scraper and the health of each command it declares,
+// in the order it declares them.
+type scraperCommands struct {
+	scraper  scraper
+	commands []*commandHealth
+}
 
-	// Cumulative failures since exporter start. Atomic: rounds may run
-	// concurrently, and a plain counter increment there is a data race.
-	failures atomic.Uint64
+// declared returns the commands the scraper declares.
+func (s scraperCommands) declared() []string {
+	names := make([]string, len(s.commands))
+	for i, health := range s.commands {
+		names[i] = health.name
+	}
+	return names
+}
+
+// commandRound is a command's health and how the command went in one round.
+type commandRound struct {
+	health  *commandHealth
+	outcome commandOutcome
 }
 
 // RoundRunner runs rounds of its scrapers, each followed by the round's
@@ -35,8 +50,8 @@ type RoundRunner struct {
 	now    func() time.Time
 	caller Caller
 
-	// In the order their commands are sent, one after the other.
-	scrapers []*scraperHealth
+	// In the order they run, one after the other.
+	scrapers []scraperCommands
 }
 
 // NewRoundRunner returns the RoundRunner that scrapes caller with the
@@ -48,13 +63,26 @@ func NewRoundRunner(caller Caller, log *slog.Logger, now func() time.Time) *Roun
 }
 
 // newRoundRunner returns the RoundRunner that scrapes caller with scrapers,
-// in order, as NewRoundRunner describes. It panics if the metric descriptors
-// are inconsistent, as prometheus.MustRegister does, so that stops the
-// exporter at start rather than failing every round.
+// in order, as NewRoundRunner describes. It panics if a scraper declares no
+// command, if a command is declared twice, or if the metric descriptors are
+// inconsistent, as prometheus.MustRegister does, so each stops the exporter
+// at start rather than failing every round.
 func newRoundRunner(caller Caller, scrapers []scraper, log *slog.Logger, now func() time.Time) *RoundRunner {
 	built := &RoundRunner{log: log, now: now, caller: caller}
+	taken := map[string]bool{}
 	for _, member := range scrapers {
-		built.scrapers = append(built.scrapers, &scraperHealth{scraper: member})
+		withCommands := scraperCommands{scraper: member}
+		for _, name := range member.Commands() {
+			if taken[name] {
+				panic(fmt.Sprintf("collect: command %q is declared twice", name))
+			}
+			taken[name] = true
+			withCommands.commands = append(withCommands.commands, &commandHealth{name: name})
+		}
+		if len(withCommands.commands) == 0 {
+			panic(fmt.Sprintf("collect: scraper %T declares no command", member))
+		}
+		built.scrapers = append(built.scrapers, withCommands)
 	}
 	// Built here only for the check its registration makes.
 	built.registry(context.Background())
@@ -82,8 +110,8 @@ func (r *RoundRunner) describe(out chan<- *prometheus.Desc) {
 	for _, desc := range []*prometheus.Desc{up, commandUp, scrapeErrors, scrapeDuration} {
 		out <- desc
 	}
-	for _, health := range r.scrapers {
-		health.scraper.Describe(out)
+	for _, member := range r.scrapers {
+		member.scraper.Describe(out)
 	}
 }
 
@@ -93,42 +121,42 @@ func (r *RoundRunner) describe(out chan<- *prometheus.Desc) {
 func (r *RoundRunner) collect(ctx context.Context, out chan<- prometheus.Metric) {
 	start := r.now()
 
-	errs := make([]error, len(r.scrapers))
-	for i, health := range r.scrapers {
-		errs[i] = health.scraper.Scrape(ctx, command{caller: r.caller, name: health.scraper.CommandName()}, out, r.log)
+	var commands []commandRound
+	for _, member := range r.scrapers {
+		recorder := newOutcomeRecorder(r.caller, member.declared())
+		member.scraper.Scrape(ctx, recorder, out, r.log)
+		for _, health := range member.commands {
+			commands = append(commands, commandRound{health: health, outcome: recorder.outcome(health.name)})
+		}
 	}
 
-	// The up gauge is 0 if ANY command failed. Reporting 1 while part of the
-	// metric set is silently missing is worse than reporting down: an alert
-	// on the up gauge at 0 would never see a partly broken scrape.
+	// The up gauge is 0 if ANY command's metrics are missing: a command
+	// failed and the metrics read last were not sent in their place.
+	// Reporting 1 while part of the metric set is silently missing is worse
+	// than reporting down: an alert on the up gauge at 0 would never see a
+	// partly broken scrape. A cancelled command says nothing about Kea, so
+	// it is not logged.
 	allUp := true
-	for i, health := range r.scrapers {
-		if errs[i] != nil {
+	for _, command := range commands {
+		if command.outcome.metricsMissing() {
 			allUp = false
 		}
-		if isKeaFailure(errs[i]) {
-			r.log.Error("control command failed", "command", health.scraper.CommandName(), "err", errs[i])
+		if command.outcome.kind == failed && !command.outcome.cancelled() {
+			r.log.Error("control command failed", "command", command.health.name, "err", command.outcome.err)
 		}
 	}
 	out <- prometheus.MustNewConstMetric(up, prometheus.GaugeValue, boolToFloat64(allUp))
 
 	// Per-command health and error counters, so which command failed is
 	// visible without reading logs.
-	for i, health := range r.scrapers {
-		emitCommandHealth(out, health, errs[i])
+	for _, command := range commands {
+		command.health.report(out, command.outcome)
 	}
 
 	// Emitted last so it covers everything above it, including the failure
 	// paths: a scrape that timed out is exactly the one worth timing.
 	out <- prometheus.MustNewConstMetric(scrapeDuration, prometheus.GaugeValue,
 		r.now().Sub(start).Seconds())
-}
-
-// isKeaFailure is whether err is a failure on Kea's side: any error but a
-// cancellation, which comes from whoever the round runs for, such as a
-// scrape whose client went away, and says nothing about Kea.
-func isKeaFailure(err error) bool {
-	return err != nil && !errors.Is(err, context.Canceled)
 }
 
 // roundCollector is the prometheus.Collector of a runner's rounds under one
@@ -143,16 +171,3 @@ func (c roundCollector) Describe(out chan<- *prometheus.Desc) { c.runner.describ
 
 // Collect runs one round of the runner under the collector's context.
 func (c roundCollector) Collect(out chan<- prometheus.Metric) { c.runner.collect(c.ctx, out) }
-
-// emitCommandHealth sends the command's up gauge and its count of failures
-// for the command of health's scraper, counting err as one more failure
-// when it is a failure on Kea's side.
-func emitCommandHealth(out chan<- prometheus.Metric, health *scraperHealth, err error) {
-	count := health.failures.Load()
-	if isKeaFailure(err) {
-		count = health.failures.Add(1)
-	}
-	name := health.scraper.CommandName()
-	out <- prometheus.MustNewConstMetric(commandUp, prometheus.GaugeValue, boolToFloat64(err == nil), name)
-	out <- prometheus.MustNewConstMetric(scrapeErrors, prometheus.CounterValue, float64(count), name)
-}

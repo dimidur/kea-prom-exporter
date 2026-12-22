@@ -9,7 +9,6 @@ package collect
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -35,8 +34,8 @@ func newStatusScraper(counter unhandledCounter, now func() time.Time) statusScra
 	return statusScraper{counter: counter, now: now}
 }
 
-// CommandName is the control command this scraper sends.
-func (statusScraper) CommandName() string { return cmdStatusGet }
+// Commands is status-get, the control command this scraper sends.
+func (statusScraper) Commands() []string { return []string{cmdStatusGet} }
 
 // Describe sends every metric family the scraper exports, its count of what
 // it cannot read included.
@@ -48,16 +47,16 @@ func (s statusScraper) Describe(out chan<- *prometheus.Desc) {
 	describeHA(out)
 }
 
-// Scrape sends status-get and the metrics its reply yields, logging to log.
-// It returns the error if the command failed or its reply could not be
-// read. A health field that cannot be read costs only its own metrics, and
-// is counted; an HA list that cannot be read costs every HA metric and fails
+// Scrape sends status-get through recorder and the metrics its reply
+// yields, logging to log. A reply that cannot be read fails the command. A
+// health field that cannot be read costs only its own metrics, and is
+// counted; an HA list that cannot be read costs every HA metric and fails
 // the command, but the daemon's health fields are still sent.
-func (s statusScraper) Scrape(ctx context.Context, statusGet command, out chan<- prometheus.Metric, log *slog.Logger) error {
+func (s statusScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, out chan<- prometheus.Metric, log *slog.Logger) {
 	defer s.counter.Emit(out)
-	arguments, err := decode[map[string]json.RawMessage](ctx, statusGet)
+	arguments, err := decode[map[string]json.RawMessage](ctx, recorder, cmdStatusGet)
 	if err != nil {
-		return err
+		return
 	}
 	// Kea's times are as of its reply, which has just arrived.
 	now := s.now()
@@ -68,7 +67,6 @@ func (s statusScraper) Scrape(ctx context.Context, statusGet command, out chan<-
 	emitTimes(out, arguments, now, unhandled)
 	emitThreading(out, arguments, unhandled)
 	if haErr != nil {
-		return fmt.Errorf("decode %s arguments: %w", cmdStatusGet, haErr)
+		_ = failUnreadable(recorder, cmdStatusGet, haErr)
 	}
-	return nil
 }
