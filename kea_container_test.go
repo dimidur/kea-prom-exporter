@@ -13,6 +13,7 @@ import (
 	"crypto/rand"
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -30,7 +31,7 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
 )
 
-// keaConfig is the configuration the Kea under test runs: one subnet, the
+// keaConfig is the configuration the Kea under test runs: two subnets, the
 // lease_cmds hook, and a control socket on 8001 that takes basic auth from
 // files in /kea/config.
 //
@@ -64,15 +65,92 @@ var seededLeases = []seededLease{
 	{Address: "192.0.2.12", MAC: "02:00:00:00:00:12", State: 2},
 }
 
-// seededAddressOrder returns the addresses of seededLeases in ascending
-// address order.
-func seededAddressOrder(t *testing.T) []string {
+// bulkLeaseCount is how many leases in use startKea adds besides
+// seededLeases: enough for pages of collect.MinLeasePageSize leases to come
+// to two full pages and a short one.
+const bulkLeaseCount = 2500
+
+// bulkLease returns the bulk lease of the given number, in use, in the
+// second subnet, 198.18.0.0/20, from RFC 2544's range for benchmarks.
+func bulkLease(number int) seededLease {
+	return seededLease{
+		Address: fmt.Sprintf("198.18.%d.%d", number/240, 10+number%240),
+		MAC:     fmt.Sprintf("02:00:00:01:%02x:%02x", number/256, number%256),
+	}
+}
+
+// goneBulkLeases are the bulk leases changeLeases deletes, by number: one on
+// each page of collect.MinLeasePageSize.
+var goneBulkLeases = []int{5, 1500, 2499}
+
+// newLeases are the leases changeLeases adds: one before the first bulk
+// lease, one after the last.
+var newLeases = []seededLease{
+	{Address: "198.18.0.5", MAC: "02:00:00:02:00:05"},
+	bulkLease(bulkLeaseCount),
+}
+
+// seedLeases adds seededLeases, in their order, then the bulk leases, to Kea
+// through client.
+func seedLeases(t *testing.T, client *kea.Client) {
 	t.Helper()
-	addresses := make([]netip.Addr, 0, len(seededLeases))
-	for _, lease := range seededLeases {
+	addLeases(t, client, seededLeases...)
+	for number := range bulkLeaseCount {
+		addLeases(t, client, bulkLease(number))
+	}
+}
+
+// changeLeases deletes goneBulkLeases from Kea through client, and adds
+// newLeases.
+func changeLeases(t *testing.T, client *kea.Client) {
+	t.Helper()
+	for _, number := range goneBulkLeases {
+		gone := bulkLease(number).Address
+		arguments, err := json.Marshal(map[string]string{"ip-address": gone})
+		if err != nil {
+			t.Fatalf("encode the deletion of %s: %v", gone, err)
+		}
+		if _, err := client.Call(t.Context(), "lease4-del", arguments); err != nil {
+			t.Fatalf("delete the lease of %s: %v", gone, err)
+		}
+	}
+	addLeases(t, client, newLeases...)
+}
+
+// addLeases adds leases to Kea through client, in their order.
+func addLeases(t *testing.T, client *kea.Client, leases ...seededLease) {
+	t.Helper()
+	for _, lease := range leases {
+		arguments, err := json.Marshal(lease)
+		if err != nil {
+			t.Fatalf("encode the lease of %s: %v", lease.Address, err)
+		}
+		if _, err := client.Call(t.Context(), "lease4-add", arguments); err != nil {
+			t.Fatalf("add the lease of %s: %v", lease.Address, err)
+		}
+	}
+}
+
+// changedAddresses returns the addresses of the leases Kea holds once
+// changeLeases has run, in ascending address order: every one, or only those
+// in use.
+func changedAddresses(t *testing.T, inUseOnly bool) []string {
+	t.Helper()
+	held := slices.Clone(seededLeases)
+	for number := range bulkLeaseCount {
+		if !slices.Contains(goneBulkLeases, number) {
+			held = append(held, bulkLease(number))
+		}
+	}
+	held = append(held, newLeases...)
+	var addresses []netip.Addr
+	for _, lease := range held {
+		if inUseOnly && lease.State != 0 {
+			continue
+		}
 		address, err := netip.ParseAddr(lease.Address)
 		if err != nil {
-			t.Fatalf("seeded lease address %q: %v", lease.Address, err)
+			t.Fatalf("lease address %q: %v", lease.Address, err)
 		}
 		addresses = append(addresses, address)
 	}
@@ -87,8 +165,8 @@ func seededAddressOrder(t *testing.T) []string {
 // startKea starts the Kea that KEA_IMAGE names, in a container removed when t
 // ends, and returns the settings that reach its control socket. Before it
 // returns, Kea has answered version-get, counted a dropped packet and holds
-// seededLeases. Kea's log goes to t.ArtifactDir() as kea.log, and into t's
-// log when t has failed.
+// the leases seedLeases adds. Kea's log goes to t.ArtifactDir() as kea.log,
+// and into t's log when t has failed.
 func startKea(t *testing.T) kea.Settings {
 	t.Helper()
 	image := os.Getenv("KEA_IMAGE")
@@ -150,20 +228,6 @@ func startKea(t *testing.T) kea.Settings {
 	seedDrop(t, container, client)
 	seedLeases(t, client)
 	return settings
-}
-
-// seedLeases adds seededLeases to Kea through client, in their order.
-func seedLeases(t *testing.T, client *kea.Client) {
-	t.Helper()
-	for _, lease := range seededLeases {
-		arguments, err := json.Marshal(lease)
-		if err != nil {
-			t.Fatalf("encode the lease of %s: %v", lease.Address, err)
-		}
-		if _, err := client.Call(t.Context(), "lease4-add", arguments); err != nil {
-			t.Fatalf("add the lease of %s: %v", lease.Address, err)
-		}
-	}
 }
 
 // configFile is a file of content copied to path in the container before it

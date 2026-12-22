@@ -2,17 +2,20 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
 )
 
@@ -254,6 +257,9 @@ func TestFlagDefaultsAreTheDocumentedOnes(t *testing.T) {
 		{"log-level", "info"},
 		{"log-format", "text"},
 		{"scrape-timeout-offset", "250ms"},
+		{"lease-export", "off"},
+		{"lease-refresh-interval", "5m0s"},
+		{"lease-page-size", "1000"},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.flag, func(t *testing.T) {
@@ -284,6 +290,9 @@ func TestEnvNamesAreTheDocumentedOnes(t *testing.T) {
 		"KEA_TIMEOUT",
 		"KEA_URL",
 		"KEA_USER",
+		"LEASE_EXPORT",
+		"LEASE_PAGE_SIZE",
+		"LEASE_REFRESH_INTERVAL",
 		"LISTEN",
 		"LOG_FORMAT",
 		"LOG_LEVEL",
@@ -365,6 +374,103 @@ func TestEveryCommandHasATimeoutWhateverKeaTimeoutSays(t *testing.T) {
 			}
 			if settings.Timeout != defaultScrapeTimeout {
 				t.Errorf("Timeout = %v, want %v", settings.Timeout, defaultScrapeTimeout)
+			}
+		})
+	}
+}
+
+func TestCollectOptionsCarryWhatTheLeaseFlagsSay(t *testing.T) {
+	// The round runner is built from these options alone, so a lease flag
+	// lost on the way is one the command line accepts and the exporter then
+	// ignores; with none set, the lease export is off at its defaults.
+	tests := []struct {
+		name         string
+		args         []string
+		wantExport   string
+		wantInterval time.Duration
+		wantPageSize uint32
+	}{
+		{"the defaults", nil, "off", 5 * time.Minute, 1000},
+		{"every lease flag", []string{"--lease-export=all", "--lease-refresh-interval=2m", "--lease-page-size=2500"},
+			"all", 2 * time.Minute, 2500},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			_, opts := parsedOptions(t, testCase.args...)
+
+			// Act
+			options, err := opts.collectOptions()
+
+			// Assert
+			export, _ := options.Leases.Export.MarshalText()
+			if err != nil || string(export) != testCase.wantExport ||
+				options.Leases.RefreshInterval != testCase.wantInterval || options.Leases.PageSize != testCase.wantPageSize {
+				t.Errorf("collectOptions = %s %+v, %v; want %s, %v, %d", export, options.Leases, err,
+					testCase.wantExport, testCase.wantInterval, testCase.wantPageSize)
+			}
+		})
+	}
+}
+
+func TestTheLeaseHookNamedIsTheOneTheCompatibilityKeaLoads(t *testing.T) {
+	// --help and the error of a Kea without the hook name the hook the lease
+	// export needs; the compatibility check's Kea loads it and answers
+	// lease4-get-page, so its configuration holds the name that works.
+
+	// Arrange
+	config, err := os.ReadFile("testdata/kea-dhcp4.json")
+	if err != nil {
+		t.Fatalf("read the compatibility check's Kea configuration: %v", err)
+	}
+	var kea struct {
+		Dhcp4 struct {
+			HooksLibraries []struct {
+				Library string `json:"library"`
+			} `json:"hooks-libraries"`
+		} `json:"Dhcp4"`
+	}
+
+	// Act
+	err = json.Unmarshal(config, &kea)
+
+	// Assert
+	if err != nil {
+		t.Fatalf("decode the compatibility check's Kea configuration: %v", err)
+	}
+	var loaded []string
+	for _, hook := range kea.Dhcp4.HooksLibraries {
+		loaded = append(loaded, hook.Library)
+	}
+	if !slices.Contains(loaded, collect.LeaseCommandsHook) {
+		t.Errorf("the lease export names %q, but the compatibility check's Kea loads %v", collect.LeaseCommandsHook, loaded)
+	}
+}
+
+func TestCollectOptionsRefuseWhatTheLeaseExportCannotRunWith(t *testing.T) {
+	// A refresh interval that is no time at all, or pages smaller than the
+	// cache can merge cheaply, stop the exporter at start, where the error
+	// names the flag.
+	tests := []struct {
+		name string
+		args []string
+		want error
+	}{
+		{"no refresh interval", []string{"--lease-refresh-interval=0s"}, errLeaseRefreshInterval},
+		{"a negative refresh interval", []string{"--lease-refresh-interval=-1m"}, errLeaseRefreshInterval},
+		{"pages below the minimum", []string{"--lease-page-size=999"}, errLeasePageSize},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			_, opts := parsedOptions(t, testCase.args...)
+
+			// Act
+			_, err := opts.collectOptions()
+
+			// Assert
+			if !errors.Is(err, testCase.want) {
+				t.Errorf("collectOptions error = %v, want %v", err, testCase.want)
 			}
 		})
 	}

@@ -55,11 +55,12 @@ type RoundRunner struct {
 }
 
 // NewRoundRunner returns the RoundRunner that scrapes caller with the
-// exporter's scrapers, logging a failed command to log and passing log to
-// each scraper's Scrape, and reading the time, for the round's duration and
-// for any scraper that reports times, from now.
-func NewRoundRunner(caller Caller, log *slog.Logger, now func() time.Time) *RoundRunner {
-	return newRoundRunner(caller, newScrapers(now), log, now)
+// exporter's scrapers, those options turn on included, logging a failed
+// command to log and passing log to each scraper's Scrape, and reading the
+// time, for the round's duration and for any scraper that reports or paces
+// by time, from now.
+func NewRoundRunner(caller Caller, options Options, log *slog.Logger, now func() time.Time) *RoundRunner {
+	return newRoundRunner(caller, newScrapers(options, now), log, now)
 }
 
 // newRoundRunner returns the RoundRunner that scrapes caller with scrapers,

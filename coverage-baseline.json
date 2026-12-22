@@ -17,6 +17,9 @@
     "control_url.go": {
       "statements": 95
     },
+    "count.go": {
+      "statements": 95
+    },
     "credentials.go": {
       "statements": 95
     },
@@ -27,6 +30,9 @@
       "statements": 95
     },
     "internal/collect/boolean.go": {
+      "statements": 95
+    },
+    "internal/collect/call.go": {
       "statements": 95
     },
     "internal/collect/collecttest/hanging_kea.go": {
@@ -56,9 +62,6 @@
     "internal/collect/command_outcome.go": {
       "statements": 95
     },
-    "internal/collect/decode.go": {
-      "statements": 95
-    },
     "internal/collect/field.go": {
       "statements": 95
     },
@@ -81,6 +84,24 @@
       "statements": 95
     },
     "internal/collect/ha_scopes.go": {
+      "statements": 95
+    },
+    "internal/collect/lease.go": {
+      "statements": 95
+    },
+    "internal/collect/lease_page.go": {
+      "statements": 95
+    },
+    "internal/collect/lease_reader.go": {
+      "statements": 95
+    },
+    "internal/collect/lease_scraper.go": {
+      "statements": 95
+    },
+    "internal/collect/lease_table.go": {
+      "statements": 95
+    },
+    "internal/collect/options.go": {
       "statements": 95
     },
     "internal/collect/round.go": {

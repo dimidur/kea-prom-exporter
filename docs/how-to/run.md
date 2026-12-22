@@ -46,6 +46,40 @@ Each `/metrics` response must be written within its scrape's limit plus one
 second, so a scraper that stops reading cannot hold its connection open
 longer.
 
+## Export leases
+
+The exporter can export each lease in use as a series of its own, read from
+Kea's lease table a page at a time. It is off by default.
+
+1. Load Kea's lease commands hook in the `Dhcp4` configuration, by file name
+   alone, which both supported Kea lines find in their hooks directory:
+
+   ```json
+   "hooks-libraries": [
+     { "library": "libdhcp_lease_cmds.so" }
+   ]
+   ```
+
+2. Start the exporter with `--lease-export=all` (`LEASE_EXPORT=all`).
+   `--lease-refresh-interval` (default `5m`) is how long one read of the
+   whole table is spread over, and `--lease-page-size` (default `1000`) how
+   many leases each request asks for.
+3. Check `kea_exporter_lease_table_read_time_seconds`: it appears once the
+   first read of the whole table has ended. A page that fails sets
+   `kea_command_up{command="lease4-get-page"}` to 0 and is logged at `ERROR`;
+   when Kea lacks the hook, the error says which hook the lease export needs.
+
+Each lease series carries the client's address, MAC address, client
+identifier and hostname, all kept for Prometheus's whole retention. A client
+identifier can outlive a changed MAC address: systemd-networkd, for one,
+derives it from the machine ID by default. Export leases only where that is
+acceptable.
+
+Every lease is in every scrape, about 170 bytes each, so 50,000 leases make a
+response of about 8.5 MB. Set the scrape job's `sample_limit` and
+`body_size_limit` above what your lease table needs, or Prometheus fails the
+scrape.
+
 ## Docker
 
 The released images, their tags and the command to run one are in the

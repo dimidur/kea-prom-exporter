@@ -10,17 +10,22 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
+	"net/netip"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
+	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
+	dto "github.com/prometheus/client_model/go"
 )
 
 // withoutOwnMetrics is contract without the families the exporter reports
@@ -34,10 +39,15 @@ func withoutOwnMetrics(t *testing.T, contract map[string]family) map[string]fami
 	return kept
 }
 
-// leasePageSize is the limit each lease4-get-page asks for. It is under the
-// number of seededLeases and does not divide it, so reading them fills a page,
-// leaves a short one, and ends on an empty one.
-const leasePageSize = 3
+// leasePageSize is the limit each lease4-get-page asks for, the exporter's
+// as the test's own. It is under the number of leases Kea holds and does not
+// divide it, so reading them fills pages, leaves a short one, and ends on an
+// empty one.
+const leasePageSize = collect.MinLeasePageSize
+
+// leaseRefreshInterval is how long the exporter spreads a read of Kea's whole
+// lease table across.
+const leaseRefreshInterval = time.Minute
 
 // leasePage is the arguments of a lease4-get-page reply, each lease read for
 // its address alone.
@@ -50,14 +60,14 @@ type leasePage struct {
 
 // readLeasePages reads Kea's leases through client, leasePageSize at a time,
 // each page after the last address of the one before, and returns the pages
-// up to the first that holds no lease. It reads at most two pages more than
-// seededLeases could fill one lease at a time, so a Kea that ignores where a
+// up to the first that holds no lease. With Kea holding held leases, it
+// reads at most two pages more than they fill, so a Kea that ignores where a
 // page starts cannot keep it reading.
-func readLeasePages(t *testing.T, client *kea.Client) []leasePage {
+func readLeasePages(t *testing.T, client *kea.Client, held int) []leasePage {
 	t.Helper()
 	var pages []leasePage
 	from := "start"
-	for range len(seededLeases) + 2 {
+	for range held/leasePageSize + 3 {
 		page := readLeasePage(t, client, from)
 		pages = append(pages, page)
 		if len(page.Leases) == 0 {
@@ -88,30 +98,68 @@ func readLeasePage(t *testing.T, client *kea.Client, from string) leasePage {
 	return page
 }
 
-func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
-	// One scrape of the Kea under test, and one read of its leases a page at
-	// a time, held to each property the exporter depends on, or a reader of
-	// lease pages would. Each subtest is one property; its name is what a
-	// failure reports. Kea's replies to the round and to the lease reads are
-	// saved to t.ArtifactDir(), formatted as fixtures.
+// firstDifference returns where got and want first differ: the index and
+// each one's address there, "" past its end.
+func firstDifference(got, want []string) string {
+	for i := range max(len(got), len(want)) {
+		var gotAt, wantAt string
+		if i < len(got) {
+			gotAt = got[i]
+		}
+		if i < len(want) {
+			wantAt = want[i]
+		}
+		if gotAt != wantAt {
+			return fmt.Sprintf("index %d: %q, want %q", i, gotAt, wantAt)
+		}
+	}
+	return "nowhere"
+}
 
-	// Arrange
-	settings := startKea(t)
-	transport := newRecordingTransport(t.ArtifactDir(), http.DefaultTransport)
-	logger, records := logtest.CapturingLogger(slog.LevelDebug)
-	runner := newKeaRoundRunner(settings, transport, logger, clocktest.Stopped)
-	// The settings carry the exporter's --kea-timeout, the limit of a scrape
-	// without Prometheus's header, so the round runs under what such a
-	// scrape would get.
+// gatherRound gathers one round of runner under the limit a scrape without
+// Prometheus's header gets: the exporter's --kea-timeout, which settings
+// carry.
+func gatherRound(t *testing.T, runner *collect.RoundRunner, settings kea.Settings) []*dto.MetricFamily {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), settings.Timeout)
 	defer cancel()
-
-	// Act
 	families, err := runner.Gather(ctx)
 	if err != nil {
 		t.Fatalf("gather a round of this Kea: %v", err)
 	}
-	pages := readLeasePages(t, kea.NewClient(settings, transport))
+	return families
+}
+
+func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
+	// One scrape of the Kea under test, the lease export's second read of
+	// the table included, and one read of its leases a page at a time, held
+	// to each property the exporter depends on, or a reader of lease pages
+	// would.
+	// Each subtest is one property; its name is what a failure reports.
+	// Kea's replies to the rounds and to the lease reads are saved to
+	// t.ArtifactDir(), formatted as fixtures.
+
+	// Arrange: a first round reads every lease, then Kea's leases change and
+	// a refresh interval goes by, so the round under test reads them again.
+	settings := startKea(t)
+	transport := newRecordingTransport(t.ArtifactDir(), http.DefaultTransport)
+	logger, records := logtest.CapturingLogger(slog.LevelDebug)
+	clock := clocktest.At(time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC))
+	_, opts := parsedOptions(t, "--lease-export=all",
+		"--lease-refresh-interval="+leaseRefreshInterval.String(),
+		fmt.Sprintf("--lease-page-size=%d", leasePageSize))
+	options, err := opts.collectOptions()
+	if err != nil {
+		t.Fatalf("the lease flags are refused: %v", err)
+	}
+	runner := newKeaRoundRunner(settings, options, transport, logger, clock.Now)
+	gatherRound(t, runner, settings)
+	changeLeases(t, kea.NewClient(settings, nil))
+	clock.Advance(leaseRefreshInterval)
+
+	// Act
+	families := gatherRound(t, runner, settings)
+	pages := readLeasePages(t, kea.NewClient(settings, transport), len(changedAddresses(t, false)))
 
 	// Assert
 	t.Run("kea_up", func(t *testing.T) {
@@ -190,8 +238,21 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 				read = append(read, lease.Address)
 			}
 		}
-		if want := seededAddressOrder(t); !slices.Equal(read, want) {
-			t.Errorf("the pages hold %v, want the seeded leases in address order, %v", read, want)
+		if want := changedAddresses(t, false); !slices.Equal(read, want) {
+			t.Errorf("the pages hold %d leases, want the %d Kea holds, in address order", len(read), len(want))
+		}
+	})
+	t.Run("lease_export_is_every_lease_in_use", func(t *testing.T) {
+		// The second read replaced what the first read: the export is every
+		// lease Kea holds in use now, the deleted ones gone and the added
+		// ones there, and none in another state.
+		exported := promtest.LabelValues(families, "kea_dhcp4_lease_expiry_time_seconds", "ip")
+		slices.SortFunc(exported, func(left, right string) int {
+			return netip.MustParseAddr(left).Compare(netip.MustParseAddr(right))
+		})
+		if want := changedAddresses(t, true); !slices.Equal(exported, want) {
+			t.Errorf("exported %d leases, want the %d in use Kea holds now; first differing at %v",
+				len(exported), len(want), firstDifference(exported, want))
 		}
 	})
 	t.Run("every_status_field_is_known", func(t *testing.T) {

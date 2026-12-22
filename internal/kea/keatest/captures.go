@@ -30,6 +30,12 @@ const (
 	StatusGetNoHA               = "status-get-no-ha.json"
 	StatusGetPartnerDown        = "status-get-partner-down.json"
 	StatusGetStandby            = "status-get-standby.json"
+	// Kea 3.2.1's replies to lease4-get-page over the compatibility check's
+	// leases, three a page: the first page, which is full; the last, which
+	// is short; and the empty page after it.
+	Lease4GetPage321      = "lease4-get-page-3.2.1.json"
+	Lease4GetPageLast321  = "lease4-get-page-last-3.2.1.json"
+	Lease4GetPageEmpty321 = "lease4-get-page-empty-3.2.1.json"
 )
 
 // HealthyCaptures maps each command a scrape sends to the capture of the

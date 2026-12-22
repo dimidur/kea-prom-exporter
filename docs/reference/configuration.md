@@ -23,6 +23,9 @@ as an unknown flag is.
 | `--kea-service` | `KEA_SERVICE` | `dhcp4` | only `dhcp4` is implemented |
 | `--log-level` | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `--log-format` | `LOG_FORMAT` | `text` | `text` or `json` |
+| `--lease-export` | `LEASE_EXPORT` | `off` | `off` or `all`: `all` exports every lease in use, one series each, and needs Kea's `libdhcp_lease_cmds.so` hook; `off` sends no lease command |
+| `--lease-refresh-interval` | `LEASE_REFRESH_INTERVAL` | `5m` | how long one read of Kea's whole lease table is spread over, one read per scrape at most; 0 or less is refused at startup with exit 1 |
+| `--lease-page-size` | `LEASE_PAGE_SIZE` | `1000` | leases each `lease4-get-page` asks for, 1000 to 4294967295; fewer than 1000 is refused at startup with exit 1 |
 | `--version` | *(none)* | *(none)* | prints build identity and exits; deliberately has no env form |
 
 Credentials in `--kea-url`, as in `http://user:password@host:8001/`, are

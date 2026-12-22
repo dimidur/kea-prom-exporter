@@ -18,9 +18,11 @@ func TestARecordedCommandWentAsItsCallAndItsScraperSay(t *testing.T) {
 	// sent, and a failure comes from the call itself or from the scraper,
 	// which reports a reply it could not read with Fail and the metrics read
 	// last sent in place of new ones with Stale. A command keeps its first
-	// failure, and Stale marks it stale whichever came first.
+	// failure until a failure that wraps it, adding to it, replaces it, and
+	// Stale marks it stale whichever came first.
 	refusal := errors.New("refused")
 	unreadable := errors.New("decode first arguments: bad")
+	addedTo := fmt.Errorf("%w: and why", refusal)
 	tests := []struct {
 		name    string
 		script  func(ctx context.Context, recorder *outcomeRecorder)
@@ -53,6 +55,12 @@ func TestARecordedCommandWentAsItsCallAndItsScraperSay(t *testing.T) {
 				recorder.Stale("first", unreadable)
 				recorder.Fail("first", refusal)
 			}, "first", commandOutcome{kind: failed, err: unreadable, stale: true},
+		},
+		{
+			"refused, then the refusal added to", func(ctx context.Context, recorder *outcomeRecorder) {
+				_, _ = recorder.Call(ctx, "refused", nil)
+				recorder.Stale("refused", addedTo)
+			}, "refused", commandOutcome{kind: failed, err: addedTo, stale: true},
 		},
 		{
 			"refused, then answered", func(ctx context.Context, recorder *outcomeRecorder) {

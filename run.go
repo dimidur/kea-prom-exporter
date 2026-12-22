@@ -84,6 +84,11 @@ func runExporter(opts *options, proc process, logger *slog.Logger, build buildID
 		logger.Error("invalid configuration", "err", err)
 		return exitFailure
 	}
+	collectOptions, err := opts.collectOptions()
+	if err != nil {
+		logger.Error("invalid configuration", "err", err)
+		return exitFailure
+	}
 
 	// Signals are taken before the port is bound, so a SIGTERM that arrives
 	// once anything can connect starts a graceful shutdown.
@@ -95,7 +100,7 @@ func runExporter(opts *options, proc process, logger *slog.Logger, build buildID
 		return exitFailure
 	}
 	logger.Info("listening", "addr", listener.Addr().String())
-	runner := newKeaRoundRunner(settings, proc.keaTransport, logger, proc.now)
+	runner := newKeaRoundRunner(settings, collectOptions, proc.keaTransport, logger, proc.now)
 	ownMetrics := newRegistry(append([]prometheus.Collector{buildInfoGauge(build)}, proc.runtimeCollectors...)...)
 	errorLog := errorLogFor(logger)
 	metrics := newScrapeHandler(runner, ownMetrics, opts.scrapeTimeouts(), logger, errorLog)
@@ -109,10 +114,10 @@ func runExporter(opts *options, proc process, logger *slog.Logger, build buildID
 }
 
 // newKeaRoundRunner returns the runner of the exporter's rounds against the
-// Kea that settings name, its commands sent through transport, logging to
-// log and reading the time from now.
-func newKeaRoundRunner(settings kea.Settings, transport http.RoundTripper, log *slog.Logger, now func() time.Time) *collect.RoundRunner {
-	return collect.NewRoundRunner(kea.NewClient(settings, transport), log, now)
+// Kea that settings name, with the exports options turn on, its commands
+// sent through transport, logging to log and reading the time from now.
+func newKeaRoundRunner(settings kea.Settings, options collect.Options, transport http.RoundTripper, log *slog.Logger, now func() time.Time) *collect.RoundRunner {
+	return collect.NewRoundRunner(kea.NewClient(settings, transport), options, log, now)
 }
 
 // newRegistry returns a registry holding collectors.

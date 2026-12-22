@@ -211,9 +211,9 @@ func TestLeasePageCapturesHoldWhatTheyCountAndOnlyAnEmptyOneIsResultThree(t *tes
 		name       string
 		wantResult int
 	}{
-		{name: "lease4-get-page-3.2.1.json", wantResult: 0},
-		{name: "lease4-get-page-last-3.2.1.json", wantResult: 0},
-		{name: "lease4-get-page-empty-3.2.1.json", wantResult: 3},
+		{name: Lease4GetPage321, wantResult: 0},
+		{name: Lease4GetPageLast321, wantResult: 0},
+		{name: Lease4GetPageEmpty321, wantResult: 3},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
