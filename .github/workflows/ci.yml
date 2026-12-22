@@ -307,7 +307,7 @@ jobs:
       - name: govulncheck (tools)
         run: go -C tools run golang.org/x/vuln/cmd/govulncheck@v1.10.0 tool
       - name: gosec
-        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 -quiet ./...
+        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.31.0 -quiet ./...
 
   docker:
     runs-on: ubuntu-latest
