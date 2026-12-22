@@ -87,11 +87,11 @@ commitlint, with Go, and the network the first time, to build it:
 
 ## Tests without a Kea instance
 
-`internal/kea/keatest/testdata/` holds **real** `statistic-get-all` and
-`status-get` responses captured from a live Kea, with hostnames replaced, and
-`keatest` hands them to tests. That is deliberate: parsing real output is what
-this exporter gets wrong if it gets anything wrong, and hand-written JSON tends
-to encode the author's assumptions rather than the daemon's behaviour.
+`internal/kea/keatest/testdata/` holds **real** replies captured from a live
+Kea, and `keatest` hands them to tests; captures of a production Kea have their
+hostnames replaced. That is deliberate: parsing real output is what this
+exporter gets wrong if it gets anything wrong, and hand-written JSON tends to
+encode the author's assumptions rather than the daemon's behaviour.
 
 Before constructing or editing one, read
 [docs/explanation/metrics.md](docs/explanation/metrics.md): it says what the
@@ -99,6 +99,12 @@ exporter relies on in Kea's output.
 
 If you add support for statistics that the existing fixtures don't contain,
 please add a fixture captured from a real Kea rather than composing one by hand.
+
+Lease pages (`lease4-get-page` replies) are captured from the compatibility
+check's Kea only, which holds just the leases the check seeds: a page from a
+real network lists its clients' MAC addresses and hostnames. The check saves
+its replies to its artifacts, as
+[Tests against a real Kea](#tests-against-a-real-kea) describes.
 
 There is one carve-out, and it is narrow. Some statistics only appear once
 something has gone wrong (the per-subnet allocation failures appear only after

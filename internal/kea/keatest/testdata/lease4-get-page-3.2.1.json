@@ -1,0 +1,48 @@
+[
+  {
+    "arguments": {
+      "count": 3,
+      "leases": [
+        {
+          "client-id": "01:02:00:00:00:00:10",
+          "cltt": 1797952212,
+          "fqdn-fwd": false,
+          "fqdn-rev": false,
+          "hostname": "compat-a.example",
+          "hw-address": "02:00:00:00:00:10",
+          "ip-address": "192.0.2.10",
+          "state": 0,
+          "subnet-id": 1,
+          "user-context": {
+            "seeded-by": "compat"
+          },
+          "valid-lft": 7200
+        },
+        {
+          "cltt": 1797952212,
+          "fqdn-fwd": false,
+          "fqdn-rev": false,
+          "hostname": "",
+          "hw-address": "02:00:00:00:00:11",
+          "ip-address": "192.0.2.11",
+          "state": 1,
+          "subnet-id": 1,
+          "valid-lft": 7200
+        },
+        {
+          "cltt": 1797952212,
+          "fqdn-fwd": false,
+          "fqdn-rev": false,
+          "hostname": "",
+          "hw-address": "02:00:00:00:00:12",
+          "ip-address": "192.0.2.12",
+          "state": 2,
+          "subnet-id": 1,
+          "valid-lft": 7200
+        }
+      ]
+    },
+    "result": 0,
+    "text": "3 IPv4 lease(s) found."
+  }
+]

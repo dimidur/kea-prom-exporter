@@ -8,6 +8,11 @@
       "type": "memfile",
       "persist": false
     },
+    "hooks-libraries": [
+      {
+        "library": "libdhcp_lease_cmds.so"
+      }
+    ],
     "control-sockets": [
       {
         "socket-type": "http",

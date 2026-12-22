@@ -1,0 +1,33 @@
+[
+  {
+    "arguments": {
+      "count": 2,
+      "leases": [
+        {
+          "cltt": 1797952212,
+          "fqdn-fwd": false,
+          "fqdn-rev": false,
+          "hostname": "",
+          "hw-address": "02:00:00:00:00:13",
+          "ip-address": "192.0.2.13",
+          "state": 3,
+          "subnet-id": 1,
+          "valid-lft": 7200
+        },
+        {
+          "cltt": 1797952212,
+          "fqdn-fwd": false,
+          "fqdn-rev": false,
+          "hostname": "",
+          "hw-address": "02:00:00:00:00:14",
+          "ip-address": "192.0.2.14",
+          "state": 4,
+          "subnet-id": 1,
+          "valid-lft": 7200
+        }
+      ]
+    },
+    "result": 0,
+    "text": "2 IPv4 lease(s) found."
+  }
+]
