@@ -9,6 +9,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
+	"github.com/dimidur/kea-prom-exporter/internal/kea"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 )
@@ -32,15 +34,70 @@ func withoutOwnMetrics(t *testing.T, contract map[string]family) map[string]fami
 	return kept
 }
 
+// leasePageSize is the limit each lease4-get-page asks for. It is under the
+// number of seededLeases and does not divide it, so reading them fills a page,
+// leaves a short one, and ends on an empty one.
+const leasePageSize = 3
+
+// leasePage is the arguments of a lease4-get-page reply, each lease read for
+// its address alone.
+type leasePage struct {
+	Leases []struct {
+		Address string `json:"ip-address"`
+	} `json:"leases"`
+	Count int `json:"count"`
+}
+
+// readLeasePages reads Kea's leases through client, leasePageSize at a time,
+// each page after the last address of the one before, and returns the pages
+// up to the first that holds no lease. It reads at most two pages more than
+// seededLeases could fill one lease at a time, so a Kea that ignores where a
+// page starts cannot keep it reading.
+func readLeasePages(t *testing.T, client *kea.Client) []leasePage {
+	t.Helper()
+	var pages []leasePage
+	from := "start"
+	for range len(seededLeases) + 2 {
+		page := readLeasePage(t, client, from)
+		pages = append(pages, page)
+		if len(page.Leases) == 0 {
+			break
+		}
+		from = page.Leases[len(page.Leases)-1].Address
+	}
+	return pages
+}
+
+// readLeasePage asks Kea, through client, for the page of up to leasePageSize
+// leases that follows the address from, or the first page when from is
+// "start", and returns the page Kea answers with.
+func readLeasePage(t *testing.T, client *kea.Client, from string) leasePage {
+	t.Helper()
+	arguments, err := json.Marshal(map[string]any{"from": from, "limit": leasePageSize})
+	if err != nil {
+		t.Fatalf("encode the page after %s: %v", from, err)
+	}
+	reply, err := client.Call(t.Context(), "lease4-get-page", arguments)
+	if err != nil {
+		t.Fatalf("read the lease page after %s: %v", from, err)
+	}
+	var page leasePage
+	if err := json.Unmarshal(reply, &page); err != nil {
+		t.Fatalf("decode the lease page after %s: %v", from, err)
+	}
+	return page
+}
+
 func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
-	// One scrape of the Kea under test, held to each property the exporter
-	// depends on. Each subtest is one property; its name is what a failure
-	// reports. Kea's replies are saved to t.ArtifactDir() as the exporter
-	// parsed them.
+	// One scrape of the Kea under test, and one read of its leases a page at
+	// a time, held to each property the exporter depends on, or a reader of
+	// lease pages would. Each subtest is one property; its name is what a
+	// failure reports. Kea's replies to the round and to the lease reads are
+	// saved to t.ArtifactDir(), formatted as fixtures.
 
 	// Arrange
 	settings := startKea(t)
-	transport := recordingTransport{dir: t.ArtifactDir(), next: http.DefaultTransport}
+	transport := newRecordingTransport(t.ArtifactDir(), http.DefaultTransport)
 	logger, records := logtest.CapturingLogger(slog.LevelDebug)
 	runner := newKeaRoundRunner(settings, transport, logger, clocktest.Stopped)
 	// The settings carry the exporter's --kea-timeout, the limit of a scrape
@@ -54,6 +111,7 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("gather a round of this Kea: %v", err)
 	}
+	pages := readLeasePages(t, kea.NewClient(settings, transport))
 
 	// Assert
 	t.Run("kea_up", func(t *testing.T) {
@@ -94,6 +152,46 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 		// missed none.
 		if got := promtest.SumOf(families, "kea_exporter_unhandled_statistics"); got != float64(len(unhandled)) {
 			t.Errorf("kea_exporter_unhandled_statistics = %v, but %d statistics were logged as unhandled", got, len(unhandled))
+		}
+	})
+	t.Run("lease_page_holds_at_most_the_limit_and_counts_it", func(t *testing.T) {
+		for i, page := range pages {
+			if page.Count != len(page.Leases) || page.Count > leasePageSize {
+				t.Errorf("page %d counts %d leases and holds %d, want a count of its leases, at most %d",
+					i, page.Count, len(page.Leases), leasePageSize)
+			}
+		}
+	})
+	t.Run("lease_pages_are_full_until_the_last", func(t *testing.T) {
+		// Every page before the last with leases holds as many as were
+		// asked for, so a short page is the last with leases.
+		for i, page := range pages[:max(len(pages)-2, 0)] {
+			if page.Count != leasePageSize {
+				t.Errorf("page %d holds %d leases before the last page with leases, want a full page of %d",
+					i, page.Count, leasePageSize)
+			}
+		}
+	})
+	t.Run("lease_pages_end_on_an_empty_page_after_more_than_one", func(t *testing.T) {
+		if len(pages) < 3 {
+			t.Errorf("read %d pages, want at least two with leases and an empty one after them", len(pages))
+		}
+		if last := pages[len(pages)-1]; len(last.Leases) != 0 {
+			t.Errorf("the last page read holds %d leases, want the reading to end on an empty page", len(last.Leases))
+		}
+	})
+	t.Run("lease_pages_hold_every_lease_once_in_address_order", func(t *testing.T) {
+		// Each page starts after the last address of the one before, and the
+		// leases come back in ascending address order although they were
+		// added in another.
+		var read []string
+		for _, page := range pages {
+			for _, lease := range page.Leases {
+				read = append(read, lease.Address)
+			}
+		}
+		if want := seededAddressOrder(t); !slices.Equal(read, want) {
+			t.Errorf("the pages hold %v, want the seeded leases in address order, %v", read, want)
 		}
 	})
 	t.Run("every_status_field_is_known", func(t *testing.T) {

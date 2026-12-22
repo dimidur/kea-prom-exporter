@@ -201,3 +201,49 @@ func TestTheFailuresCaptureCarriesThePerSubnetAllocationFailKeys(t *testing.T) {
 			perSubnetFailures)
 	}
 }
+
+func TestLeasePageCapturesHoldWhatTheyCountAndOnlyAnEmptyOneIsResultThree(t *testing.T) {
+	// A page says how many leases it holds. A page with leases answers
+	// result 0; the page after the last lease answers result 3, Kea's
+	// "empty", with none. A retaken capture that broke this would no longer
+	// be the case its name says.
+	tests := []struct {
+		name       string
+		wantResult int
+	}{
+		{name: "lease4-get-page-3.2.1.json", wantResult: 0},
+		{name: "lease4-get-page-last-3.2.1.json", wantResult: 0},
+		{name: "lease4-get-page-empty-3.2.1.json", wantResult: 3},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			var replies []struct {
+				Result    int `json:"result"`
+				Arguments struct {
+					Count  int               `json:"count"`
+					Leases []json.RawMessage `json:"leases"`
+				} `json:"arguments"`
+			}
+
+			// Act
+			err := json.Unmarshal(Reply(t, testCase.name), &replies)
+
+			// Assert
+			if err != nil || len(replies) != 1 {
+				t.Fatalf("decode %s: %v, %d replies; want one", testCase.name, err, len(replies))
+			}
+			page := replies[0]
+			if page.Result != testCase.wantResult {
+				t.Errorf("%s answers result %d, want %d", testCase.name, page.Result, testCase.wantResult)
+			}
+			if page.Arguments.Count != len(page.Arguments.Leases) {
+				t.Errorf("%s counts %d leases but holds %d", testCase.name, page.Arguments.Count, len(page.Arguments.Leases))
+			}
+			if empty := len(page.Arguments.Leases) == 0; empty != (page.Result == 3) {
+				t.Errorf("%s holds %d leases and answers result %d; want no leases exactly when the result is 3",
+					testCase.name, len(page.Arguments.Leases), page.Result)
+			}
+		})
+	}
+}
