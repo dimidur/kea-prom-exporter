@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
-	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 )
@@ -19,30 +18,42 @@ func TestEveryFamilyIsDescribedOnceAndAHealthyKeaYieldsEach(t *testing.T) {
 	// A family left out of Describe is emitted but never described, which the
 	// pedantic registry promtest.Gather uses rejects. This pins the rest:
 	// each family is described once, and a healthy Kea yields every family
-	// described, so no description outlives the family it was for.
-
-	// Arrange
-	collector := NewRoundRunner(collecttest.HealthyKea(t), logtest.QuietLogger, clocktest.Stopped).collectorFor(t.Context())
-
-	// Act
-	described := promtest.DescribedNames(t, collector)
-	families := promtest.Gather(t, collector)
-
-	// Assert
-	counts := map[string]int{}
-	for _, name := range described {
-		counts[name]++
+	// described, so no description outlives the family it was for, with the
+	// lease export off and on.
+	tests := []struct {
+		name    string
+		options Options
+	}{
+		{"the lease export off", Options{}},
+		{"the lease export on", leaseOptions(leaseInterval)},
 	}
-	for name, count := range counts {
-		if count != 1 {
-			t.Errorf("%s is described %d times, want once", name, count)
-		}
-	}
-	var yielded []string
-	for _, family := range families {
-		yielded = append(yielded, family.GetName())
-	}
-	if want := slices.Sorted(maps.Keys(counts)); !slices.Equal(slices.Sorted(slices.Values(yielded)), want) {
-		t.Errorf("a healthy Kea yields %v, want every family described: %v", slices.Sorted(slices.Values(yielded)), want)
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			kea := newPagingKea(t, leaseAddresses...)
+			collector := NewRoundRunner(kea, testCase.options, logtest.QuietLogger, clocktest.Stopped).collectorFor(t.Context())
+
+			// Act
+			described := promtest.DescribedNames(t, collector)
+			families := promtest.Gather(t, collector)
+
+			// Assert
+			counts := map[string]int{}
+			for _, name := range described {
+				counts[name]++
+			}
+			for name, count := range counts {
+				if count != 1 {
+					t.Errorf("%s is described %d times, want once", name, count)
+				}
+			}
+			var yielded []string
+			for _, family := range families {
+				yielded = append(yielded, family.GetName())
+			}
+			if want := slices.Sorted(maps.Keys(counts)); !slices.Equal(slices.Sorted(slices.Values(yielded)), want) {
+				t.Errorf("a healthy Kea yields %v, want every family described: %v", slices.Sorted(slices.Values(yielded)), want)
+			}
+		})
 	}
 }

@@ -7,6 +7,7 @@ require (
 	github.com/prometheus/client_model v0.6.3
 	github.com/prometheus/common v0.74.0
 	github.com/testcontainers/testcontainers-go v0.45.0
+	golang.org/x/time v0.16.0
 )
 
 require (

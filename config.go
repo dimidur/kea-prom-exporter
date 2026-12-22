@@ -6,8 +6,8 @@ package main
 // One reason to change: a knob is added, renamed or refused, or its
 // precedence changes. Where the Kea credential comes from is in
 // credentials.go, what makes a --kea-url usable is in control_url.go, what a
-// duration flag accepts is in duration.go, and the logger the options
-// configure is in logging.go.
+// duration flag accepts is in duration.go and what a count flag accepts in
+// count.go, and the logger the options configure is in logging.go.
 
 import (
 	"errors"
@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
 )
 
@@ -36,7 +37,19 @@ type options struct {
 	keaService      string
 	logLevel        string
 	logFormat       string
+
+	leaseExport          collect.LeaseExport
+	leaseRefreshInterval time.Duration
+	leasePageSize        uint32
 }
+
+// The lease export's defaults: a read of Kea's whole lease table every five
+// minutes, in pages of 1000 leases, which Kea answers in about 10 ms each at
+// 50,000 leases.
+const (
+	defaultLeaseRefreshInterval = 5 * time.Minute
+	defaultLeasePageSize        = 1000
+)
 
 // defineFlags registers every flag on a new FlagSet called name, which is the
 // program name its usage message starts with, and returns it with the
@@ -69,7 +82,39 @@ func defineFlags(name string, output io.Writer) (*flag.FlagSet, *options) {
 	flags.StringVar(&opts.keaService, "kea-service", supportedService, "Kea service name to scrape. Only "+supportedService+" is implemented.")
 	flags.StringVar(&opts.logLevel, "log-level", "info", "Log level: debug, info, warn or error.")
 	flags.StringVar(&opts.logFormat, "log-format", "text", "Log format: text or json.")
+	flags.TextVar(&opts.leaseExport, "lease-export", opts.leaseExport,
+		"Which of Kea's leases are exported, one series each: "+strings.Join(collect.LeaseExportNames(), " or ")+
+			". Exporting any needs Kea's "+collect.LeaseCommandsHook+" hook.")
+	opts.leaseRefreshInterval = defaultLeaseRefreshInterval
+	flags.Var((*duration)(&opts.leaseRefreshInterval), "lease-refresh-interval",
+		"How long reading Kea's whole lease table once is spread over, as a `duration`.")
+	opts.leasePageSize = defaultLeasePageSize
+	flags.Var((*count)(&opts.leasePageSize), "lease-page-size",
+		fmt.Sprintf("Leases each lease4-get-page asks Kea for, at least %d.", collect.MinLeasePageSize))
 	return flags, opts
+}
+
+// Why the lease export's settings are refused, without quoting them.
+var (
+	errLeaseRefreshInterval = errors.New("--lease-refresh-interval must be more than 0")
+	errLeasePageSize        = fmt.Errorf("--lease-page-size must be at least %d", collect.MinLeasePageSize)
+)
+
+// collectOptions is the collect part of the options: the lease export as the
+// lease flags set it. Settings the exporter cannot run with are refused, the
+// refresh interval's first.
+func (o *options) collectOptions() (collect.Options, error) {
+	if o.leaseRefreshInterval <= 0 {
+		return collect.Options{}, errLeaseRefreshInterval
+	}
+	if o.leasePageSize < collect.MinLeasePageSize {
+		return collect.Options{}, errLeasePageSize
+	}
+	return collect.Options{Leases: collect.LeaseOptions{
+		Export:          o.leaseExport,
+		RefreshInterval: o.leaseRefreshInterval,
+		PageSize:        o.leasePageSize,
+	}}, nil
 }
 
 // scrapeTimeouts chooses each scrape's time limit from --kea-timeout and

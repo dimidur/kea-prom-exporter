@@ -182,3 +182,41 @@ time() - kea_dhcp4_config_load_time_seconds < 300
 
 Do not count `changes()` of them
 ([why](../explanation/metrics.md#times-are-timestamps)).
+
+## Finding leases
+
+With `--lease-export=all` ([how](run.md#export-leases)) each lease in use is
+one `kea_dhcp4_lease_expiry_time_seconds` series, its value when it expires:
+
+```promql
+# Where a client is, by its MAC address.
+kea_dhcp4_lease_expiry_time_seconds{mac="02:00:00:00:00:10"}
+
+# Leases that expire within the next hour, not those already past expiry
+# that Kea has yet to reclaim.
+(kea_dhcp4_lease_expiry_time_seconds - time()) > 0 < 3600
+
+# Leases in use, by subnet.
+count by (subnet) (kea_dhcp4_lease_expiry_time_seconds)
+```
+
+Both peers of an HA pair hold every lease, so with `all` on both each lease is
+exported twice, once by each peer's exporter. Drop the `instance` before
+counting:
+
+```promql
+count by (subnet) (
+  max by (ip, mac, client_id, hostname, subnet) (kea_dhcp4_lease_expiry_time_seconds)
+)
+```
+
+The leases are read over `--lease-refresh-interval`, so a lease Kea added or
+dropped shows up to about that late. Alert when the reading stops:
+
+```promql
+# No whole read of the lease table for twice a 5m refresh interval.
+time() - kea_exporter_lease_table_read_time_seconds > 600
+
+# No whole read at all yet, on an exporter run with --lease-export=all.
+absent(kea_exporter_lease_table_read_time_seconds)
+```

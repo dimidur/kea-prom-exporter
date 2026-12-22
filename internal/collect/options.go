@@ -1,0 +1,83 @@
+package collect
+
+// The options a round runner takes: which optional exports a round runs,
+// and how.
+//
+// One reason to change: an optional export is added, or what sets it.
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Options are the optional exports of a round, each off in the zero value.
+type Options struct {
+	// Leases is how Kea's leases are exported.
+	Leases LeaseOptions
+}
+
+// LeaseOptions are how Kea's leases are exported.
+type LeaseOptions struct {
+	// Export is which leases are exported.
+	Export LeaseExport
+	// RefreshInterval is how long one read of Kea's whole lease table is
+	// spread over; 0 or less reads it without pacing.
+	RefreshInterval time.Duration
+	// PageSize is the number of leases each lease4-get-page asks for; at
+	// least 1.
+	PageSize uint32
+}
+
+// MinLeasePageSize is the smallest page the cost of merging justifies:
+// merging a page copies the cached leases, so one read of n leases in pages
+// of p copies about n*n/p of them.
+const MinLeasePageSize = 1000
+
+// LeaseExport is which of Kea's leases are exported, set by its name. Its
+// zero value exports none and sends no lease command.
+type LeaseExport int
+
+// The lease exports.
+const (
+	leaseExportOff LeaseExport = iota
+	// leaseExportAll exports every lease in use.
+	leaseExportAll
+)
+
+// leaseExportNames are the names of the lease exports, by value.
+var leaseExportNames = [...]string{leaseExportOff: "off", leaseExportAll: "all"}
+
+// LeaseExportNames returns the names of the lease exports, the one of the
+// zero value first.
+func LeaseExportNames() []string { return slices.Clone(leaseExportNames[:]) }
+
+// Why a lease export cannot be set or printed.
+var (
+	// errUnknownLeaseExport refuses a name no export has, without quoting
+	// it.
+	errUnknownLeaseExport = errors.New("not a lease export: " + strings.Join(leaseExportNames[:], " or "))
+	// errNoSuchLeaseExport refuses to print a value no export has.
+	errNoSuchLeaseExport = errors.New("no lease export has this value")
+)
+
+// MarshalText returns the export's name, and refuses a value no export has
+// with errNoSuchLeaseExport.
+func (e LeaseExport) MarshalText() ([]byte, error) {
+	if e < 0 || int(e) >= len(leaseExportNames) {
+		return nil, errNoSuchLeaseExport
+	}
+	return []byte(leaseExportNames[e]), nil
+}
+
+// UnmarshalText sets the export to the one called text, and refuses a name
+// none has with errUnknownLeaseExport, leaving the export as it was.
+func (e *LeaseExport) UnmarshalText(text []byte) error {
+	index := slices.Index(leaseExportNames[:], string(text))
+	if index < 0 {
+		return errUnknownLeaseExport
+	}
+	*e = LeaseExport(index)
+	return nil
+}

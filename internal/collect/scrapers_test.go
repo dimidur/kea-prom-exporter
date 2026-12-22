@@ -40,7 +40,7 @@ func TestARoundSendsStatisticsThenStatus(t *testing.T) {
 
 	// Arrange
 	kea := collecttest.HealthyKea(t)
-	runner := collect.NewRoundRunner(kea, logtest.QuietLogger, clocktest.Stopped)
+	runner := collect.NewRoundRunner(kea, collect.Options{}, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	gatherRound(t, runner)
@@ -70,7 +70,7 @@ func TestEachScraperCountsWhatItCannotReadInItsOwnGauge(t *testing.T) {
 	// gauge, or the two sharing a counter, would page for the wrong one.
 
 	// Arrange
-	runner := collect.NewRoundRunner(driftedKea(t), logtest.QuietLogger, clocktest.Stopped)
+	runner := collect.NewRoundRunner(driftedKea(t), collect.Options{}, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	families := gatherRound(t, runner)
@@ -94,7 +94,7 @@ func TestEveryScraperLogsWhatItCannotReadOnce(t *testing.T) {
 
 	// Arrange
 	logger, records := logtest.CapturingLogger(slog.LevelDebug)
-	runner := collect.NewRoundRunner(driftedKea(t), logger, clocktest.Stopped)
+	runner := collect.NewRoundRunner(driftedKea(t), collect.Options{}, logger, clocktest.Stopped)
 
 	// Act
 	gatherRound(t, runner)
@@ -123,7 +123,7 @@ func TestAScraperThatReportsTimesReadsTheClockItIsBuiltWith(t *testing.T) {
 	if err := json.Unmarshal(keatest.Arguments(t, keatest.StatusGet), &reply); err != nil {
 		t.Fatalf("read the capture's uptime: %v", err)
 	}
-	runner := collect.NewRoundRunner(collecttest.HealthyKea(t), logtest.QuietLogger, clocktest.At(at).Now)
+	runner := collect.NewRoundRunner(collecttest.HealthyKea(t), collect.Options{}, logtest.QuietLogger, clocktest.At(at).Now)
 
 	// Act
 	families := gatherRound(t, runner)
@@ -139,7 +139,7 @@ func TestAHealthyKeaIsKeaUp(t *testing.T) {
 	// Kea every scraper reads its reply, so it must say 1.
 
 	// Arrange
-	runner := collect.NewRoundRunner(collecttest.HealthyKea(t), logtest.QuietLogger, clocktest.Stopped)
+	runner := collect.NewRoundRunner(collecttest.HealthyKea(t), collect.Options{}, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	families := gatherRound(t, runner)
@@ -170,7 +170,7 @@ func TestAReplyThatCannotBeReadIsKeaDown(t *testing.T) {
 			// Arrange
 			kea := &collecttest.Kea{Replies: maps.Clone(healthy.Replies)}
 			kea.Replies[testCase.command] = testCase.reply
-			runner := collect.NewRoundRunner(kea, logtest.QuietLogger, clocktest.Stopped)
+			runner := collect.NewRoundRunner(kea, collect.Options{}, logtest.QuietLogger, clocktest.Stopped)
 
 			// Act
 			families := gatherRound(t, runner)
@@ -189,7 +189,7 @@ func TestAnUnreachableKeaReportsDownRatherThanFailing(t *testing.T) {
 	// empty scrape: "down" has to be observable.
 
 	// Arrange
-	runner := collect.NewRoundRunner(&collecttest.Kea{}, logtest.QuietLogger, clocktest.Stopped)
+	runner := collect.NewRoundRunner(&collecttest.Kea{}, collect.Options{}, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	families := gatherRound(t, runner)
@@ -205,7 +205,7 @@ func TestMetricNamesSatisfyPromlint(t *testing.T) {
 	// _total suffix, which is reserved for counters.
 
 	// Arrange
-	runner := collect.NewRoundRunner(collecttest.HealthyKea(t), logtest.QuietLogger, clocktest.Stopped)
+	runner := collect.NewRoundRunner(collecttest.HealthyKea(t), collect.Options{}, logtest.QuietLogger, clocktest.Stopped)
 	round := prometheus.GathererFunc(func() ([]*dto.MetricFamily, error) { return runner.Gather(t.Context()) })
 
 	// Act
@@ -225,7 +225,7 @@ func TestAHealthyKeaYieldsAtLeastTodaysMetricCount(t *testing.T) {
 	// today.
 
 	// Arrange
-	runner := collect.NewRoundRunner(collecttest.HealthyKea(t), logtest.QuietLogger, clocktest.Stopped)
+	runner := collect.NewRoundRunner(collecttest.HealthyKea(t), collect.Options{}, logtest.QuietLogger, clocktest.Stopped)
 	// A floor, not an equality: adding metrics is expected, losing them is a
 	// regression. emittedToday is what the real captures produce today;
 	// raise it when metrics are added, since a floor below today's count
@@ -255,7 +255,7 @@ func TestConcurrentScrapesAreRaceFree(t *testing.T) {
 
 	// Arrange
 	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{"statistic-get-all": keatest.DriftedStatistics(t)}}
-	runner := collect.NewRoundRunner(kea, logtest.QuietLogger, clocktest.Stopped)
+	runner := collect.NewRoundRunner(kea, collect.Options{}, logtest.QuietLogger, clocktest.Stopped)
 	const scrapes = 8
 
 	// Act
@@ -279,7 +279,7 @@ func TestAnHALabelCollisionDoesNotCostTheStatistics(t *testing.T) {
 	// Arrange
 	kea := collecttest.HealthyKea(t)
 	kea.Replies["status-get"] = keatest.UnnamedRelationships()
-	runner := collect.NewRoundRunner(kea, logtest.QuietLogger, clocktest.Stopped)
+	runner := collect.NewRoundRunner(kea, collect.Options{}, logtest.QuietLogger, clocktest.Stopped)
 
 	// Act
 	families := gatherRound(t, runner)

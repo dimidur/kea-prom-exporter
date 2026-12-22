@@ -36,7 +36,7 @@ import (
 func commandsPerScrape(t *testing.T) int {
 	t.Helper()
 	kea := collecttest.HealthyKea(t)
-	if _, err := collect.NewRoundRunner(kea, logtest.QuietLogger, clocktest.Stopped).Gather(t.Context()); err != nil {
+	if _, err := collect.NewRoundRunner(kea, collect.Options{}, logtest.QuietLogger, clocktest.Stopped).Gather(t.Context()); err != nil {
 		t.Fatalf("gather a round of a healthy Kea: %v", err)
 	}
 	return len(kea.Commands())
@@ -677,6 +677,12 @@ func TestRunRefusesToStartWithoutWhatItNeeds(t *testing.T) {
 			args:      []string{"--kea-user=exporter"},
 			wantLog:   "invalid configuration",
 			wantCause: errUserWithoutPassword.Error(),
+		},
+		{
+			name:      "lease pages below the minimum",
+			args:      []string{"--lease-page-size=10"},
+			wantLog:   "invalid configuration",
+			wantCause: errLeasePageSize.Error(),
 		},
 		{
 			name: "an address already in use",

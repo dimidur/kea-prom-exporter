@@ -90,14 +90,15 @@ func (r *outcomeRecorder) Call(ctx context.Context, command string, arguments js
 }
 
 // Fail records that command failed with err, unless a failure is recorded
-// for it already.
+// for it already that err does not wrap: a failure stands until one that
+// adds to it replaces it.
 func (r *outcomeRecorder) Fail(command string, err error) {
 	r.record(command, err, false)
 }
 
-// Stale records that command failed with err, unless a failure is recorded
-// for it already, and that the scraper sent the metrics it read last in
-// place of what the command would have yielded.
+// Stale records that command failed with err, as Fail does, and that the
+// scraper sent the metrics it read last in place of what the command would
+// have yielded.
 func (r *outcomeRecorder) Stale(command string, err error) {
 	r.record(command, err, true)
 }
@@ -110,8 +111,8 @@ func (r *outcomeRecorder) record(command string, err error, stale bool) {
 		return
 	}
 	outcome := r.outcomes[command]
-	if outcome.kind != failed {
-		outcome = commandOutcome{kind: failed, err: err}
+	if outcome.kind != failed || errors.Is(err, outcome.err) {
+		outcome.kind, outcome.err = failed, err
 	}
 	outcome.stale = outcome.stale || stale
 	r.outcomes[command] = outcome

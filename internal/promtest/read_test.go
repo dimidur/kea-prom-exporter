@@ -57,6 +57,7 @@ func TestReadersSeeEverySeriesOfAGatheredFamily(t *testing.T) {
 	total, absentTotal := SumOf(families, "test_total"), SumOf(families, "absent_total")
 	size, absentSize := FamilySize(families, "test_total"), FamilySize(families, "absent_total")
 	byLabel := ValuesByLabel(families, "test_total", "type")
+	labels, absentLabels := LabelValues(families, "test_total", "type"), LabelValues(families, "test_total", "absent")
 
 	// Assert
 	if total != 5 || absentTotal != 0 {
@@ -67,6 +68,9 @@ func TestReadersSeeEverySeriesOfAGatheredFamily(t *testing.T) {
 	}
 	if byLabel["a"] != 2 || byLabel["b"] != 3 || len(byLabel) != 2 {
 		t.Errorf("ValuesByLabel = %v, want a:2 b:3", byLabel)
+	}
+	if !slices.Equal(labels, []string{"a", "b"}) || absentLabels != nil {
+		t.Errorf("LabelValues = %v, and %v for a label no series has, want [a b] and none", labels, absentLabels)
 	}
 }
 

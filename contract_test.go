@@ -19,16 +19,17 @@ import (
 // exporter's contract.
 const promhttpErrors = "promhttp_metric_handler_errors_total"
 
-// exportedFamilies runs the exporter against controlSocket, scrapes /metrics
-// once, and returns every family the scrape held but those known not to be
-// the exporter's own: the fake process's runtime collectors and
-// promhttpErrors. Any other family, whatever its name, is the exporter's.
-func exportedFamilies(t *testing.T, controlSocket keatest.ControlSocket) []*dto.MetricFamily {
+// exportedFamilies runs the exporter with args against controlSocket,
+// scrapes /metrics once, and returns every family the scrape held but those
+// known not to be the exporter's own: the fake process's runtime collectors
+// and promhttpErrors. Any other family, whatever its name, is the
+// exporter's.
+func exportedFamilies(t *testing.T, controlSocket keatest.ControlSocket, args ...string) []*dto.MetricFamily {
 	t.Helper()
 	fake := newFakeProcess(nil, nil)
 	fake.proc.keaTransport = controlSocket
 	notOwn := append(promtest.DescribedNames(t, fake.proc.runtimeCollectors...), promhttpErrors)
-	exited := startRun(t, fake, "kea-prom-exporter")
+	exited := startRun(t, fake, "kea-prom-exporter", args...)
 	body := scrapeMetrics(t, fake.listener.dial(t))
 	fake.deliverSignal()
 	receive(t, exited, "run to exit")
@@ -99,6 +100,8 @@ var metricContract = map[string]family{
 	"kea_dhcp4_start_time_seconds":                 gauge(),
 	"kea_dhcp4_thread_pool_size":                   gauge(),
 	"kea_exporter_build_info":                      gauge("goversion", "revision", "version"),
+	"kea_dhcp4_lease_expiry_time_seconds":          gauge("client_id", "hostname", "ip", "mac", "subnet"),
+	"kea_exporter_lease_table_read_time_seconds":   gauge(),
 	"kea_exporter_unhandled_statistics":            gauge(),
 	"kea_exporter_unhandled_status_fields":         gauge(),
 	"kea_scrape_duration_seconds":                  gauge(),
@@ -160,10 +163,10 @@ func TestExportedMetricSetIsExactlyTheContract(t *testing.T) {
 	// deliberate edit here rather than a side effect noticed after release.
 
 	// Arrange
-	controlSocket := keatest.HealthyControlSocket(t)
+	controlSocket := leaseControlSocket(t)
 
 	// Act
-	families := exportedFamilies(t, controlSocket)
+	families := exportedFamilies(t, controlSocket, leaseExportOn)
 
 	// Assert
 	assertExportsExactly(t, families, metricContract)
@@ -177,12 +180,51 @@ func TestKeaWithoutHAExportsTheContractWithoutRelationshipMetrics(t *testing.T) 
 	// families fails.
 
 	// Arrange
-	controlSocket := keatest.HealthyControlSocket(t)
+	controlSocket := leaseControlSocket(t)
 	controlSocket.Replies["status-get"] = keatest.Reply(t, keatest.StatusGetNoHA)
+
+	// Act
+	families := exportedFamilies(t, controlSocket, leaseExportOn)
+
+	// Assert
+	assertExportsExactly(t, families, withoutRelationshipMetrics(metricContract))
+}
+
+func TestTheLeaseExportOffExportsTheContractWithoutLeaseMetrics(t *testing.T) {
+	// The lease export is off unless asked for, and then exports exactly the
+	// contract without the lease families, whatever Kea would answer.
+
+	// Arrange
+	controlSocket := leaseControlSocket(t)
 
 	// Act
 	families := exportedFamilies(t, controlSocket)
 
 	// Assert
-	assertExportsExactly(t, families, withoutRelationshipMetrics(metricContract))
+	assertExportsExactly(t, families, withoutLeaseMetrics(metricContract))
+}
+
+// leaseExportOn is the argument that turns the lease export on.
+const leaseExportOn = "--lease-export=all"
+
+// leaseControlSocket returns a healthy control socket that also answers
+// lease4-get-page, with Kea 3.2.1's captured page of the compatibility
+// check's leases: shorter than a page, so the whole table.
+func leaseControlSocket(t *testing.T) keatest.ControlSocket {
+	t.Helper()
+	controlSocket := keatest.HealthyControlSocket(t)
+	controlSocket.Replies["lease4-get-page"] = keatest.Reply(t, keatest.Lease4GetPage321)
+	return controlSocket
+}
+
+// leaseFamilies are the families of the lease export.
+var leaseFamilies = []string{"kea_dhcp4_lease_expiry_time_seconds", "kea_exporter_lease_table_read_time_seconds"}
+
+// withoutLeaseMetrics is contract without the lease families.
+func withoutLeaseMetrics(contract map[string]family) map[string]family {
+	kept := maps.Clone(contract)
+	for _, name := range leaseFamilies {
+		delete(kept, name)
+	}
+	return kept
 }

@@ -9,7 +9,8 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 )
 
-// Tests for decode.go: decoding the arguments of a command's reply.
+// Tests for call.go: sending a command and reading the arguments of its
+// reply.
 
 // isDecodeFailureOf reports whether outcome is command's failure because its
 // reply's arguments did not decode: its metrics are missing, and its error

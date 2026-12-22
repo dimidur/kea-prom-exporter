@@ -102,6 +102,18 @@ func ValuesByLabel(families []*dto.MetricFamily, name, labelName string) map[str
 	return values
 }
 
+// LabelValues is the value of the label called labelName of each series of
+// the family called name that has it, in the order families holds them.
+func LabelValues(families []*dto.MetricFamily, name, labelName string) []string {
+	var values []string
+	for metric := range FamilyMetrics(families, name) {
+		if value, ok := Labels(metric)[labelName]; ok {
+			values = append(values, value)
+		}
+	}
+	return values
+}
+
 // Series is the series of the families called names, one line each in the
 // text format, name{labels} value, each ending in a newline, in the order of
 // families and without HELP or TYPE lines. A name families lacks gives no
