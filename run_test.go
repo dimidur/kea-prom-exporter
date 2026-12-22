@@ -647,6 +647,10 @@ func TestRunRefusesToStartWithoutWhatItNeeds(t *testing.T) {
 	// Signal handling is taken before the bind, so a SIGTERM once anything
 	// can connect shuts down gracefully, and it is released however the
 	// process then ends.
+
+	// listenValue is a --listen value that stderr must not hold. An RFC 3339
+	// time cannot hold it, so a record's timestamp never matches it.
+	const listenValue = ":9999"
 	tests := []struct {
 		name        string
 		args        []string
@@ -676,7 +680,7 @@ func TestRunRefusesToStartWithoutWhatItNeeds(t *testing.T) {
 		},
 		{
 			name: "an address already in use",
-			args: []string{"--listen=:9999"},
+			args: []string{"--listen=" + listenValue},
 			adjust: func(fake *fakeProcess) {
 				fake.proc.listen = func(network, address string) (net.Listener, error) {
 					return nil, &net.OpError{Op: "listen", Net: network, Err: os.NewSyscallError("bind", syscall.EADDRINUSE)}
@@ -729,7 +733,7 @@ func TestRunRefusesToStartWithoutWhatItNeeds(t *testing.T) {
 				t.Errorf("logged %+v, want an error saying %q with the cause %q and no address",
 					logged, testCase.wantLog, testCase.wantCause)
 			}
-			if holdsSecret(fake.stderr.String()) || strings.Contains(fake.stderr.String(), "9999") {
+			if holdsSecret(fake.stderr.String()) || strings.Contains(fake.stderr.String(), listenValue) {
 				t.Errorf("stderr = %q, want no value of a setting in it", fake.stderr.String())
 			}
 			if listening := hasRecord(logged, "INFO", "listening"); listening != testCase.served {
