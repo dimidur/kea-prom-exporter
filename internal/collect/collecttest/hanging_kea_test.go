@@ -20,7 +20,7 @@ func TestAHangingKeaAnswersOnlyWhenItsCallsContextIsDone(t *testing.T) {
 		start := time.Now()
 
 		// Act
-		reply, err := HangingKea{}.Call(ctx, "status-get")
+		reply, err := HangingKea{}.Call(ctx, "status-get", nil)
 
 		// Assert
 		if waited := time.Since(start); waited != time.Minute || reply != nil || !errors.Is(err, context.DeadlineExceeded) {

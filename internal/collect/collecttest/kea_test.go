@@ -23,9 +23,9 @@ func TestKeaAnswersEachCommandFromItsTable(t *testing.T) {
 	}
 
 	// Act
-	answered, answerErr := kea.Call(t.Context(), "known")
-	_, unsetErr := kea.Call(t.Context(), "unset")
-	_, unknownErr := kea.Call(t.Context(), "unknown")
+	answered, answerErr := kea.Call(t.Context(), "known", nil)
+	_, unsetErr := kea.Call(t.Context(), "unset", nil)
+	_, unknownErr := kea.Call(t.Context(), "unknown", nil)
 
 	// Assert
 	if answerErr != nil || string(answered) != `{"pid":1}` {
@@ -54,8 +54,8 @@ func TestKeaFailsACommandWithTheErrorSetForIt(t *testing.T) {
 	}
 
 	// Act
-	failed, failErr := kea.Call(t.Context(), "failing")
-	answered, answerErr := kea.Call(t.Context(), "answered")
+	failed, failErr := kea.Call(t.Context(), "failing", nil)
+	answered, answerErr := kea.Call(t.Context(), "answered", nil)
 
 	// Assert
 	if failErr != failure || failed != nil {
@@ -76,7 +76,7 @@ func TestADoneContextFailsACallBeforeTheErrorSetForIt(t *testing.T) {
 	cancel()
 
 	// Act
-	_, err := kea.Call(done, "failing")
+	_, err := kea.Call(done, "failing", nil)
 
 	// Assert
 	if !errors.Is(err, context.Canceled) {
@@ -98,8 +98,8 @@ func TestKeaRecordsWhatEachCallsContextHeld(t *testing.T) {
 	cancel()
 
 	// Act
-	_, _ = kea.Call(withDeadline, "command")
-	_, doneErr := kea.Call(done, "command")
+	_, _ = kea.Call(withDeadline, "command", nil)
+	_, doneErr := kea.Call(done, "command", nil)
 
 	// Assert
 	calls := kea.Calls()
@@ -121,11 +121,30 @@ func TestKeaListsTheCommandOfEachCallInOrder(t *testing.T) {
 
 	// Act
 	for _, command := range []string{"first", "second", "first"} {
-		_, _ = kea.Call(t.Context(), command)
+		_, _ = kea.Call(t.Context(), command, nil)
 	}
 
 	// Assert
 	if got, want := kea.Commands(), []string{"first", "second", "first"}; !slices.Equal(got, want) {
 		t.Errorf("Commands = %q, want %q", got, want)
+	}
+}
+
+func TestKeaRecordsEachCallsArguments(t *testing.T) {
+	// Each call's arguments are recorded as sent, nil for a call without
+	// them.
+
+	// Arrange
+	kea := &Kea{Replies: map[string]json.RawMessage{"command": json.RawMessage(`{}`)}}
+	arguments := json.RawMessage(`{"limit": 2}`)
+
+	// Act
+	_, _ = kea.Call(t.Context(), "command", arguments)
+	_, _ = kea.Call(t.Context(), "command", nil)
+
+	// Assert
+	calls := kea.Calls()
+	if len(calls) != 2 || string(calls[0].Arguments) != string(arguments) || calls[1].Arguments != nil {
+		t.Errorf("calls = %+v, want the arguments on the first and none on the second", calls)
 	}
 }

@@ -25,7 +25,7 @@ func TestAHealthyKeaAnswersEachCommandWithItsCapture(t *testing.T) {
 			kea := HealthyKea(t)
 
 			// Act
-			answered, err := kea.Call(t.Context(), testCase.command)
+			answered, err := kea.Call(t.Context(), testCase.command, nil)
 
 			// Assert
 			if want := keatest.Arguments(t, testCase.capture); err != nil || !bytes.Equal(answered, want) {

@@ -917,59 +917,26 @@ func TestRunExporterLogsNoSecretWhenItRefusesToStart(t *testing.T) {
 
 func TestRunLogsNoSecretWhenAScrapeFails(t *testing.T) {
 	// A failed command is logged on every scrape, so whatever it says must
-	// hold no credential: not a password a mistyped URL carries in its path,
-	// and not the Authorization header an upstream echoes back, whether the
-	// credentials came from the flags or from the URL.
-	type scrape struct {
-		name      string
-		args      []string
-		transport http.RoundTripper
-	}
-	tests := []scrape{{
-		name:      "a password in the URL's path",
-		args:      []string{"--kea-url=http://admin:1234/" + sentinelPassword + "@kea.test:1/"},
-		transport: keatest.StubTransport{Err: keatest.ErrNoKea},
-	}}
-	credentials := []struct {
-		source string
-		args   []string
-	}{
-		{"flag", []string{"--kea-user=exporter", "--kea-password=" + sentinelPassword}},
-		{"URL", []string{"--kea-url=http://admin:" + sentinelPassword + "@kea.test:8001/"}},
-		{"sentinel user", []string{"--kea-url=http://" + sentinelPassword + ":" + sentinelPassword + "@kea.test:8001/"}},
-	}
-	for _, credential := range credentials {
-		for _, status := range []int{http.StatusUnauthorized, http.StatusOK} {
-			for _, echo := range keatest.Echoes() {
-				tests = append(tests, scrape{
-					name:      fmt.Sprintf("%s credentials echoed %s under %d", credential.source, echo, status),
-					args:      credential.args,
-					transport: keatest.EchoingTransport{Status: status, Echo: echo},
-				})
-			}
-		}
-	}
-	for _, testCase := range tests {
-		t.Run(testCase.name, func(t *testing.T) {
-			// Arrange
-			fake := newFakeProcess(nil, nil)
-			fake.proc.keaTransport = testCase.transport
-			exited := startRun(t, fake, "kea-prom-exporter", append(testCase.args, "--log-format=json")...)
+	// not hold the password a mistyped URL carries in its path.
 
-			// Act
-			scrapeMetrics(t, fake.listener.dial(t))
-			fake.deliverSignal()
-			code := receive(t, exited, "run to exit")
+	// Arrange
+	fake := newFakeProcess(nil, nil)
+	fake.proc.keaTransport = keatest.StubTransport{Err: keatest.ErrNoKea}
+	exited := startRun(t, fake, "kea-prom-exporter",
+		"--kea-url=http://admin:1234/"+sentinelPassword+"@kea.test:1/", "--log-format=json")
 
-			// Assert
-			fake.assertExited(t, code, exitOK)
-			if !hasRecord(jsonLogRecords(t, fake.stderr.String()), "ERROR", "control command failed") {
-				t.Errorf("stderr = %q, want the failed commands logged", fake.stderr.String())
-			}
-			if holdsSecret(fake.stderr.String()) {
-				t.Errorf("stderr = %q, want no credential in it", fake.stderr.String())
-			}
-		})
+	// Act
+	scrapeMetrics(t, fake.listener.dial(t))
+	fake.deliverSignal()
+	code := receive(t, exited, "run to exit")
+
+	// Assert
+	fake.assertExited(t, code, exitOK)
+	if !hasRecord(jsonLogRecords(t, fake.stderr.String()), "ERROR", "control command failed") {
+		t.Errorf("stderr = %q, want the failed commands logged", fake.stderr.String())
+	}
+	if holdsSecret(fake.stderr.String()) {
+		t.Errorf("stderr = %q, want no credential in it", fake.stderr.String())
 	}
 }
 

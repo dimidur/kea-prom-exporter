@@ -149,13 +149,13 @@
     "internal/kea/keatest/control_socket.go": {
       "statements": 95
     },
+    "internal/kea/keatest/credential.go": {
+      "statements": 95
+    },
     "internal/kea/keatest/derived.go": {
       "statements": 95
     },
     "internal/kea/keatest/drift.go": {
-      "statements": 95
-    },
-    "internal/kea/keatest/echo.go": {
       "statements": 95
     },
     "internal/kea/keatest/ha.go": {
