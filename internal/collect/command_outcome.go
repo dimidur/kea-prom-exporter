@@ -74,7 +74,9 @@ func newOutcomeRecorder(caller Caller, declared []string) *outcomeRecorder {
 // its failure. A command not declared is not sent.
 func (r *outcomeRecorder) Call(ctx context.Context, command string, arguments json.RawMessage) (json.RawMessage, error) {
 	if !slices.Contains(r.declared, command) {
-		return nil, r.stray(command)
+		err := undeclared(command)
+		r.recordStray(err)
+		return nil, err
 	}
 	reply, err := r.caller.Call(ctx, command, arguments)
 	if err != nil {
@@ -104,7 +106,7 @@ func (r *outcomeRecorder) Stale(command string, err error) {
 // stale is true.
 func (r *outcomeRecorder) record(command string, err error, stale bool) {
 	if !slices.Contains(r.declared, command) {
-		r.stray(command)
+		r.recordStray(undeclared(command))
 		return
 	}
 	outcome := r.outcomes[command]
@@ -115,14 +117,18 @@ func (r *outcomeRecorder) record(command string, err error, stale bool) {
 	r.outcomes[command] = outcome
 }
 
-// stray records that the undeclared command was sent or reported on, and
-// returns that failure.
-func (r *outcomeRecorder) stray(command string) error {
-	err := fmt.Errorf("%w: %s", errUndeclaredCommand, command)
+// undeclared returns the failure of sending or reporting on command, which
+// its scraper does not declare, naming the command.
+func undeclared(command string) error {
+	return fmt.Errorf("%w: %s", errUndeclaredCommand, command)
+}
+
+// recordStray records err as the failure of an undeclared command, unless one
+// is recorded already.
+func (r *outcomeRecorder) recordStray(err error) {
 	if r.strayed == nil {
 		r.strayed = err
 	}
-	return err
 }
 
 // outcome returns how command went in the round.

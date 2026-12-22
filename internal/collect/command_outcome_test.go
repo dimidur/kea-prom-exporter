@@ -155,6 +155,38 @@ func TestAnUndeclaredCommandFailsEveryDeclaredOne(t *testing.T) {
 	}
 }
 
+func TestCallingAnUndeclaredCommandReturnsItsOwnFailure(t *testing.T) {
+	// The scraper that calls a command it does not declare gets no reply and
+	// that command's own failure, even after another undeclared command, while
+	// the declared commands keep failing with the first.
+
+	// Arrange
+	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{
+		"other": json.RawMessage(`{}`), "another": json.RawMessage(`{}`),
+	}}
+	recorder := newOutcomeRecorder(kea, []string{"first"})
+
+	// Act
+	otherReply, otherErr := recorder.Call(t.Context(), "other", nil)
+	anotherReply, anotherErr := recorder.Call(t.Context(), "another", nil)
+
+	// Assert
+	for _, call := range []struct {
+		command string
+		reply   json.RawMessage
+		err     error
+	}{{"other", otherReply, otherErr}, {"another", anotherReply, anotherErr}} {
+		if call.reply != nil || !errors.Is(call.err, errUndeclaredCommand) ||
+			call.err.Error() != errUndeclaredCommand.Error()+": "+call.command {
+			t.Errorf("Call(%s) = %s, %v; want no reply and a failure naming %s as undeclared",
+				call.command, call.reply, call.err, call.command)
+		}
+	}
+	if outcome := recorder.outcome("first"); outcome.err != otherErr {
+		t.Errorf("first = %+v, want failed with other's failure", outcome)
+	}
+}
+
 func TestAnOutcomeSaysWhetherItsMetricsAreMissingAndWhetherItWasCancelled(t *testing.T) {
 	// A command's metrics are missing only when it failed and nothing stood
 	// in for them, and only a failure whose context was cancelled is a

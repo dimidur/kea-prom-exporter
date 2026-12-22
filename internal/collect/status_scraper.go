@@ -67,6 +67,6 @@ func (s statusScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, ou
 	emitTimes(out, arguments, now, unhandled)
 	emitThreading(out, arguments, unhandled)
 	if haErr != nil {
-		_ = failUnreadable(recorder, cmdStatusGet, haErr)
+		recorder.Fail(cmdStatusGet, unreadable(cmdStatusGet, haErr))
 	}
 }
