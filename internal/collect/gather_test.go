@@ -22,7 +22,7 @@ import (
 // runnerOf returns the round runner that sends caller the command "first",
 // making no metric of the reply, and logs to log.
 func runnerOf(caller Caller, log *slog.Logger) *RoundRunner {
-	return newRoundRunner(caller, []scraper{sendOnlyScraper{name: "first"}}, log, clocktest.Stopped)
+	return newRoundRunner(caller, []scraper{sendOnly("first")}, log, clocktest.Stopped)
 }
 
 // answeringKea is a Kea that answers the command "first".

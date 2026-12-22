@@ -1,10 +1,12 @@
 // Package collect collects one round of metrics from Kea: it runs scrapers,
-// each sending one control command, turning its reply into metrics and
-// noting what in it the exporter cannot read, and reports on how the round
-// went. It holds the scrapers too, one per Kea control command.
+// each sending the Kea control commands it declares, turning their replies
+// into metrics and noting what in them the exporter cannot read, and
+// reports on how the round and each command went. It holds the scrapers
+// too.
 package collect
 
-// The scraper: one Kea control command and the metrics its reply yields.
+// The scraper: the Kea control commands it sends and the metrics their
+// replies yield.
 //
 // One reason to change: what a scraper provides.
 
@@ -15,18 +17,21 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// scraper sends one Kea control command and turns its reply into metrics:
-// the command it sends, the metric families it exports, and the metrics a
-// reply yields. A scraper emits const metrics from each reply rather than
-// keeping registered gauges, so a label value Kea adds between releases
+// scraper sends Kea control commands and turns their replies into metrics:
+// the commands it may send, the metric families it exports, and the metrics
+// the replies yield. A scraper emits const metrics from each reply rather
+// than keeping registered gauges, so a label value Kea adds between releases
 // needs no state to drift out of.
 type scraper interface {
-	// CommandName is the control command the scraper sends.
-	CommandName() string
+	// Commands are the control commands the scraper may send, the same on
+	// every call.
+	Commands() []string
 	// Describe sends every metric family the scraper exports.
 	Describe(out chan<- *prometheus.Desc)
-	// Scrape sends request and the metrics its reply yields, logging to
-	// log. It returns the error if the command failed or its reply could
-	// not be read.
-	Scrape(ctx context.Context, request command, out chan<- prometheus.Metric, log *slog.Logger) error
+	// Scrape sends its commands through recorder and the metrics their
+	// replies yield, logging to log. It reports to recorder each command
+	// whose reply it could not read, with Fail, and each whose metrics read
+	// last it sent in place of new ones, with Stale; recorder records the
+	// rest.
+	Scrape(ctx context.Context, recorder *outcomeRecorder, out chan<- prometheus.Metric, log *slog.Logger)
 }

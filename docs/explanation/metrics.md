@@ -331,9 +331,8 @@ HA state the exporter does not know adds one series, and is counted
 
 ## Where the numbers come from
 
-On each `/metrics` request the exporter POSTs the control command of each of
-its scrapers to the `kea-dhcp4` HTTP control socket and translates the
-replies.
+On each `/metrics` request the exporter POSTs the control commands of its
+scrapers to the `kea-dhcp4` HTTP control socket and translates the replies.
 
 **Every scrape runs a round of its own.** Overlapping scrapes, from two
 Prometheus servers or a person with `curl`, each send Kea their own round, as

@@ -30,8 +30,8 @@ func newStatisticsScraper(counter unhandledCounter) statisticsScraper {
 	return statisticsScraper{counter: counter}
 }
 
-// CommandName is the control command this scraper sends.
-func (statisticsScraper) CommandName() string { return cmdStatisticGetAll }
+// Commands is statistic-get-all, the control command this scraper sends.
+func (statisticsScraper) Commands() []string { return []string{cmdStatisticGetAll} }
 
 // Describe sends the metric of every statistic the scraper exports, and the
 // count of those it cannot read.
@@ -42,16 +42,16 @@ func (s statisticsScraper) Describe(out chan<- *prometheus.Desc) {
 	s.counter.Describe(out)
 }
 
-// Scrape sends statistic-get-all and a metric for each statistic it
-// reports, then the count of statistics it could not read, whether the
-// command succeeded or not. It logs to log, and returns the error if the
-// command failed or its reply did not decode.
-func (s statisticsScraper) Scrape(ctx context.Context, statisticGetAll command, out chan<- prometheus.Metric, log *slog.Logger) error {
+// Scrape sends statistic-get-all through recorder and a metric for each
+// statistic it reports, then the count of statistics it could not read,
+// whether the command succeeded or not. It logs to log. A reply that does
+// not decode fails the command.
+func (s statisticsScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, out chan<- prometheus.Metric, log *slog.Logger) {
 	defer s.counter.Emit(out)
 	// Kea returns: {"<stat-name>": [[value, "timestamp"], ...]}.
-	stats, err := decode[map[string]json.RawMessage](ctx, statisticGetAll)
+	stats, err := decode[map[string]json.RawMessage](ctx, recorder, cmdStatisticGetAll)
 	if err != nil {
-		return err
+		return
 	}
 	reply := statisticsReply{
 		out:        out,
@@ -62,7 +62,6 @@ func (s statisticsScraper) Scrape(ctx context.Context, statisticGetAll command, 
 	for key, samples := range stats {
 		reply.emitStat(key, samples)
 	}
-	return nil
 }
 
 // statisticsReply is one reply of statistic-get-all being read: where its

@@ -34,7 +34,7 @@ func TestTheClockIsReadOnceAfterTheReplyArrives(t *testing.T) {
 	// A Kea that takes its time: the clock moves on by delay before it
 	// answers.
 	slowKea := &collecttest.Kea{
-		Replies: map[string]json.RawMessage{scraper.CommandName(): statusCapture(t)},
+		Replies: map[string]json.RawMessage{cmdStatusGet: statusCapture(t)},
 		OnCall:  func(string) { clock.Advance(delay) },
 	}
 	collector := newScraperCollector(scraper, slowKea)
@@ -98,8 +98,8 @@ func TestStatusGetDecodeErrorFailsTheScrape(t *testing.T) {
 			promtest.CollectAll(collector)
 
 			// Assert
-			if collector.err == nil || !strings.Contains(collector.err.Error(), "decode status-get arguments") {
-				t.Errorf("Scrape error = %v, want the decode failure attributed to status-get", collector.err)
+			if outcome := collector.outcome(cmdStatusGet); !isDecodeFailureOf(outcome, cmdStatusGet) {
+				t.Errorf("status-get went %+v, want failed by a decode error that names it", outcome)
 			}
 			if unhandled.Emits != 1 {
 				t.Errorf("the unhandled count was sent %d times by a failed scrape, want once", unhandled.Emits)
@@ -130,8 +130,8 @@ func TestAnHAListThatDoesNotDecodeKeepsTheDaemonHealth(t *testing.T) {
 	families := promtest.Gather(t, collector)
 
 	// Assert
-	if collector.err == nil || !strings.Contains(collector.err.Error(), "decode status-get arguments") {
-		t.Errorf("Scrape error = %v, want the decode failure attributed to status-get", collector.err)
+	if outcome := collector.outcome(cmdStatusGet); !isDecodeFailureOf(outcome, cmdStatusGet) {
+		t.Errorf("status-get went %+v, want failed by a decode error that names it", outcome)
 	}
 	for _, family := range others {
 		if got := promtest.FamilySize(families, family); got == 0 {
@@ -203,8 +203,8 @@ func TestAMalformedPartnerCountIsNotedWithTheFields(t *testing.T) {
 	promtest.CollectAll(collector)
 
 	// Assert
-	if collector.err != nil {
-		t.Errorf("scrape error = %v for a malformed partner count, want none", collector.err)
+	if outcome := collector.outcome(cmdStatusGet); outcome.kind != succeeded {
+		t.Errorf("status-get went %+v for a malformed partner count, want succeeded", outcome)
 	}
 	if want := []string{"high-availability.ha-servers.remote.unacked-clients"}; !slices.Equal(unhandled.Keys, want) {
 		t.Errorf("noted %q, want %q", unhandled.Keys, want)
@@ -223,8 +223,8 @@ func TestAMalformedHealthFieldCostsOnlyItsMetrics(t *testing.T) {
 	families := promtest.Gather(t, collector)
 
 	// Assert
-	if collector.err != nil {
-		t.Errorf("Scrape error = %v, want none", collector.err)
+	if outcome := collector.outcome(cmdStatusGet); outcome.kind != succeeded {
+		t.Errorf("status-get went %+v, want succeeded", outcome)
 	}
 	if got := promtest.FamilySize(families, "kea_dhcp4_service_enabled"); got != 0 {
 		t.Errorf("%d service_enabled series, want none", got)
