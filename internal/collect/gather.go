@@ -1,6 +1,7 @@
 package collect
 
-// Gathering one round under a caller's context: how long the round may run.
+// Gathering one round under a caller's context: how long the round may run,
+// and whether one more call still fits in it.
 //
 // One reason to change: how a round fits within its caller's deadline.
 
@@ -38,4 +39,15 @@ func roundDeadline(ctx context.Context) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return deadline.Add(-min(answerMargin, time.Until(deadline)/2)), true
+}
+
+// nextCallFits reports whether a call can start and end before ctx's
+// deadline, judged by twice how long the last call of the same kind took,
+// lastCallTook, zero before a first call, which then starts while the
+// deadline has not passed. The time left is read on the deadline's own
+// clock, the wall clock, as roundDeadline reads it; with no deadline every
+// call fits.
+func nextCallFits(ctx context.Context, lastCallTook time.Duration) bool {
+	deadline, ok := ctx.Deadline()
+	return !ok || time.Until(deadline) >= 2*lastCallTook
 }

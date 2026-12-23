@@ -72,11 +72,11 @@ func (s leaseScraper) scrapeSelecting(ctx context.Context, recorder *outcomeReco
 	s.table.emit(out, selection)
 }
 
-// read reads the pages Scrape describes into the cache, the reader being
-// held.
+// read reads the pages Scrape describes into the cache, the reader's slot
+// being held.
 func (s leaseScraper) read(ctx context.Context, recorder *outcomeRecorder) {
 	var lastPageTook time.Duration
-	for pageFits(ctx, lastPageTook) {
+	for nextCallFits(ctx, lastPageTook) {
 		request, ok := s.reader.next(s.now())
 		if !ok {
 			return
@@ -106,14 +106,4 @@ func (s leaseScraper) fail(recorder *outcomeRecorder, err error) {
 	if _, cached := s.table.load(); cached {
 		recorder.Stale(cmdLease4GetPage, err)
 	}
-}
-
-// pageFits reports whether a page can start and end before ctx's deadline,
-// judged by twice how long the last page took, lastPageTook, zero before a
-// first page, which then starts while the deadline has not passed. The time
-// left is read on the deadline's own clock, the wall clock, as
-// roundDeadline reads it; with no deadline every page fits.
-func pageFits(ctx context.Context, lastPageTook time.Duration) bool {
-	deadline, ok := ctx.Deadline()
-	return !ok || time.Until(deadline) >= 2*lastPageTook
 }

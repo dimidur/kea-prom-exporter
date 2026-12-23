@@ -122,6 +122,9 @@
     "internal/collect/scrapers.go": {
       "statements": 95
     },
+    "internal/collect/slot.go": {
+      "statements": 95
+    },
     "internal/collect/stateset.go": {
       "statements": 95
     },

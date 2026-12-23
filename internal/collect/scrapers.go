@@ -17,16 +17,17 @@ import (
 // with errNoSuchLeaseExport on a lease export no export has, so the
 // exporter stops at start.
 func newScrapers(options Options, now func() time.Time) []scraper {
-	statistics := newStatisticsScraper(unhandledStatistics.newCounter())
+	scrapers := []scraper{newStatisticsScraper(unhandledStatistics.newCounter())}
 	status := newStatusScraper(unhandledStatusFields.newCounter(), now)
 	switch options.Leases.Export {
 	case leaseExportOff:
-		return []scraper{statistics, status}
+		scrapers = append(scrapers, status)
 	case leaseExportAll:
-		return []scraper{statistics, status, newLeaseScraper(options.Leases, now)}
+		scrapers = append(scrapers, status, newLeaseScraper(options.Leases, now))
 	case leaseExportActive:
-		return []scraper{statistics, newServedLeaseScraper(status, newLeaseScraper(options.Leases, now))}
+		scrapers = append(scrapers, newServedLeaseScraper(status, newLeaseScraper(options.Leases, now)))
 	default:
 		panic(fmt.Errorf("collect: %w: %d", errNoSuchLeaseExport, int(options.Leases.Export)))
 	}
+	return scrapers
 }
