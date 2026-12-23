@@ -26,6 +26,9 @@ const (
 // reach.
 const haStateUnavailable = "unavailable"
 
+// haModeLoadBalancing is the HA mode in which two peers share the leases.
+const haModeLoadBalancing = "load-balancing"
+
 // knownHAStates are the HA states Kea knows, in the order Kea lists them
 // (ha_service_states.cc).
 var knownHAStates = []string{
@@ -36,21 +39,27 @@ var knownHAStates = []string{
 }
 
 // localServer is the local half of a relationship. Kea sets server-name even
-// in the modes where it omits the remote half. The scopes stay raw, to be
-// read on their own, so a list of the wrong type costs only its own series.
+// in the modes where it omits the remote half. The scopes are decoded on
+// their own, into served, so a list of the wrong type costs only its own
+// series.
 type localServer struct {
 	Role       string          `json:"role"`
 	State      string          `json:"state"`
 	ServerName string          `json:"server-name"`
 	Scopes     json.RawMessage `json:"scopes"`
+	// served are the scopes Kea reports this server serving, read from
+	// Scopes, and servedRead whether Kea reported a list that decoded.
+	served     []string
+	servedRead bool
 }
 
 // partnerServer is the remote half. A pointer, not a value: Kea omits it
 // entirely in passive-backup mode and on a backup server, and a zero-valued
 // struct is indistinguishable from a partner reporting empty strings and a
-// false in-touch. The last scopes stay raw, and so do the failure-detection
-// counts and the clock skew, in RawFields: each is read on its own, so a
-// value of the wrong type costs only its own series
+// false in-touch. The last scopes are decoded on their own, into
+// lastServed, and the failure-detection counts and the clock skew stay raw,
+// in RawFields: each is read on its own, so a value of the wrong type costs
+// only its own series
 // (docs/explanation/metrics.md, "Status fields the exporter cannot read"),
 // and Kea writes the skew as null until it has measured it and again once
 // the partner is unavailable.
@@ -65,20 +74,44 @@ type partnerServer struct {
 	// RawFields holds, raw and by name, every member no field above takes:
 	// encoding/json/v2's embed option fills it.
 	RawFields map[string]json.RawMessage `json:",embed"`
+	// lastServed are the scopes Kea last recorded the partner serving, read
+	// from LastScopes, and lastServedRead whether Kea reported a list that
+	// decoded.
+	lastServed     []string
+	lastServedRead bool
 }
 
 // decodeRelationships decodes raw, status-get's HA list. A missing list is
 // no relationship. It decodes as json.Unmarshal does, with v1's options, but
 // by importing encoding/json/v2 directly: json.Unmarshal would honour
 // partnerServer's embed option too, but would silently ignore it in a build
-// with GOEXPERIMENT=nojsonv2, which this import makes fail instead.
-func decodeRelationships(raw json.RawMessage) ([]relationship, error) {
+// with GOEXPERIMENT=nojsonv2, which this import makes fail instead. Each
+// half's scope list is then read on its own, once, a list of the wrong type
+// noted to unhandled under its path.
+func decodeRelationships(raw json.RawMessage, unhandled noter) ([]relationship, error) {
 	if len(raw) == 0 {
 		return nil, nil
 	}
 	var relationships []relationship
-	err := jsonv2.Unmarshal(raw, &relationships, json.DefaultOptionsV1())
-	return relationships, err
+	if err := jsonv2.Unmarshal(raw, &relationships, json.DefaultOptionsV1()); err != nil {
+		return relationships, err
+	}
+	for i := range relationships {
+		relationships[i].readScopes(unhandled)
+	}
+	return relationships, nil
+}
+
+// readScopes reads the scope list of each of r's halves, noting a list of
+// the wrong type to unhandled under its path.
+func (r *relationship) readScopes(unhandled noter) {
+	local := &r.HAServers.Local
+	local.served, local.servedRead = readField[[]string](local.Scopes, localScopesKey,
+		pathNoter{field: localHalfPath, unhandled: unhandled})
+	if partner := r.HAServers.Remote; partner != nil {
+		partner.lastServed, partner.lastServedRead = readField[[]string](partner.LastScopes, partnerScopesKey,
+			pathNoter{field: partnerHalfPath, unhandled: unhandled})
+	}
 }
 
 // relationship is one entry of status-get's high-availability list: one
@@ -99,15 +132,14 @@ func (r relationship) partnerRole() string {
 	return r.HAServers.Remote.Role
 }
 
-// lastScopes reads the scopes Kea last recorded partner serving, noting a
-// list of the wrong type to unhandled; read is false when there is none to
-// read. A nil partner, the remote half Kea omits, has none.
-func (partner *partnerServer) lastScopes(unhandled noter) (scopes []string, read bool) {
+// lastScopes returns the scopes Kea last recorded partner serving; read is
+// false when Kea reported no list that decoded. A nil partner, the remote
+// half Kea omits, has none.
+func (partner *partnerServer) lastScopes() (scopes []string, read bool) {
 	if partner == nil {
 		return nil, false
 	}
-	return readField[[]string](partner.LastScopes, partnerScopesKey,
-		pathNoter{field: partnerHalfPath, unhandled: unhandled})
+	return partner.lastServed, partner.lastServedRead
 }
 
 // recordIsCurrent reports whether what Kea recorded of partner still holds:

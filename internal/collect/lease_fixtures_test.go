@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
@@ -29,6 +30,13 @@ const (
 
 // firstPageRequest is the request the captured first page answers.
 var firstPageRequest = leasePageRequest{limit: capturedLeasePageLimit}
+
+// activeOptions are leaseOptions(interval) with the active export.
+func activeOptions(interval time.Duration) Options {
+	options := leaseOptions(interval)
+	options.Leases.Export = leaseExportActive
+	return options
+}
 
 // pageLeases returns the leases of a page's arguments, for an edit.
 func pageLeases(arguments map[string]any) []any { return arguments["leases"].([]any) }
@@ -89,8 +97,8 @@ func (c tableCollector) Describe(out chan<- *prometheus.Desc) {
 	out <- leaseTableReadTime
 }
 
-// Collect emits the table.
-func (c tableCollector) Collect(out chan<- prometheus.Metric) { c.table.emit(out) }
+// Collect emits every lease of the table.
+func (c tableCollector) Collect(out chan<- prometheus.Metric) { c.table.emit(out, everyLease()) }
 
 // twoLeasePage returns the captured first page with its second lease, which
 // Kea declined, in the default state too, so the page caches two leases.

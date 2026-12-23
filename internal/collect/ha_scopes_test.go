@@ -5,36 +5,8 @@ import (
 	"testing"
 )
 
-// Tests for ha_scopes.go: which scopes a relationship's scope series cover.
-
-func TestOnlyAPrimaryOrSecondaryOwnsAScope(t *testing.T) {
-	// Kea gives a primary and a secondary a scope of their own name, and a
-	// standby or a backup none.
-	tests := []struct {
-		name, role string
-		want       bool
-	}{
-		{"primary", "primary", true},
-		{"secondary", "secondary", true},
-		{"standby", "standby", false},
-		{"backup", "backup", false},
-		{"no role", "", false},
-	}
-	for _, testCase := range tests {
-		t.Run(testCase.name, func(t *testing.T) {
-			// Arrange
-			role := testCase.role
-
-			// Act
-			got := ownsScope(role)
-
-			// Assert
-			if got != testCase.want {
-				t.Errorf("ownsScope(%q) = %v, want %v", role, got, testCase.want)
-			}
-		})
-	}
-}
+// Tests for ha_scopes.go: which scopes a relationship's servers own, the
+// primary's first, and which a peer could serve.
 
 // pair returns a relationship between a local server and, when partnerName
 // is not empty, a partner, each with the name and role given.
@@ -45,6 +17,39 @@ func pair(localName, localRole, partnerName, partnerRole string) relationship {
 		reported.HAServers.Remote = &partnerServer{ServerName: partnerName, Role: partnerRole}
 	}
 	return reported
+}
+
+func TestScopeOwnerNamesAreThePrimaryThenTheSecondary(t *testing.T) {
+	// Kea gives a primary and a secondary a scope of their own name, and a
+	// standby or a backup none; its peers are ordered the primary first,
+	// whichever half each is.
+	tests := []struct {
+		name     string
+		reported relationship
+		want     [len(scopeOwningRoles)]string
+	}{
+		{"a local primary and a partner secondary", pair("a", "primary", "b", "secondary"), [...]string{"a", "b"}},
+		{"a local secondary and a partner primary", pair("b", "secondary", "a", "primary"), [...]string{"a", "b"}},
+		{"a primary and a standby", pair("a", "primary", "b", "standby"), [...]string{"a", ""}},
+		{"a standby and a primary", pair("b", "standby", "a", "primary"), [...]string{"a", ""}},
+		{"a backup with no partner", pair("x", "backup", "", ""), [...]string{"", ""}},
+		{"a primary with no partner", pair("a", "primary", "", ""), [...]string{"a", ""}},
+		{"no role", pair("x", "", "y", ""), [...]string{"", ""}},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			reported := testCase.reported
+
+			// Act
+			got := reported.scopeOwnerNames()
+
+			// Assert
+			if got != testCase.want {
+				t.Errorf("scopeOwnerNames() = %q, want %q", got, testCase.want)
+			}
+		})
+	}
 }
 
 func TestScopeCandidatesAreTheOwnersAndEveryReportedName(t *testing.T) {

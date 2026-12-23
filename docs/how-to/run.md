@@ -60,7 +60,13 @@ Kea's lease table a page at a time. It is off by default.
    ]
    ```
 
-2. Start the exporter with `--lease-export=all` (`LEASE_EXPORT=all`).
+2. Start the exporter with `--lease-export=active` (`LEASE_EXPORT=active`)
+   or `--lease-export=all`. On a Kea without HA the two export the same
+   leases, except that `active` exports none in a scrape whose `status-get`
+   fails or whose HA list cannot be read. For an HA pair, `active` has each
+   peer's exporter export only the leases that peer serves; `all` has both
+   export every lease, and queries then drop the `instance`
+   ([which to choose](../explanation/metrics.md#which-peer-exports-leases)).
    `--lease-refresh-interval` (default `5m`) is how long one read of the
    whole table is spread over, and `--lease-page-size` (default `1000`) how
    many leases each request asks for.

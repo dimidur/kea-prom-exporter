@@ -42,12 +42,16 @@ type LeaseExport int
 // The lease exports.
 const (
 	leaseExportOff LeaseExport = iota
+	// leaseExportActive exports each lease in use that this server serves,
+	// as Kea's HA hook decides it; every one without the hook, and none in
+	// a scrape whose status-get fails or whose HA list cannot be read.
+	leaseExportActive
 	// leaseExportAll exports every lease in use.
 	leaseExportAll
 )
 
 // leaseExportNames are the names of the lease exports, by value.
-var leaseExportNames = [...]string{leaseExportOff: "off", leaseExportAll: "all"}
+var leaseExportNames = [...]string{leaseExportOff: "off", leaseExportActive: "active", leaseExportAll: "all"}
 
 // LeaseExportNames returns the names of the lease exports, the one of the
 // zero value first.
@@ -56,8 +60,8 @@ func LeaseExportNames() []string { return slices.Clone(leaseExportNames[:]) }
 // Why a lease export cannot be set or printed.
 var (
 	// errUnknownLeaseExport refuses a name no export has, without quoting
-	// it.
-	errUnknownLeaseExport = errors.New("not a lease export: " + strings.Join(leaseExportNames[:], " or "))
+	// the name.
+	errUnknownLeaseExport = errors.New("not a lease export; the exports are " + strings.Join(leaseExportNames[:], ", "))
 	// errNoSuchLeaseExport refuses to print a value no export has.
 	errNoSuchLeaseExport = errors.New("no lease export has this value")
 )

@@ -101,7 +101,9 @@ func TestAPageThatCannotBeReadIsRefused(t *testing.T) {
 	// A page is merged as the range from its start to its last address, so
 	// a lease with no IPv4 address, or addresses that do not ascend from the
 	// page's start, would put the cache out of order; such a page is refused
-	// rather than merged.
+	// rather than merged. So is a lease whose MAC or client identifier is not
+	// written as Kea writes them, since its load-balancing peer is hashed
+	// from their octets.
 	tests := []struct {
 		name      string
 		after     string
@@ -119,6 +121,16 @@ func TestAPageThatCannotBeReadIsRefused(t *testing.T) {
 				pageLeases(arguments)[1].(map[string]any)["ip-address"] = "2001:db8::1"
 			})
 		}, errLeaseWithoutAddress},
+		{"a MAC not in colon-separated hex", "", func(t *testing.T) json.RawMessage {
+			return keatest.DerivedArguments(t, capturedLeasePage, func(arguments map[string]any) {
+				pageLeases(arguments)[1].(map[string]any)["hw-address"] = "02-00-00-00-00-11"
+			})
+		}, errNotColonHex},
+		{"a client identifier not in colon-separated hex", "", func(t *testing.T) json.RawMessage {
+			return keatest.DerivedArguments(t, capturedLeasePage, func(arguments map[string]any) {
+				pageLeases(arguments)[0].(map[string]any)["client-id"] = "client-a"
+			})
+		}, errNotColonHex},
 		{"addresses out of order", "", func(t *testing.T) json.RawMessage {
 			return keatest.DerivedArguments(t, capturedLeasePage, func(arguments map[string]any) {
 				leases := pageLeases(arguments)

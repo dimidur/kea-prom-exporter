@@ -56,6 +56,9 @@
     "internal/collect/collecttest/unmapped_statistics.go": {
       "statements": 95
     },
+    "internal/collect/colon_hex.go": {
+      "statements": 95
+    },
     "internal/collect/command_health.go": {
       "statements": 95
     },
@@ -98,7 +101,16 @@
     "internal/collect/lease_scraper.go": {
       "statements": 95
     },
+    "internal/collect/lease_selection.go": {
+      "statements": 95
+    },
+    "internal/collect/lease_served_scraper.go": {
+      "statements": 95
+    },
     "internal/collect/lease_table.go": {
+      "statements": 95
+    },
+    "internal/collect/load_balance.go": {
       "statements": 95
     },
     "internal/collect/options.go": {

@@ -56,8 +56,8 @@ func TestTheLeaseExportNamesAreACopy(t *testing.T) {
 	names[0] = "changed"
 
 	// Assert
-	if again := LeaseExportNames(); !slices.Equal(again, []string{"off", "all"}) {
-		t.Errorf("names after a caller changed its copy = %v, want off and all", again)
+	if again := LeaseExportNames(); !slices.Equal(again, []string{"off", "active", "all"}) {
+		t.Errorf("names after a caller changed its copy = %v, want off, active and all", again)
 	}
 }
 

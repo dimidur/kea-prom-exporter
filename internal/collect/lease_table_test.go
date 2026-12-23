@@ -128,6 +128,50 @@ func TestATableEmitsEachCachedLeasesSeriesOnce(t *testing.T) {
 	}
 }
 
+func TestATableEmitsTheLeasesTheSelectionSelectsAndTheReadTimeAlways(t *testing.T) {
+	// The active export emits only the leases this server serves, but the
+	// table was read whatever it serves, so the read time is emitted even
+	// when no lease is.
+	tests := []struct {
+		name      string
+		selection leaseSelection
+		wantLease []bool
+	}{
+		{"the primary's leases", leaseSelection{byPeer: [len(scopeOwningRoles)]bool{primaryOwner: true}}, []bool{true, false}},
+		{"no lease", leaseSelection{}, []bool{false, false}},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange: the page's two leases placed one with each peer, and
+			// the page the last of a read.
+			var table leaseTable
+			page := twoLeasePage(t)
+			page.leases[0].peer, page.leases[1].peer = primaryOwner, secondaryOwner
+			page.last = true
+			table.merge(page, tableTime)
+			out := make(chan prometheus.Metric, 10)
+
+			// Act
+			table.emit(out, testCase.selection)
+			close(out)
+
+			// Assert
+			var emitted []prometheus.Metric
+			for metric := range out {
+				emitted = append(emitted, metric)
+			}
+			for i, want := range testCase.wantLease {
+				if got := slices.Contains(emitted, page.leases[i].metric); got != want {
+					t.Errorf("lease %d emitted %v, want %v", i, got, want)
+				}
+			}
+			if len(emitted) == 0 || emitted[len(emitted)-1].Desc() != leaseTableReadTime {
+				t.Errorf("emitted %d series, the last not the read time; want the read time last", len(emitted))
+			}
+		})
+	}
+}
+
 func TestTheReadTimeIsWhenTheLastReadEnded(t *testing.T) {
 	// When the last read of Kea's whole table ended is sent once one has,
 	// and a page of the next read leaves it as it was until that read ends.

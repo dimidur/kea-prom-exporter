@@ -185,7 +185,7 @@ Do not count `changes()` of them
 
 ## Finding leases
 
-With `--lease-export=all` ([how](run.md#export-leases)) each lease in use is
+With the lease export on ([how](run.md#export-leases)) each lease in use is
 one `kea_dhcp4_lease_expiry_time_seconds` series, its value when it expires:
 
 ```promql
@@ -200,9 +200,13 @@ kea_dhcp4_lease_expiry_time_seconds{mac="02:00:00:00:00:10"}
 count by (subnet) (kea_dhcp4_lease_expiry_time_seconds)
 ```
 
-Both peers of an HA pair hold every lease, so with `all` on both each lease is
-exported twice, once by each peer's exporter. Drop the `instance` before
-counting:
+With `--lease-export=active` on both peers of an HA pair, each lease is
+exported by the peer that serves it, and the queries above usually count it
+once, but at times twice or not at all: for example around a handover, in
+a scrape whose `status-get` fails, while both peers serve the same scope, or
+in hub-and-spoke ([when](../explanation/metrics.md#which-peer-exports-leases)).
+Both peers hold every lease, so with `all` on both each lease is exported
+twice, once by each peer's exporter. Drop the `instance` before counting:
 
 ```promql
 count by (subnet) (
@@ -217,6 +221,6 @@ dropped shows up to about that late. Alert when the reading stops:
 # No whole read of the lease table for twice a 5m refresh interval.
 time() - kea_exporter_lease_table_read_time_seconds > 600
 
-# No whole read at all yet, on an exporter run with --lease-export=all.
+# No whole read at all yet, on an exporter run with the lease export on.
 absent(kea_exporter_lease_table_read_time_seconds)
 ```

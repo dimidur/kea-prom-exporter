@@ -263,9 +263,10 @@ have a name ending in `test`: CI refuses a binary that imports one.
   row in [docs/reference/metrics.md](docs/reference/metrics.md).
 - **`Collect` can run concurrently.** The Prometheus collector contract allows
   it, and overlapping scrapes here each run a round of their own at once.
-  Per-collector state must be safe under that: the scrape error counter is
-  `atomic.Uint64` for exactly this reason, and there is a test that fails under
-  `-race` if it regresses.
+  Per-collector state must be safe under that, and a test that runs scrapes
+  at once must pass under `-race`. What one command's reply decides about
+  another command's metrics is passed within the scrape, never kept between
+  scrapes: overlapping scrapes would decide by each other's replies.
 - **`Collect` must not start goroutines.** A panic inside `Collect` fails that
   scrape; a panic on a goroutine it starts is not recovered and kills the
   exporter.
