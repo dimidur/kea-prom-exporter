@@ -36,7 +36,7 @@ func emitRelationship(out chan<- prometheus.Metric, reported relationship, id id
 	out <- prometheus.MustNewConstMetric(relationshipInfo, prometheus.GaugeValue, 1,
 		id.relationship, id.peer, reported.HAMode, reported.HAServers.Local.Role, reported.partnerRole())
 
-	emitScopes(out, reported, id, unhandled)
+	emitScopes(out, reported, id)
 
 	// No remote half means no partner exists to describe. Zeroes would read
 	// as "the partner is unreachable" rather than "there is no partner".
@@ -78,14 +78,13 @@ func emitPartner(out chan<- prometheus.Metric, partner *partnerServer, id identi
 // candidate scopes that server serves, labelled with id; both halves cover
 // the same candidates. The partner's half is sent only while what Kea
 // recorded of it is current (docs/explanation/metrics.md, "Scopes served").
-// A list of the wrong type sends nothing for its half and is noted to
-// unhandled under its path.
-func emitScopes(out chan<- prometheus.Metric, reported relationship, id identity, unhandled noter) {
+// A list of the wrong type, which decodeRelationships noted, sends nothing
+// for its half.
+func emitScopes(out chan<- prometheus.Metric, reported relationship, id identity) {
 	local := reported.HAServers.Local
-	localScopes, localRead := readField[[]string](local.Scopes, localScopesKey,
-		pathNoter{field: localHalfPath, unhandled: unhandled})
+	localScopes, localRead := local.served, local.servedRead
 	partner := reported.HAServers.Remote
-	partnerScopes, partnerRead := partner.lastScopes(unhandled)
+	partnerScopes, partnerRead := partner.lastScopes()
 
 	candidates := reported.scopeCandidates(localScopes, partnerScopes)
 
@@ -107,8 +106,7 @@ func emitServed(out chan<- prometheus.Metric, server string, candidates, served 
 }
 
 // partnerMeasurements are the fields of the partner's half that hold its
-// clock skew and its failure-detection counts, each exported as Kea reports
-// it.
+// clock skew and its failure-detection counts, each exported as reported.
 var partnerMeasurements = []numberField{
 	{"clock-skew", partnerClockSkew, asReported},
 	{"unacked-clients", partnerUnackedClients, asReported},

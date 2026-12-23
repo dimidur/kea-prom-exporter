@@ -83,7 +83,7 @@ func defineFlags(name string, output io.Writer) (*flag.FlagSet, *options) {
 	flags.StringVar(&opts.logLevel, "log-level", "info", "Log level: debug, info, warn or error.")
 	flags.StringVar(&opts.logFormat, "log-format", "text", "Log format: text or json.")
 	flags.TextVar(&opts.leaseExport, "lease-export", opts.leaseExport,
-		"Which of Kea's leases are exported, one series each: "+strings.Join(collect.LeaseExportNames(), " or ")+
+		"Which of Kea's leases are exported, one series each, one of: "+strings.Join(collect.LeaseExportNames(), ", ")+
 			". Exporting any needs Kea's "+collect.LeaseCommandsHook+" hook.")
 	opts.leaseRefreshInterval = defaultLeaseRefreshInterval
 	flags.Var((*duration)(&opts.leaseRefreshInterval), "lease-refresh-interval",

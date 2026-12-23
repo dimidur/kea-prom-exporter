@@ -58,11 +58,18 @@ func (leaseScraper) Describe(out chan<- *prometheus.Desc) {
 // they stand in for it, and the failure is stale. A page Kea does not
 // support fails with errNoLeaseCommandsHook added.
 func (s leaseScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, out chan<- prometheus.Metric, _ *slog.Logger) {
+	s.scrapeSelecting(ctx, recorder, out, everyLease())
+}
+
+// scrapeSelecting reads the pages that are due as Scrape does, then sends
+// the cached leases selection selects and when the last read of the table
+// ended. It reads the same pages whichever leases selection selects.
+func (s leaseScraper) scrapeSelecting(ctx context.Context, recorder *outcomeRecorder, out chan<- prometheus.Metric, selection leaseSelection) {
 	if s.reader.tryHold() {
 		s.read(ctx, recorder)
 		s.reader.release()
 	}
-	s.table.emit(out)
+	s.table.emit(out, selection)
 }
 
 // read reads the pages Scrape describes into the cache, the reader being

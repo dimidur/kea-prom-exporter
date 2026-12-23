@@ -145,7 +145,7 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 	transport := newRecordingTransport(t.ArtifactDir(), http.DefaultTransport)
 	logger, records := logtest.CapturingLogger(slog.LevelDebug)
 	clock := clocktest.At(time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC))
-	_, opts := parsedOptions(t, "--lease-export=all",
+	_, opts := parsedOptions(t, "--lease-export=active",
 		"--lease-refresh-interval="+leaseRefreshInterval.String(),
 		fmt.Sprintf("--lease-page-size=%d", leasePageSize))
 	options, err := opts.collectOptions()
@@ -245,7 +245,9 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 	t.Run("lease_export_is_every_lease_in_use", func(t *testing.T) {
 		// The second read replaced what the first read: the export is every
 		// lease Kea holds in use now, the deleted ones gone and the added
-		// ones there, and none in another state.
+		// ones there, and none in another state. The export is the active
+		// one, which on this Kea, without the HA hook, is every lease: its
+		// status-get reply is read as no relationship.
 		exported := promtest.LabelValues(families, "kea_dhcp4_lease_expiry_time_seconds", "ip")
 		slices.SortFunc(exported, func(left, right string) int {
 			return netip.MustParseAddr(left).Compare(netip.MustParseAddr(right))

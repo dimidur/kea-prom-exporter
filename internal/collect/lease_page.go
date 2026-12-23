@@ -73,7 +73,9 @@ type leasePageReply struct {
 // decode returns what the arguments of the reply to the request say. It
 // refuses a page with a lease without an IPv4 address, or whose addresses do
 // not ascend from the request's after, since a page is merged as the range
-// they span.
+// they span. It refuses a page with a MAC or client identifier that is not
+// colon-separated hex too, with errNotColonHex, since a lease's
+// load-balancing peer is hashed from their octets.
 func (r leasePageRequest) decode(arguments json.RawMessage) (leasePage, error) {
 	var reply leasePageReply
 	if err := json.Unmarshal(arguments, &reply); err != nil {

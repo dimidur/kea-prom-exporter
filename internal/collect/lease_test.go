@@ -52,6 +52,23 @@ func TestALeaseIsCachedWithItsExpiryAndWhatIdentifiesIt(t *testing.T) {
 	}
 }
 
+func TestACachedLeaseKeepsThePeerItsClientIdentifierHashesTo(t *testing.T) {
+	// The captured lease's client identifier hashes to 209 and its MAC to
+	// 134, as Kea 3.2.1's own hash prints them: the secondary's by the one,
+	// the primary's by the other. Kea hashes the client identifier.
+
+	// Arrange
+	lease := capturedLeases(t, keatest.Arguments(t, capturedLeasePage))[0]
+
+	// Act
+	cached, _ := lease.cached()
+
+	// Assert
+	if cached.peer != secondaryOwner {
+		t.Errorf("peer = %d, want %d, the secondary, by the client identifier", cached.peer, secondaryOwner)
+	}
+}
+
 func TestOnlyALeaseInTheDefaultStateIsCached(t *testing.T) {
 	// Declined, reclaimed, released and registered leases are not in use,
 	// so none is exported.

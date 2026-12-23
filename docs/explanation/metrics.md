@@ -136,7 +136,10 @@ the HA metrics, and an upgrade that reshapes the HA report is when the
 daemon's own health is most worth seeing. Inside the list, the fields a later
 Kea might reshape without changing the list are read one by one like the
 health fields, so a value of the wrong type costs only its own series and is
-counted.
+counted. One of them costs more: with `--lease-export=active`, a server
+whose own scope list cannot be read is taken to serve no scope in that
+relationship, so it exports none of the leases that relationship would
+give it ([Which peer exports leases](#which-peer-exports-leases)).
 
 The count has its own family rather than joining
 `kea_exporter_unhandled_statistics`, whose name and baseline are about
@@ -306,6 +309,80 @@ backup's included, handed to a peer with the `ha-scopes` command, or one from
 a partner whose own configuration names its peers differently: a
 configuration matter, not something a later Kea changed, so it is exported
 like any other scope and not counted as unhandled.
+
+## Which peer exports leases
+
+The peers of an HA pair keep each other's lease tables in step, so each holds
+every lease. With `--lease-export=all` each peer's exporter exports them all,
+as Prometheus advises for a system with master election: monitor each
+instance and deal with which one is in charge in Prometheus
+([Writing exporters](https://prometheus.io/docs/instrumenting/writing_exporters/#deployment);
+[how](../how-to/query.md#finding-leases)). With `--lease-export=active` each
+peer exports only the leases it answers for, so across the pair a lease is
+usually one series and no query has to drop the `instance`; the windows in
+which it is two series, or none, are below.
+
+Which leases a peer answers for is the HA hook's own rule for a lease:
+
+- A lease belongs to the primary's scope. In load-balancing it belongs to the
+  primary's or the secondary's, by the RFC 3074 hash of the lease's client
+  identifier, or of its MAC when it has none; a lease with neither is in no
+  scope.
+- A peer exports a lease while it serves that scope, as `status-get` reports
+  its scopes. A standby serves none until its partner is down or in
+  maintenance, and then the primary's; a backup never serves one. In
+  load-balancing, a peer whose partner is down serves both peers' scopes.
+  Taking a partner's scope over when it goes down needs `auto-failover`, on
+  by default, unless the partner went down from maintenance.
+- Without the HA hook a peer exports every lease. With several relationships,
+  in hub-and-spoke, it exports every lease while it serves the scope of any
+  relationship: a lease's relationship is its subnet's, which `status-get`
+  does not say, so a hub that serves one spoke's scope also exports the
+  other spokes' leases until that spoke is back. A spoke whose subnets do
+  not name their relationship with `ha-server-name` holds the other spokes'
+  leases too, since it takes every lease the hub sends it when they
+  synchronize, and so exports them for as long as it holds them; Kea
+  recommends setting `ha-server-name` on a spoke's subnets.
+
+Every peer reads the whole lease table whether or not it serves, so a standby
+that takes over exports the leases at once, from what it read, rather than a
+refresh interval later. A standby answers no clients, so the reads cost its
+Kea little.
+
+The scopes are those `status-get` reports in the same scrape. Overlapping
+scrapes each pick their leases by their own `status-get`; one that finds
+another reading the lease table picks from the leases read so far by its own
+`status-get`. A scrape in which `status-get` fails, or its HA list cannot be
+read, exports no lease: a server whose Kea has stopped answering cannot say
+what it serves, and its partner may be taking its leases over, so exporting
+the leases it served before would count each one twice for as long as the
+outage lasts. The cost is a scrape without lease series when a `status-get`
+fails on its own.
+
+A lease is exported by every peer whose last scrape found it serving the
+lease's scope, so by two peers or by none at times. Each exporter picks by
+its own last scrape, so for up to a scrape interval after a handover one may
+still pick by the scopes it had. Kea itself also hands a scope over through
+states that serve none, such as `waiting`, `syncing` and `ready`. Two peers
+export the same lease for longer when both report serving its scope: when
+one has taken the other for down while the other's Kea still answers its own
+exporter, because its clients no longer reach it but its exporter does, or
+because the two are cut off from each other with `max-unacked-clients` 0;
+when the `ha-scopes` command hands both the same scope; and for a hub or a
+spoke without `ha-server-name`, as above.
+
+The hash places a lease, not the query that made it. Kea hashes a query by its
+client identifier, but keeps a lease's client identifier only while the
+subnet's `match-client-id` is true, its default. With it false, a lease is
+placed by its MAC, so the peer that exports it need not be the peer that
+answered the client; each lease still has one owning peer.
+
+Rejected: exporting every lease from any peer that serves a scope, which in
+load-balancing, where both peers serve, would be `all` again; keeping the
+scopes of the last `status-get` read when one fails, which counts every
+lease twice while a partner takes over from a server whose Kea stopped; and
+keeping the scopes between scrapes at all, which lets overlapping scrapes
+pick their leases by each other's `status-get`.
 
 ## Defensive choices
 

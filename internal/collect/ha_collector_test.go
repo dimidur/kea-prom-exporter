@@ -34,5 +34,5 @@ func (c *haCollector) Collect(out chan<- prometheus.Metric) {
 	if c.err = json.Unmarshal(c.arguments, &fields); c.err != nil {
 		return
 	}
-	c.err = emitHA(out, fields, &c.notes)
+	_, c.err = emitHA(out, fields, &c.notes)
 }

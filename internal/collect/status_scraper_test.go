@@ -10,7 +10,9 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
+	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 // Tests for status_scraper.go: sending status-get and handing its reply to what
@@ -234,5 +236,48 @@ func TestAMalformedHealthFieldCostsOnlyItsMetrics(t *testing.T) {
 	}
 	if got := promtest.ValuesByLabel(families, "kea_dhcp4_sockets_state", "state")["ready"]; got != 1 {
 		t.Errorf("sockets_state{ready} = %v, want the capture's 1", got)
+	}
+}
+
+func TestAScrapeReturnsTheHAListItRead(t *testing.T) {
+	// The active export picks a scrape's leases by the HA list that scrape's
+	// status-get read: its relationships when it read one, and read false
+	// when status-get failed or its HA list could not be read, so that the
+	// scrape exports no lease as this server's. A reply without HA is a list
+	// read with no relationship.
+	tests := []struct {
+		name              string
+		arguments         func(t *testing.T) json.RawMessage
+		err               error
+		wantRelationships int
+		wantRead          bool
+	}{
+		{"a hot-standby primary", statusCapture, nil, 1, true},
+		{"no HA", func(t *testing.T) json.RawMessage { return keatest.Arguments(t, keatest.StatusGetNoHA) }, nil, 0, true},
+		{"status-get failing", statusCapture, errKeaRestarting, 0, false},
+		{"an HA list that is not a list", func(t *testing.T) json.RawMessage {
+			return derivedStatus(t, func(arguments map[string]any) { arguments[haListField] = "not-a-list" })
+		}, nil, 0, false},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			kea := &collecttest.Kea{
+				Replies: map[string]json.RawMessage{cmdStatusGet: testCase.arguments(t)},
+				Errs:    map[string]error{cmdStatusGet: testCase.err},
+			}
+			scraper := newStatusScraper(&collecttest.KeyRecorder{}, clocktest.Stopped)
+			recorder := newOutcomeRecorder(kea, scraper.Commands())
+			out := make(chan prometheus.Metric, 1000)
+
+			// Act
+			relationships, read := scraper.scrapeReturningHAList(t.Context(), recorder, out, logtest.QuietLogger)
+
+			// Assert
+			if len(relationships) != testCase.wantRelationships || read != testCase.wantRead {
+				t.Errorf("scrapeReturningHAList = %d relationships, read %v; want %d, %v",
+					len(relationships), read, testCase.wantRelationships, testCase.wantRead)
+			}
+		})
 	}
 }

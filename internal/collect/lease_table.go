@@ -83,12 +83,14 @@ func (t *leaseTable) load() (leaseSnapshot, bool) {
 	return leaseSnapshot{}, false
 }
 
-// emit sends the series of every cached lease, then when the last read of
-// Kea's whole lease table ended, once one has.
-func (t *leaseTable) emit(out chan<- prometheus.Metric) {
+// emit sends the series of each cached lease selection selects, then when
+// the last read of Kea's whole lease table ended, once one has.
+func (t *leaseTable) emit(out chan<- prometheus.Metric, selection leaseSelection) {
 	snapshot, _ := t.load()
 	for _, lease := range snapshot.leases {
-		out <- lease.metric
+		if selection.selects(lease) {
+			out <- lease.metric
+		}
 	}
 	if snapshot.readEnded {
 		out <- prometheus.MustNewConstMetric(leaseTableReadTime, prometheus.GaugeValue,

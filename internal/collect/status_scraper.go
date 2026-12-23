@@ -53,15 +53,22 @@ func (s statusScraper) Describe(out chan<- *prometheus.Desc) {
 // counted; an HA list that cannot be read costs every HA metric and fails
 // the command, but the daemon's health fields are still sent.
 func (s statusScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, out chan<- prometheus.Metric, log *slog.Logger) {
+	s.scrapeReturningHAList(ctx, recorder, out, log)
+}
+
+// scrapeReturningHAList sends status-get and the metrics its reply yields as
+// Scrape does, and returns the reply's HA list, with read false when
+// status-get failed or its HA list could not be read.
+func (s statusScraper) scrapeReturningHAList(ctx context.Context, recorder *outcomeRecorder, out chan<- prometheus.Metric, log *slog.Logger) (relationships []relationship, read bool) {
 	defer s.counter.Emit(out)
 	arguments, err := decode[map[string]json.RawMessage](ctx, recorder, cmdStatusGet)
 	if err != nil {
-		return
+		return nil, false
 	}
 	// Kea's times are as of its reply, which has just arrived.
 	now := s.now()
 	unhandled := unhandledStatusFields.newNoter(s.counter, log)
-	haErr := emitHA(out, arguments, unhandled)
+	relationships, haErr := emitHA(out, arguments, unhandled)
 	emitSockets(out, arguments, unhandled)
 	emitService(out, arguments, unhandled)
 	emitTimes(out, arguments, now, unhandled)
@@ -69,4 +76,5 @@ func (s statusScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, ou
 	if haErr != nil {
 		recorder.Fail(cmdStatusGet, unreadable(cmdStatusGet, haErr))
 	}
+	return relationships, haErr == nil
 }

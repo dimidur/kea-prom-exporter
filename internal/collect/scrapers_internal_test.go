@@ -1,6 +1,7 @@
 package collect
 
 import (
+	"errors"
 	"maps"
 	"slices"
 	"testing"
@@ -25,7 +26,8 @@ func TestEveryFamilyIsDescribedOnceAndAHealthyKeaYieldsEach(t *testing.T) {
 		options Options
 	}{
 		{"the lease export off", Options{}},
-		{"the lease export on", leaseOptions(leaseInterval)},
+		{"the all lease export", leaseOptions(leaseInterval)},
+		{"the active lease export", activeOptions(leaseInterval)},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -55,5 +57,22 @@ func TestEveryFamilyIsDescribedOnceAndAHealthyKeaYieldsEach(t *testing.T) {
 				t.Errorf("a healthy Kea yields %v, want every family described: %v", slices.Sorted(slices.Values(yielded)), want)
 			}
 		})
+	}
+}
+
+func TestALeaseExportNoExportHasStopsTheExporterAtStart(t *testing.T) {
+	// Only a value no name sets can reach the factory without an export of
+	// its own; building the scrapers then panics, so the exporter stops at
+	// start rather than run without the export asked for.
+
+	// Arrange
+	options := Options{Leases: LeaseOptions{Export: LeaseExport(len(LeaseExportNames()))}}
+
+	// Act
+	recovered := panicOf(func() { newScrapers(options, clocktest.Stopped) })
+
+	// Assert
+	if err, _ := recovered.(error); !errors.Is(err, errNoSuchLeaseExport) {
+		t.Errorf("newScrapers panicked with %v, want errNoSuchLeaseExport", recovered)
 	}
 }

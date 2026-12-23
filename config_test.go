@@ -393,6 +393,7 @@ func TestCollectOptionsCarryWhatTheLeaseFlagsSay(t *testing.T) {
 		{"the defaults", nil, "off", 5 * time.Minute, 1000},
 		{"every lease flag", []string{"--lease-export=all", "--lease-refresh-interval=2m", "--lease-page-size=2500"},
 			"all", 2 * time.Minute, 2500},
+		{"the active export", []string{"--lease-export=active"}, "active", 5 * time.Minute, 1000},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {

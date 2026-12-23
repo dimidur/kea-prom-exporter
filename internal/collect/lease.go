@@ -2,8 +2,8 @@ package collect
 
 // A lease as Kea reports it, and the cached lease the export makes of it.
 //
-// One reason to change: which of Kea's leases are exported, and with what
-// value and labels.
+// One reason to change: what the export takes from a lease Kea reports:
+// whether it is cached, its series, and the peer it is placed with.
 
 import (
 	"math"
@@ -24,8 +24,8 @@ const defaultLeaseState = 0
 // export takes from it.
 type keaLease struct {
 	Address  netip.Addr `json:"ip-address"`
-	MAC      string     `json:"hw-address"`
-	ClientID string     `json:"client-id"`
+	MAC      colonHex   `json:"hw-address"`
+	ClientID colonHex   `json:"client-id"`
 	Hostname string     `json:"hostname"`
 	Subnet   uint32     `json:"subnet-id"`
 	CLTT     int64      `json:"cltt"`
@@ -33,17 +33,22 @@ type keaLease struct {
 	State    int        `json:"state"`
 }
 
-// cachedLease is a lease the export caches: its address, and the series it
-// is exported as.
+// cachedLease is a lease the export caches: its address, the series it is
+// exported as, and the load-balancing peer Kea's HA hook places it with.
 type cachedLease struct {
 	address netip.Addr
 	metric  prometheus.Metric
+	// peer is the index in scopeOwningRoles of the peer Kea's HA hook places
+	// the lease with when two peers share the leases, or
+	// noLoadBalancingPeer.
+	peer int
 }
 
 // cached returns the cachedLease of the lease, and true, when the lease is in
 // the default state; false for any other. Its series is when it expires,
 // cltt plus valid-lft or +Inf for a lease that never does, labelled by its
-// address, MAC, client identifier, hostname and subnet ID.
+// address, MAC, client identifier, hostname and subnet ID, each identifier
+// as Kea writes it.
 func (l keaLease) cached() (cachedLease, bool) {
 	if l.State != defaultLeaseState {
 		return cachedLease{}, false
@@ -55,6 +60,7 @@ func (l keaLease) cached() (cachedLease, bool) {
 	return cachedLease{
 		address: l.Address,
 		metric: prometheus.MustNewConstMetric(leaseExpiry, prometheus.GaugeValue, expiry,
-			l.Address.String(), l.MAC, l.ClientID, l.Hostname, strconv.FormatUint(uint64(l.Subnet), 10)),
+			l.Address.String(), l.MAC.text, l.ClientID.text, l.Hostname, strconv.FormatUint(uint64(l.Subnet), 10)),
+		peer: l.loadBalancingPeer(),
 	}, true
 }
