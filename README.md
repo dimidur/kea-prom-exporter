@@ -13,15 +13,25 @@ Surfaces lease-pool utilisation, packet counters and, the reason this exists,
 **HA peer state**, so a failed-over or partner-down DHCP cluster is visible in
 Prometheus and alertable like anything else.
 
+It can also export each lease in use, with the client's MAC address, client
+identifier and hostname, read from Kea a page at a time. That export is off
+by default: when on, `/metrics` carries those identifiers for every lease
+it exports ([how](docs/how-to/run.md#export-leases)).
+
 ## Status
 
 **Early, but working.** Verified end-to-end against **both nodes** of a live
 **Kea 3.2.1** hot-standby HA pair: every metric in the
-[metric reference](docs/reference/metrics.md) returns real data. The
-one path not exercised against real hardware is **multiple HA relationships**
-(hub-and-spoke), which needs a topology this project has no lab for; it is
-covered by constructed `status-get` payloads only, shaped to the example in the
-Kea Administrator Reference Manual (ARM).
+[metric reference](docs/reference/metrics.md) returns real data, apart from
+the lease export. Two paths are not exercised against real hardware:
+
+- **The lease export** runs in CI against the compatibility check's Kea,
+  which has no HA, so the `active` export's choice by HA scope is covered by
+  constructed `status-get` payloads only.
+- **Multiple HA relationships** (hub-and-spoke) need a topology this project
+  has no lab for; they are covered by constructed `status-get` payloads only,
+  shaped to the example in the Kea Administrator Reference Manual (ARM).
+
 Every statistic each supported Kea reports is exported or deliberately not
 exported; what comes next is on the roadmap.
 
@@ -131,8 +141,11 @@ Grouped by milestone rather than date.
   partner's clock skew and unacked and connecting clients, and the packet
   queue and thread pool.
 
-### v0.6: subnets, DHCPv6 and several peers
+### v0.6: leases, subnets, DHCPv6 and several peers
 
+- [x] Each lease in use as a series of its own (`--lease-export`), read from
+  Kea a page at a time over a refresh interval, with an `active` mode in
+  which each HA peer exports only the leases it serves.
 - [ ] Per-pool subnet metrics (`subnet[N].pool[M].*`), the Kea 3.x dimension,
   under names of their own: the per-subnet metrics already count every pool,
   so the per-pool keys are not exported today rather than added to them.
@@ -155,6 +168,10 @@ Grouped by milestone rather than date.
   checked against a real Kea in CI, so a site that does not follow every
   stable release is supported too; which line, and for how long, is set by
   [ISC's support policy][isc-versions].
+- [ ] Lease changes pushed by Kea, opt-in: the exporter as an HA backup peer,
+  so the lease series follow allocations and releases within about a second
+  instead of a refresh interval, with the paged read still catching
+  reclaimed leases.
 - [ ] Kea's performance monitoring (the `perfmon` hook) for sites that load it
   with `enable-monitoring` on: how long each stage of answering a query
   takes. The series multiply per subnet, message pair and event pair, and

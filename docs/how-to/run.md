@@ -76,10 +76,10 @@ Kea's lease table a page at a time. It is off by default.
    when Kea lacks the hook, the error says which hook the lease export needs.
 
 Each lease series carries the client's address, MAC address, client
-identifier and hostname, all kept for Prometheus's whole retention. A client
-identifier can outlive a changed MAC address: systemd-networkd, for one,
-derives it from the machine ID by default. Export leases only where that is
-acceptable.
+identifier and hostname, all kept for Prometheus's whole retention, and a
+client identifier can outlive a changed MAC address
+([why](../explanation/metrics.md#a-lease-series-lives-as-long-as-its-lease)).
+Export leases only where that is acceptable.
 
 Every lease is in every scrape, about 170 bytes each, so 50,000 leases make a
 response of about 8.5 MB. Set the scrape job's `sample_limit` and

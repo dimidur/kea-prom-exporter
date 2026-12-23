@@ -310,6 +310,87 @@ a partner whose own configuration names its peers differently: a
 configuration matter, not something a later Kea changed, so it is exported
 like any other scope and not counted as unhandled.
 
+## The lease table is read over an interval, not every scrape
+
+Kea's lease table can hold tens of thousands of leases. An exporter that
+lists it on every scrape makes Kea's work grow with how often Prometheus
+scrapes, and how many Prometheus servers do. The lease export reads it at a
+pace of its own instead: about one read of the whole table per
+`--lease-refresh-interval`, and fewer when scrapes come less often.
+
+It reads `lease4-get-page`, which every lease backend answers in address
+order, each page starting after the last address of the page before, and
+spreads one read of the whole table over the refresh interval. The first
+read is not paced, so the leases are there from the first scrape that can
+read them all; each later read goes at the rate of pages the read before
+needed, so a table that has shrunk is read again sooner than the interval,
+and one that has grown later. Pages are read inside scrapes, which
+Prometheus asks to be synchronous
+([Writing exporters](https://prometheus.io/docs/instrumenting/writing_exporters/#scheduling)),
+not by a background task that polls Kea while nobody scrapes. A scrape reads
+the pages that are due and fit its deadline, so a short interval cannot make
+a scrape read the table more than once. A scrape that finds another reading
+exports the leases read so far.
+
+Each page replaces the leases cached for the range it covers, from the
+address after the page before to its own last address, or to the end on the
+last page. Leases Kea has dropped go, and new ones appear, when their range
+is read again, so the lease series lag Kea by up to about the refresh
+interval. `kea_exporter_lease_table_read_time_seconds` says when the last
+read of the whole table ended.
+
+A page that fails leaves the leases read before it standing, and `kea_up`
+at 1. Those series grow older while pages keep failing, which the read time
+shows; dropping them instead would show every client gone, and Kea down,
+when it is the lease commands that failed.
+`kea_command_up{command="lease4-get-page"}` reports the failure.
+
+A page is merged by copying the cached leases, so one read of n leases in
+pages of p copies about n²/p of them, which is why a page holds 1,000
+leases at least. A larger page costs Kea more instead: its memfile backend
+walks a page in time that grows with the square of the page's size, and in
+one run on Kea 3.2.1 with 50,000 leases a page of 1,000 took about 10 ms
+and a page of 10,000 about 770 ms. So the default page is the smallest
+allowed. The MySQL and PostgreSQL backends read a page with a database
+query on the address instead, whose cost was not measured.
+
+Not now: Kea pushing each lease change to the exporter as an HA backup
+peer. It would follow changes within about a second, but it misses
+reclaimed leases, needs a backup peer in every relationship, and has the
+exporter accept commands; it is on the roadmap as a later opt-in source.
+Rejected: following the memfile backend's CSV file, which works for that
+backend only, and only on Kea's host.
+
+## A lease series lives as long as its lease
+
+Each lease in use is one series, `kea_dhcp4_lease_expiry_time_seconds`.
+Leases in other states are left out: a declined address is held back from
+clients, and a reclaimed or released lease is history. A lease past its
+expiry that Kea has not yet reclaimed stays until a page no longer shows it
+in use: its value says it has expired, and Kea counts it in
+`assigned-addresses` until then.
+
+The value is when the lease expires, not 1. A renewal then changes the
+value, not the labels, so renewals start no new series, and both the
+renewal and the expiry can be read from the series.
+
+The client identifier is a label because Kea finds a client's lease by it
+ahead of the MAC, and it can outlive a changed MAC: systemd-networkd, for
+one, derives it from the machine ID by default. `subnet` is the same label
+as on the per-subnet metrics, so the two join
+([every label](../reference/metrics.md)).
+
+An address has one lease at a time, so there is one series per address at
+most, bounded by the addresses Kea can lease in its subnets, however often
+clients change their MAC. A series starts and ends with its lease, and with
+a reassignment or a new hostname; on a guest network where clients
+randomise their MAC, that is a series per visit.
+
+Exporting leases puts every client's MAC, client identifier and hostname in
+`/metrics` and in Prometheus's storage, which is one reason the export is
+off by default; the other is the size every lease adds to every scrape
+([sizing it](../how-to/run.md#export-leases)).
+
 ## Which peer exports leases
 
 The peers of an HA pair keep each other's lease tables in step, so each holds
@@ -427,8 +508,10 @@ Prometheus gives up, as mysqld_exporter and blackbox_exporter do.
 `--kea-timeout` caps that limit, as blackbox_exporter's module timeout does,
 and is the limit itself without the header, as from `curl`. One deadline, a
 little short of the limit, bounds every command of the round, so a round that
-runs out of time still reports `kea_up` 0 and the failed commands rather than
-nothing, and nobody has to work out a budget per command. A scrape whose
+runs out of time still reports the commands it could not finish as failed
+rather than nothing, with `kea_up` 0 when any of them has nothing to stand
+in for it (leases read earlier stand in for a lease page). Nobody has to
+work out a budget per command. A scrape whose
 client goes away takes its round with it, and its cancelled commands are
 neither logged nor counted in `kea_scrape_errors_total`: they say nothing
 about Kea, and an alert on that counter would fire for every interrupted
