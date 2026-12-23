@@ -5,8 +5,9 @@ package keatest
 
 // Replies captured from a live Kea 3.2.0 control socket, with hostnames
 // replaced by neutral peer names, and from the Kea the compatibility check
-// runs: a status-get from 3.2.1, which has no HA hook, and lease4-get-page
-// replies from 3.2.1, holding only the leases the check seeds. Testing against
+// runs: a status-get from 3.2.1, which has no HA hook, lease4-get-page
+// replies from 3.2.1, holding only the leases the check seeds, and 3.2.1's
+// replies about the check's subnets and configuration. Testing against
 // captured output rather than hand-written JSON is the point: it pins the
 // exporter to the shape Kea actually emits, including the per-pool statistic
 // dimension that only appears on 3.x.
@@ -36,6 +37,23 @@ const (
 	Lease4GetPage321      = "lease4-get-page-3.2.1.json"
 	Lease4GetPageLast321  = "lease4-get-page-last-3.2.1.json"
 	Lease4GetPageEmpty321 = "lease4-get-page-empty-3.2.1.json"
+	// Kea 3.2.1's replies about the compatibility check's subnets: two of
+	// their own, the first with a user context, and two in a shared
+	// network. From the Kea with the subnet_cmds hook: list-commands;
+	// subnet4-list; subnet4-get of the subnet with a user context, the one
+	// without, one in the shared network, and an ID no subnet has. From the
+	// same Kea without the hook: list-commands, the refused subnet4-list,
+	// and config-hash-get and config-get, which carry the same hash.
+	ListCommands321             = "list-commands-3.2.1.json"
+	ListCommandsNoSubnetCmds321 = "list-commands-no-subnet-cmds-3.2.1.json"
+	Subnet4List321              = "subnet4-list-3.2.1.json"
+	Subnet4Get321               = "subnet4-get-3.2.1.json"
+	Subnet4GetNoContext321      = "subnet4-get-no-context-3.2.1.json"
+	Subnet4GetInNetwork321      = "subnet4-get-in-network-3.2.1.json"
+	Subnet4GetMissing321        = "subnet4-get-missing-3.2.1.json"
+	Subnet4ListUnsupported321   = "subnet4-list-unsupported-3.2.1.json"
+	ConfigHashGet321            = "config-hash-get-3.2.1.json"
+	ConfigGet321                = "config-get-3.2.1.json"
 )
 
 // HealthyCaptures maps each command a scrape sends to the capture of the

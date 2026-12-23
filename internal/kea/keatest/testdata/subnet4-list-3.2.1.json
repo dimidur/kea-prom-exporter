@@ -1,0 +1,30 @@
+[
+  {
+    "arguments": {
+      "subnets": [
+        {
+          "id": 1,
+          "shared-network-name": null,
+          "subnet": "192.0.2.0/24"
+        },
+        {
+          "id": 2,
+          "shared-network-name": null,
+          "subnet": "198.18.0.0/20"
+        },
+        {
+          "id": 3,
+          "shared-network-name": "compat-net",
+          "subnet": "203.0.113.0/26"
+        },
+        {
+          "id": 4,
+          "shared-network-name": "compat-net",
+          "subnet": "203.0.113.64/26"
+        }
+      ]
+    },
+    "result": 0,
+    "text": "4 IPv4 subnets found"
+  }
+]

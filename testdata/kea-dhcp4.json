@@ -39,7 +39,16 @@
           {
             "pool": "192.0.2.10 - 192.0.2.20"
           }
-        ]
+        ],
+        "user-context": {
+          "site": "lab",
+          "vlan": 30,
+          "owner": {
+            "team": "compat"
+          },
+          "rack-id": "r1",
+          "rack.id": "r2"
+        }
       },
       {
         "id": 2,
@@ -47,6 +56,35 @@
         "pools": [
           {
             "pool": "198.18.0.1 - 198.18.15.254"
+          }
+        ]
+      }
+    ],
+    "shared-networks": [
+      {
+        "name": "compat-net",
+        "user-context": {
+          "site": "network"
+        },
+        "subnet4": [
+          {
+            "id": 3,
+            "subnet": "203.0.113.0/26",
+            "comment": "first in network",
+            "pools": [
+              {
+                "pool": "203.0.113.10 - 203.0.113.20"
+              }
+            ]
+          },
+          {
+            "id": 4,
+            "subnet": "203.0.113.64/26",
+            "pools": [
+              {
+                "pool": "203.0.113.74 - 203.0.113.84"
+              }
+            ]
           }
         ]
       }

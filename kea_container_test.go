@@ -4,8 +4,9 @@ package main
 
 // The Kea the compatibility check runs against: the image KEA_IMAGE names,
 // started in a container the test removes, given a dropped packet to report
-// and leases to page through. Why the test starts its own Kea is in
-// docs/explanation/project.md, "Compatibility is checked against a real Kea".
+// and leases to page through, or started bare, or with a hook more. Why the
+// test starts its own Kea is in docs/explanation/project.md, "Compatibility
+// is checked against a real Kea".
 
 import (
 	"bytes"
@@ -31,7 +32,8 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
 )
 
-// keaConfig is the configuration the Kea under test runs: two subnets, the
+// keaConfig is the configuration the Kea under test runs: two subnets of
+// their own, one with a user context, a shared network of two more, the
 // lease_cmds hook, and a control socket on 8001 that takes basic auth from
 // files in /kea/config.
 //
@@ -106,11 +108,7 @@ func changeLeases(t *testing.T, client *kea.Client) {
 	t.Helper()
 	for _, number := range goneBulkLeases {
 		gone := bulkLease(number).Address
-		arguments, err := json.Marshal(map[string]string{"ip-address": gone})
-		if err != nil {
-			t.Fatalf("encode the deletion of %s: %v", gone, err)
-		}
-		if _, err := client.Call(t.Context(), "lease4-del", arguments); err != nil {
+		if _, err := callKeaErr(t, client, "lease4-del", map[string]string{"ip-address": gone}); err != nil {
 			t.Fatalf("delete the lease of %s: %v", gone, err)
 		}
 	}
@@ -121,11 +119,7 @@ func changeLeases(t *testing.T, client *kea.Client) {
 func addLeases(t *testing.T, client *kea.Client, leases ...seededLease) {
 	t.Helper()
 	for _, lease := range leases {
-		arguments, err := json.Marshal(lease)
-		if err != nil {
-			t.Fatalf("encode the lease of %s: %v", lease.Address, err)
-		}
-		if _, err := client.Call(t.Context(), "lease4-add", arguments); err != nil {
+		if _, err := callKeaErr(t, client, "lease4-add", lease); err != nil {
 			t.Fatalf("add the lease of %s: %v", lease.Address, err)
 		}
 	}
@@ -162,12 +156,50 @@ func changedAddresses(t *testing.T, inUseOnly bool) []string {
 	return ordered
 }
 
-// startKea starts the Kea that KEA_IMAGE names, in a container removed when t
-// ends, and returns the settings that reach its control socket. Before it
-// returns, Kea has answered version-get, counted a dropped packet and holds
-// the leases seedLeases adds. Kea's log goes to t.ArtifactDir() as kea.log,
-// and into t's log when t has failed.
+// startKea starts the Kea that KEA_IMAGE names with keaConfig, as runKea
+// does, and returns the settings that reach its control socket. Before it
+// returns, Kea has also counted a dropped packet and holds the leases
+// seedLeases adds.
 func startKea(t *testing.T) kea.Settings {
+	t.Helper()
+	settings, container := runKea(t, keaConfig)
+	client := kea.NewClient(settings, nil)
+	seedDrop(t, container, client)
+	seedLeases(t, client)
+	return settings
+}
+
+// keaConfigWith returns keaConfig with the hook library called library added
+// to its hooks-libraries, every other part kept as it is.
+func keaConfigWith(t *testing.T, library string) []byte {
+	t.Helper()
+	var config map[string]json.RawMessage
+	if err := json.Unmarshal(keaConfig, &config); err != nil {
+		t.Fatalf("decode the compatibility Kea's configuration: %v", err)
+	}
+	var dhcp4 map[string]any
+	if err := json.Unmarshal(config["Dhcp4"], &dhcp4); err != nil {
+		t.Fatalf("decode the compatibility Kea's Dhcp4: %v", err)
+	}
+	hooks, _ := dhcp4["hooks-libraries"].([]any)
+	dhcp4["hooks-libraries"] = append(hooks, map[string]any{"library": library})
+	var err error
+	if config["Dhcp4"], err = json.Marshal(dhcp4); err != nil {
+		t.Fatalf("encode the Dhcp4 with %s: %v", library, err)
+	}
+	with, err := json.Marshal(config)
+	if err != nil {
+		t.Fatalf("encode the configuration with %s: %v", library, err)
+	}
+	return with
+}
+
+// runKea starts the Kea that KEA_IMAGE names, running config, in a container
+// removed when t ends, and returns the settings that reach its control
+// socket and the container. Before it returns, Kea has answered version-get.
+// Kea's log goes to t.ArtifactDir() as kea.log, and into t's log when t has
+// failed.
+func runKea(t *testing.T, config []byte) (kea.Settings, *testcontainers.DockerContainer) {
 	t.Helper()
 	image := os.Getenv("KEA_IMAGE")
 	if image == "" {
@@ -191,7 +223,7 @@ func startKea(t *testing.T) kea.Settings {
 		// Kea reads the control credentials from files: it refuses inline
 		// ones.
 		testcontainers.WithFiles(
-			configFile("/kea/config/dhcp4.json", keaConfig),
+			configFile("/kea/config/dhcp4.json", config),
 			configFile("/kea/config/control-user", []byte(keaUser)),
 			configFile("/kea/config/control-password", []byte(password)),
 		),
@@ -224,10 +256,7 @@ func startKea(t *testing.T) kea.Settings {
 	if err != nil {
 		t.Fatalf("the settings for Kea are refused: %v", err)
 	}
-	client := kea.NewClient(settings, nil)
-	seedDrop(t, container, client)
-	seedLeases(t, client)
-	return settings
+	return settings, container
 }
 
 // configFile is a file of content copied to path in the container before it
@@ -279,16 +308,9 @@ func seedDrop(t *testing.T, container *testcontainers.DockerContainer, client *k
 // mapping, so an exporter bug cannot look like a lost datagram.
 func droppedPackets(t *testing.T, client *kea.Client) float64 {
 	t.Helper()
-	arguments, err := client.Call(t.Context(), "statistic-get-all", nil)
-	if err != nil {
-		t.Fatalf("read Kea's statistics: %v", err)
-	}
-	var statistics struct {
+	statistics := decodeInto[struct {
 		Drops [][]any `json:"pkt4-receive-drop"`
-	}
-	if err := json.Unmarshal(arguments, &statistics); err != nil {
-		t.Fatalf("decode Kea's statistics: %v", err)
-	}
+	}](t, "statistic-get-all", callKea(t, client, "statistic-get-all", nil))
 	if len(statistics.Drops) == 0 || len(statistics.Drops[0]) == 0 {
 		return 0
 	}

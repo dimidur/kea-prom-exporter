@@ -104,8 +104,10 @@ please add a fixture captured from a real Kea rather than composing one by hand.
 
 Lease pages (`lease4-get-page` replies) are captured from the compatibility
 check's Kea only, which holds just the leases the check seeds: a page from a
-real network lists its clients' MAC addresses and hostnames. The check saves
-its replies to its artifacts, as
+real network lists its clients' MAC addresses and hostnames. So are replies
+about subnets and the configuration: `config-get` returns a whole
+configuration, with any secret it holds. The check saves its replies to its
+artifacts, as
 [Tests against a real Kea](#tests-against-a-real-kea) describes.
 
 There is one carve-out, and it is narrow. Some statistics only appear once
@@ -171,14 +173,14 @@ for that field.
 
 ## Tests against a real Kea
 
-`compat_test.go` runs only with `-tags compat`. It starts the Kea that
-`KEA_IMAGE` names in Docker and removes it when the test ends, as the `compat`
-workflow does; the workflow's matrix pins one image per supported Kea line. To
-run it against each:
+The compatibility tests are built only with `-tags compat`. Each starts the
+Kea that `KEA_IMAGE` names in Docker and removes it when the test ends, as
+the `compat` workflow does; the workflow's matrix pins one image per
+supported Kea line. To run them against each:
 
 ```bash
 (for image in $(grep -o -E '[a-z0-9./-]+/kea-dhcp4:[^ ]+' .github/workflows/compat.yml); do
-  KEA_IMAGE=$image go test -tags compat -run '^TestARealKeaMeetsWhatTheExporterDependsOn$' -count=1 -v . || exit
+  KEA_IMAGE=$image go test -tags compat -run '^TestARealKea' -count=1 -v . || exit
 done)
 ```
 

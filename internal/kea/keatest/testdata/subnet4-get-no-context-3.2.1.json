@@ -1,0 +1,36 @@
+[
+  {
+    "arguments": {
+      "subnet4": [
+        {
+          "4o6-interface": "",
+          "4o6-interface-id": "",
+          "4o6-subnet": "",
+          "allocator": "iterative",
+          "cache-threshold": 0.25,
+          "calculate-tee-times": false,
+          "id": 2,
+          "max-valid-lifetime": 7200,
+          "min-valid-lifetime": 7200,
+          "option-data": [],
+          "pools": [
+            {
+              "option-data": [],
+              "pool": "198.18.0.1-198.18.15.254"
+            }
+          ],
+          "relay": {
+            "ip-addresses": []
+          },
+          "store-extended-info": false,
+          "subnet": "198.18.0.0/20",
+          "t1-percent": 0.5,
+          "t2-percent": 0.875,
+          "valid-lifetime": 7200
+        }
+      ]
+    },
+    "result": 0,
+    "text": "Info about IPv4 subnet 198.18.0.0/20 (id 2) returned"
+  }
+]

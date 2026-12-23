@@ -2,6 +2,7 @@ package keatest
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -245,5 +246,112 @@ func TestLeasePageCapturesHoldWhatTheyCountAndOnlyAnEmptyOneIsResultThree(t *tes
 					testCase.name, len(page.Arguments.Leases), page.Result)
 			}
 		})
+	}
+}
+
+// replyShape is the result code of the one reply in the capture called name,
+// and whether that reply carries arguments; a capture of other than one
+// reply fails t.
+func replyShape(t *testing.T, name string) (result int, hasArguments bool) {
+	t.Helper()
+	var replies []struct {
+		Result    int             `json:"result"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if err := json.Unmarshal(Reply(t, name), &replies); err != nil || len(replies) != 1 {
+		t.Fatalf("decode %s: %v, %d replies; want one", name, err, len(replies))
+	}
+	return replies[0].Result, len(replies[0].Arguments) > 0
+}
+
+func TestEachSubnetAndConfigCaptureIsTheAnswerItsNameSays(t *testing.T) {
+	// A capture stands for one of Kea's answers: a success with arguments,
+	// Kea's "empty" with none for a subnet that does not exist, or "not
+	// supported" with none for a command whose hook is not loaded. A
+	// retaken capture that changed that would no longer be the case its
+	// name says.
+	tests := []struct {
+		name          string
+		wantResult    int
+		wantArguments bool
+	}{
+		{ListCommands321, 0, true},
+		{ListCommandsNoSubnetCmds321, 0, true},
+		{Subnet4List321, 0, true},
+		{Subnet4Get321, 0, true},
+		{Subnet4GetNoContext321, 0, true},
+		{Subnet4GetInNetwork321, 0, true},
+		{Subnet4GetMissing321, 3, false},
+		{Subnet4ListUnsupported321, 2, false},
+		{ConfigHashGet321, 0, true},
+		{ConfigGet321, 0, true},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			name := testCase.name
+
+			// Act
+			result, hasArguments := replyShape(t, name)
+
+			// Assert
+			if result != testCase.wantResult || hasArguments != testCase.wantArguments {
+				t.Errorf("%s answers result %d, with arguments %v; want %d, %v",
+					name, result, hasArguments, testCase.wantResult, testCase.wantArguments)
+			}
+		})
+	}
+}
+
+func TestOnlyTheHookedListCommandsCaptureListsTheSubnetCommands(t *testing.T) {
+	// The two list-commands captures stand for a Kea with the subnet_cmds
+	// hook and one without; each lists config-get, which Kea always has.
+	tests := []struct {
+		name       string
+		wantSubnet bool
+	}{
+		{ListCommands321, true},
+		{ListCommandsNoSubnetCmds321, false},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			var commands []string
+
+			// Act
+			err := json.Unmarshal(Arguments(t, testCase.name), &commands)
+
+			// Assert
+			if err != nil {
+				t.Fatalf("decode %s: %v", testCase.name, err)
+			}
+			list, get, config := slices.Contains(commands, "subnet4-list"), slices.Contains(commands, "subnet4-get"),
+				slices.Contains(commands, "config-get")
+			if list != testCase.wantSubnet || get != testCase.wantSubnet || !config {
+				t.Errorf("%s lists subnet4-list %v, subnet4-get %v, config-get %v; want %v, %v, true", testCase.name,
+					list, get, config, testCase.wantSubnet, testCase.wantSubnet)
+			}
+		})
+	}
+}
+
+func TestTheConfigCapturesCarryOneHash(t *testing.T) {
+	// config-get carries the hash of the configuration it returns, the one
+	// config-hash-get returns for it; the captures come from one Kea, so a
+	// reader of both can be tested against the pair.
+
+	// Arrange
+	var hashed, config struct {
+		Hash string `json:"hash"`
+	}
+
+	// Act
+	hashErr := json.Unmarshal(Arguments(t, ConfigHashGet321), &hashed)
+	configErr := json.Unmarshal(Arguments(t, ConfigGet321), &config)
+
+	// Assert
+	if hashErr != nil || configErr != nil || hashed.Hash == "" || hashed.Hash != config.Hash {
+		t.Errorf("config-hash-get's hash %q (%v), config-get's %q (%v); want the same, not empty",
+			hashed.Hash, hashErr, config.Hash, configErr)
 	}
 }
