@@ -10,11 +10,11 @@ name: compat
   pull_request:
     branches: [main]
     paths:
-      - compat_test.go
+      - compat*_test.go
       - config_test.go
       - contract_test.go
       - fake_process_test.go
-      - kea_container_test.go
+      - kea_*_test.go
       - recording_transport_test.go
       - testdata/kea-dhcp4.json
       - go.sum
@@ -67,11 +67,12 @@ jobs:
       - name: pull Kea
         run: docker pull --quiet "${KEA_IMAGE}" || { sleep 30; docker pull --quiet "${KEA_IMAGE}"; }
 
-      # The test starts Kea, and saves its log and replies under _artifacts.
+      # The tests start Kea, and save its log and replies under _artifacts,
+      # one directory per test.
       - name: compatibility test
         id: test
         run: >-
-          go test -tags compat -run '^TestARealKeaMeetsWhatTheExporterDependsOn$'
+          go test -tags compat -run '^TestARealKea'
           -count=1 -v -artifacts -outputdir "${RUNNER_TEMP}" .
 
       - name: name the artifact

@@ -36,10 +36,16 @@ particular numbers.
   corrected behaviour stays tested after the pin moves on. When the line the
   pull request does not move fails, the break is in `main`, not in the new
   Kea, so the pull request fails without an issue.
-- **What it leaves out.** The Kea under test has one subnet and no HA hook, so
-  the values of the allocation-failure and HA metrics stay covered by the unit
-  tests alone.
-- **The test starts its own Kea.** It runs each pinned image through
+- **What it leaves out.** The Kea under test has no HA hook and no failed
+  allocations, so the values of the allocation-failure and HA metrics stay
+  covered by the unit tests alone.
+- **A hook more, or none.** The subnet commands come from the `subnet_cmds`
+  hook, which a site may or may not load, so one test starts the Kea with
+  that hook and checks the subnet replies, and another starts it without and
+  checks how Kea refuses them and what `config-get` gives instead. The
+  exporter's own test runs without it: a Kea image that lacks the hook then
+  fails the subnet test alone, under its own name.
+- **The tests start their own Kea.** Each runs a pinned image through
   testcontainers-go, so a run on a laptop and a run in CI start, check and
   remove Kea the same way, and a run that is killed leaves no container
   behind: Ryuk, the library's reaper, removes it. CI turns Ryuk off, since

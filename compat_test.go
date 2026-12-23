@@ -9,7 +9,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -83,19 +82,11 @@ func readLeasePages(t *testing.T, client *kea.Client, held int) []leasePage {
 // "start", and returns the page Kea answers with.
 func readLeasePage(t *testing.T, client *kea.Client, from string) leasePage {
 	t.Helper()
-	arguments, err := json.Marshal(map[string]any{"from": from, "limit": leasePageSize})
-	if err != nil {
-		t.Fatalf("encode the page after %s: %v", from, err)
-	}
-	reply, err := client.Call(t.Context(), "lease4-get-page", arguments)
+	reply, err := callKeaErr(t, client, "lease4-get-page", map[string]any{"from": from, "limit": leasePageSize})
 	if err != nil {
 		t.Fatalf("read the lease page after %s: %v", from, err)
 	}
-	var page leasePage
-	if err := json.Unmarshal(reply, &page); err != nil {
-		t.Fatalf("decode the lease page after %s: %v", from, err)
-	}
-	return page
+	return decodeInto[leasePage](t, "lease4-get-page", reply)
 }
 
 // firstDifference returns where got and want first differ: the index and
