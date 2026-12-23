@@ -16,15 +16,15 @@ import (
 // the page the next request asks for, whether it is due, and who may ask.
 // The first read is not paced; each later one is spread over the refresh
 // interval at the rate of pages the read before needed, with at most one
-// read's pages due at once. One holder at a time may use it. Make one with
-// newLeaseReader; the zero value is not usable.
+// read's pages due at once. One holder of its slot at a time may use it.
+// Make one with newLeaseReader; the zero value is not usable.
 type leaseReader struct {
+	slot
+
 	interval time.Duration
 	limit    uint32
-	// held has room for one: the holder holds the slot.
-	held chan struct{}
 
-	// The fields below are touched only by the holder.
+	// The fields below are touched only by the slot's holder.
 
 	pace *rate.Limiter
 	// after is the address the next page starts after; not valid at the
@@ -39,26 +39,12 @@ type leaseReader struct {
 // nothing read yet.
 func newLeaseReader(interval time.Duration, limit uint32) *leaseReader {
 	return &leaseReader{
+		slot:     newSlot(),
 		interval: interval,
 		limit:    limit,
-		held:     make(chan struct{}, 1),
 		pace:     rate.NewLimiter(rate.Inf, 1),
 	}
 }
-
-// tryHold takes the reader for the caller and reports whether it could:
-// false while another holds it.
-func (r *leaseReader) tryHold() bool {
-	select {
-	case r.held <- struct{}{}:
-		return true
-	default:
-		return false
-	}
-}
-
-// release gives the reader back after tryHold.
-func (r *leaseReader) release() { <-r.held }
 
 // next returns the request for the next page, and true, when a page is due
 // at now, and takes that page's turn; otherwise false, taking nothing. A

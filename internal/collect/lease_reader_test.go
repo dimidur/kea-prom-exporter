@@ -34,24 +34,6 @@ func dueAt(reader *leaseReader, now time.Time, limit int) int {
 	return due
 }
 
-func TestOneHolderAtATimeHoldsTheReader(t *testing.T) {
-	// The reader can be held by one at a time, and again once released.
-
-	// Arrange
-	reader := newLeaseReader(time.Minute, 10)
-	first := reader.tryHold()
-
-	// Act
-	second := reader.tryHold()
-	reader.release()
-	afterRelease := reader.tryHold()
-
-	// Assert
-	if !first || second || !afterRelease {
-		t.Errorf("tryHold = %v, then %v while held, then %v after release; want true, false, true", first, second, afterRelease)
-	}
-}
-
 func TestThePagesOfAReadStartAtTheStartAndFollowEachOther(t *testing.T) {
 	// A read of the table asks for the first page, then each page after the
 	// last address of the one before, each with the reader's limit, and the

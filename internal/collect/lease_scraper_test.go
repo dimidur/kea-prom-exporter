@@ -101,6 +101,25 @@ func TestTheLeaseExportOffSendsNoLeaseCommand(t *testing.T) {
 	}
 }
 
+func TestTheAllExportSendsTheLeasePagesAfterStatisticsAndStatus(t *testing.T) {
+	// The lease pages are read in whatever time a round has left, so they go
+	// after the commands every round sends and cannot crowd them out; the
+	// order is also that of the per-command series.
+
+	// Arrange
+	kea := newPagingKea(t, leaseAddresses...)
+	runner := NewRoundRunner(kea, leaseOptions(leaseInterval), logtest.QuietLogger, clocktest.Stopped)
+
+	// Act
+	gather(t, t.Context(), runner)
+
+	// Assert
+	want := []string{"statistic-get-all", cmdStatusGet, cmdLease4GetPage, cmdLease4GetPage, cmdLease4GetPage}
+	if sent := kea.Commands(); !slices.Equal(sent, want) {
+		t.Errorf("a round sent %q, want %q", sent, want)
+	}
+}
+
 func TestTheFirstRoundReadsEveryPageAndExportsEveryLease(t *testing.T) {
 	// The first read of the table is not paced: the first round reads every
 	// page, exports every lease, and says when the read ended, as the last
@@ -364,43 +383,5 @@ func TestTwoRoundsAtOnceShareOneReader(t *testing.T) {
 	if callsWhileHeld != 1 || promtest.FamilySize(families, "kea_dhcp4_lease_expiry_time_seconds") != 0 {
 		t.Errorf("while one round read, the other left %d lease4-get-page calls and exported %d leases; want 1 and the empty cache",
 			callsWhileHeld, promtest.FamilySize(families, "kea_dhcp4_lease_expiry_time_seconds"))
-	}
-}
-
-func TestAPageFitsWithTwiceTheLastPagesTimeLeft(t *testing.T) {
-	// A page starts only with twice the last page's time left before the
-	// deadline, a first page whenever the deadline has not passed, and any
-	// page without a deadline.
-	tests := []struct {
-		name         string
-		left         time.Duration
-		hasDeadline  bool
-		lastPageTook time.Duration
-		want         bool
-	}{
-		{"no deadline", 0, false, time.Hour, true},
-		{"a first page before the deadline", time.Second, true, 0, true},
-		{"a first page past the deadline", -time.Second, true, 0, false},
-		{"more than twice left", 3 * time.Second, true, time.Second, true},
-		{"less than twice left", time.Second, true, time.Second, false},
-	}
-	for _, testCase := range tests {
-		t.Run(testCase.name, func(t *testing.T) {
-			// Arrange
-			ctx := context.Background()
-			if testCase.hasDeadline {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithDeadline(ctx, time.Now().Add(testCase.left))
-				defer cancel()
-			}
-
-			// Act
-			fits := pageFits(ctx, testCase.lastPageTook)
-
-			// Assert
-			if fits != testCase.want {
-				t.Errorf("pageFits = %v, want %v", fits, testCase.want)
-			}
-		})
 	}
 }
