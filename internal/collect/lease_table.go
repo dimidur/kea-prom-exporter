@@ -93,7 +93,6 @@ func (t *leaseTable) emit(out chan<- prometheus.Metric, selection leaseSelection
 		}
 	}
 	if snapshot.readEnded {
-		out <- prometheus.MustNewConstMetric(leaseTableReadTime, prometheus.GaugeValue,
-			float64(snapshot.readAt.UnixNano())/float64(time.Second))
+		out <- prometheus.MustNewConstMetric(leaseTableReadTime, prometheus.GaugeValue, unixSeconds(snapshot.readAt))
 	}
 }
