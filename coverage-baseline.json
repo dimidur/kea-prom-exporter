@@ -164,6 +164,27 @@
     "internal/collect/status_times.go": {
       "statements": 95
     },
+    "internal/collect/subnet_cache.go": {
+      "statements": 95
+    },
+    "internal/collect/subnet_config.go": {
+      "statements": 95
+    },
+    "internal/collect/subnet_identity.go": {
+      "statements": 95
+    },
+    "internal/collect/subnet_labels.go": {
+      "statements": 95
+    },
+    "internal/collect/subnet_metrics.go": {
+      "statements": 95
+    },
+    "internal/collect/subnet_reply.go": {
+      "statements": 95
+    },
+    "internal/collect/subnet_source.go": {
+      "statements": 95
+    },
     "internal/collect/unhandled.go": {
       "statements": 95
     },
@@ -171,6 +192,9 @@
       "statements": 95
     },
     "internal/collect/unhandled_noter.go": {
+      "statements": 95
+    },
+    "internal/collect/unix_time.go": {
       "statements": 95
     },
     "internal/kea/client.go": {
