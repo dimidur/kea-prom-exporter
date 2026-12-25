@@ -181,9 +181,9 @@ func TestDropReasonsPartitionTheDropTotalOnEveryCapture(t *testing.T) {
 func TestTheFailuresCaptureCarriesThePerSubnetAllocationFailKeys(t *testing.T) {
 	// The derived capture exists for the subnet[N].v4-allocation-fail* keys,
 	// which a healthy capture lacks (docs/explanation/metrics.md, "Allocation
-	// failures are two metrics"). They are deliberately not exported, so
-	// nothing in the output would notice if they vanished from the file; the
-	// capture's own content has to be checked.
+	// failures are two metrics"). This package guarantees the content of
+	// its captures, so a test that relies on these keys fails here, naming
+	// the capture, rather than far away in what the exporter makes of it.
 
 	// Arrange
 	statistics := Statistics[json.RawMessage](t, StatisticGetAllWithFailures)

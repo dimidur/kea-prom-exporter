@@ -1,9 +1,10 @@
 package collect
 
 // The options a round runner takes: which optional exports a round runs,
-// and how.
+// and how its exports differ from their defaults.
 //
-// One reason to change: an optional export is added, or what sets it.
+// One reason to change: an optional export or a setting of an export is
+// added, or what sets it.
 
 import (
 	"errors"
@@ -12,12 +13,24 @@ import (
 	"time"
 )
 
-// Options are the optional exports of a round, each off in the zero value.
+// Options are how a round exports: its optional exports, each off in the
+// zero value, and how its other exports differ from their defaults, each
+// at its default in the zero value.
 type Options struct {
 	// Leases is how Kea's leases are exported.
 	Leases LeaseOptions
 	// Subnets is how Kea's subnet identity is exported.
 	Subnets SubnetOptions
+	// Statistics is how Kea's statistics are exported.
+	Statistics StatisticsOptions
+}
+
+// StatisticsOptions are how Kea's statistics are exported.
+type StatisticsOptions struct {
+	// OmitAllocationFailureZeros leaves out each scope and cause of a
+	// configured subnet's allocation failures until Kea counts a failure
+	// under it; by default each is exported at 0 until then.
+	OmitAllocationFailureZeros bool
 }
 
 // SubnetOptions are how Kea's subnet identity is exported.

@@ -268,6 +268,7 @@ func TestFlagDefaultsAreTheDocumentedOnes(t *testing.T) {
 		{"subnet-info", "false"},
 		{"subnet-info-labels", ""},
 		{"subnet-info-refresh-interval", "5m0s"},
+		{"allocation-failure-zeros", "true"},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.flag, func(t *testing.T) {
@@ -292,6 +293,7 @@ func TestEnvNamesAreTheDocumentedOnes(t *testing.T) {
 
 	// Arrange
 	documented := []string{
+		"ALLOCATION_FAILURE_ZEROS",
 		"KEA_PASSWORD",
 		"KEA_PASSWORD_FILE",
 		"KEA_SERVICE",
@@ -458,6 +460,53 @@ func TestCollectOptionsCarryWhatTheSubnetFlagsSay(t *testing.T) {
 					testCase.wantExport, testCase.wantInterval, testCase.wantKeys)
 			}
 		})
+	}
+}
+
+func TestCollectOptionsCarryWhatTheZerosFlagSays(t *testing.T) {
+	// The round runner is built from these options alone, so a flag lost
+	// on the way is one the command line accepts and the exporter then
+	// ignores; with none set, a configured subnet's allocation failures are
+	// exported at 0 until Kea counts one.
+	tests := []struct {
+		name     string
+		args     []string
+		wantOmit bool
+	}{
+		{"the default", nil, false},
+		{"turned off", []string{"--allocation-failure-zeros=false"}, true},
+		{"turned on by value", []string{"--allocation-failure-zeros=true"}, false},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			_, opts := parsedOptions(t, testCase.args...)
+
+			// Act
+			options, err := opts.collectOptions()
+
+			// Assert
+			if err != nil || options.Statistics.OmitAllocationFailureZeros != testCase.wantOmit {
+				t.Errorf("collectOptions = %+v, %v; want OmitAllocationFailureZeros %v", options.Statistics, err, testCase.wantOmit)
+			}
+		})
+	}
+}
+
+func TestTheEnvironmentTurnsTheZerosOff(t *testing.T) {
+	// A container is configured by its environment, so the flag is read
+	// from its variable as the documented table says.
+
+	// Arrange
+	flags, opts := parsedOptions(t)
+	env := envOf(map[string]string{"ALLOCATION_FAILURE_ZEROS": "false"})
+
+	// Act
+	problems := applyEnv(flags, env)
+
+	// Assert
+	if len(problems) != 0 || opts.allocationFailureZeros {
+		t.Errorf("problems %v, allocation-failure-zeros %v; want none, false", problems, opts.allocationFailureZeros)
 	}
 }
 

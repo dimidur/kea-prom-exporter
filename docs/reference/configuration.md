@@ -29,6 +29,7 @@ as an unknown flag is.
 | `--subnet-info` | `SUBNET_INFO` | `false` | exports `kea_dhcp4_subnet_info`, each subnet's identity, read from Kea and cached; with Kea's `libdhcp_subnet_cmds.so` hook from `subnet4-list`, without it from `config-get`, Kea's whole configuration, secrets included; with `--subnet-info-labels` set, one `subnet4-get` per subnet when the configuration changed, as many in each scrape as fit its time, over as many scrapes as that takes; `false` sends no subnet command |
 | `--subnet-info-labels` | `SUBNET_INFO_LABELS` | *(empty)* | user-context keys, separated by commas, each a label named `context_` followed by the key, a character a label name cannot hold as `_`; keys that come out alike are numbered `_conflict1`, `_conflict2`, each renaming logged at startup with `--subnet-info`; spaces around a key and empty keys are left out, and a key cannot hold a comma |
 | `--subnet-info-refresh-interval` | `SUBNET_INFO_REFRESH_INTERVAL` | `5m` | how long after a read of Kea's subnet identity the next is due; 0 or less is refused at startup with exit 1 |
+| `--allocation-failure-zeros` | `ALLOCATION_FAILURE_ZEROS` | `true` | exports each scope and cause of a configured subnet's allocation failures at 0 until Kea counts a failure under it; `false` leaves it out until then, for a server with many subnets |
 | `--version` | *(none)* | *(none)* | prints build identity and exits; deliberately has no env form |
 
 Credentials in `--kea-url`, as in `http://user:password@host:8001/`, are

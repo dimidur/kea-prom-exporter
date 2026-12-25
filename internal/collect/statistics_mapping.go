@@ -88,35 +88,60 @@ var exactStatisticNames = map[string]statisticMapping{
 	"pkt4-duplicate":         {metric: metricDropReason, fixedLabels: []string{"duplicate"}},
 }
 
-// subnetSuffixes covers the suffix of a `subnet[N].<suffix>` key: the
-// metric its statistic is exported as, labelled with the subnet ID alone.
-//
-// Allocation failures are handled on the global keys instead; see
-// exactStatisticNames.
-var subnetSuffixes = map[string]*statisticMetric{
-	"assigned-addresses": metricAddressesAssigned,
-	"total-addresses":    metricAddressesCapacity,
-	"declined-addresses": metricAddressesDeclined,
+// subnetMapping is what the statistic of a `subnet[N].<suffix>` key is
+// exported as: its mapping, labelled with the subnet ID before its fixed
+// labels, and whether Kea reports it for a subnet only from the subnet's
+// first count, so that a configured subnet Kea leaves it out for is
+// exported at 0 (statistics_unreported.go).
+type subnetMapping struct {
+	statisticMapping
+	zeroUntilReported bool
+}
+
+// bySubnet is the mapping of a per-subnet statistic exported as metric, a
+// nil one for a statistic deliberately not exported, labelled with the
+// subnet ID and then fixedLabels.
+func bySubnet(metric *statisticMetric, fixedLabels ...string) subnetMapping {
+	return subnetMapping{statisticMapping: statisticMapping{metric: metric, fixedLabels: fixedLabels}}
+}
+
+// bySubnetFromFirstCount is bySubnet(metric, fixedLabels...) for a
+// statistic Kea reports for a subnet only from its first count, so exported
+// at 0 for a configured subnet until then.
+func bySubnetFromFirstCount(metric *statisticMetric, fixedLabels ...string) subnetMapping {
+	mapping := bySubnet(metric, fixedLabels...)
+	mapping.zeroUntilReported = true
+	return mapping
+}
+
+// subnetSuffixes covers the suffix of a `subnet[N].<suffix>` key: what its
+// statistic is exported as.
+var subnetSuffixes = map[string]subnetMapping{
+	"assigned-addresses": bySubnet(metricAddressesAssigned),
+	"total-addresses":    bySubnet(metricAddressesCapacity),
+	"declined-addresses": bySubnet(metricAddressesDeclined),
 
 	// Breakdowns of the lifetime counters in exactStatisticNames
 	// (docs/explanation/metrics.md, "Counters Kea resets on reconfiguration").
-	"cumulative-assigned-addresses": metricAssignmentsBySubnet,
-	"reclaimed-leases":              metricLeasesReclaimedBySubnet,
-	"reclaimed-declined-addresses":  metricDeclinedReclaimedBySubnet,
+	"cumulative-assigned-addresses": bySubnet(metricAssignmentsBySubnet),
+	"reclaimed-leases":              bySubnet(metricLeasesReclaimedBySubnet),
+	"reclaimed-declined-addresses":  bySubnet(metricDeclinedReclaimedBySubnet),
 
 	// Exported per subnet only: their server-wide keys are the sum, not
 	// exported in exactStatisticNames.
-	"v4-lease-reuses":          metricLeaseReuses,
-	"v4-reservation-conflicts": metricReservationConflicts,
+	"v4-lease-reuses":          bySubnet(metricLeaseReuses),
+	"v4-reservation-conflicts": bySubnet(metricReservationConflicts),
 
-	// Per-subnet allocation failures: the server-wide ones are exported
-	// instead (docs/explanation/metrics.md, "Allocation failures are two
-	// metrics").
-	"v4-allocation-fail-shared-network": notExportedMetric,
-	"v4-allocation-fail-subnet":         notExportedMetric,
-	"v4-allocation-fail-no-pools":       notExportedMetric,
-	"v4-allocation-fail":                notExportedMetric,
-	"v4-allocation-fail-classes":        notExportedMetric,
+	// Breakdowns of the server-wide allocation failures, as the same two
+	// metrics (docs/explanation/metrics.md, "Allocation failures are two
+	// metrics"), which Kea reports for a subnet only from its first.
+	"v4-allocation-fail-shared-network": bySubnetFromFirstCount(metricAllocFailBySubnetAndScope, "shared-network"),
+	"v4-allocation-fail-subnet":         bySubnetFromFirstCount(metricAllocFailBySubnetAndScope, "subnet"),
+	"v4-allocation-fail-no-pools":       bySubnetFromFirstCount(metricAllocFailBySubnetAndCause, "no-pools"),
+	"v4-allocation-fail":                bySubnetFromFirstCount(metricAllocFailBySubnetAndCause, "attempts-exhausted"),
+
+	// Counts the same failures as the by-cause metric, as server-wide.
+	"v4-allocation-fail-classes": bySubnet(notExportedMetric),
 }
 
 // packetSuffixes covers the suffix of a `pkt4-<op><suffix>` key: the metric
@@ -138,10 +163,11 @@ func exportedStatisticMetrics() []*statisticMetric {
 	for _, entry := range exactStatisticNames {
 		add(entry.metric)
 	}
-	for _, table := range []map[string]*statisticMetric{subnetSuffixes, packetSuffixes} {
-		for _, exported := range table {
-			add(exported)
-		}
+	for _, entry := range subnetSuffixes {
+		add(entry.metric)
+	}
+	for _, exported := range packetSuffixes {
+		add(exported)
 	}
 	slices.SortFunc(metrics, func(left, right *statisticMetric) int { return strings.Compare(left.name, right.name) })
 	return metrics

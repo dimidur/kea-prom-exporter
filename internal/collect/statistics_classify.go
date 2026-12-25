@@ -92,12 +92,20 @@ func classifySubnetStatistic(key string) statisticClassification {
 	if strings.HasPrefix(rest, "pool[") {
 		return notExportedStatistic
 	}
-	if target, ok := subnetSuffixes[rest]; ok {
+	if entry, ok := subnetSuffixes[rest]; ok {
 		// subnetID may be empty for a malformed `subnet[]` key. The label is
-		// still emitted, because the metric has one either way.
-		return statisticClassificationOf(target, []string{subnetID})
+		// still emitted, because the metric has one either way. A new slice,
+		// so the labels never share the table's.
+		return statisticClassificationOf(entry.metric, append([]string{subnetID}, entry.fixedLabels...))
 	}
 	return unmappedStatistic
+}
+
+// subnetStatisticKey is the `subnet[N].<suffix>` key Kea reports the
+// statistic suffix of the subnet with the ID subnetID under, the form
+// classifySubnetStatistic reads.
+func subnetStatisticKey(subnetID, suffix string) string {
+	return "subnet[" + subnetID + "]." + suffix
 }
 
 // classifyPacketStatistic handles `pkt4-<op><suffix>` for each suffix of

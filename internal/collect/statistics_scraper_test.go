@@ -198,17 +198,19 @@ func TestAMappedStatisticWithNoValueIsLeftOutNotUnhandled(t *testing.T) {
 	// mapping is complete, so counting it as unhandled would send the reader
 	// looking for a gap that does not exist.
 	tests := []struct {
-		name, samples string
+		name    string
+		samples []any
 	}{
-		{"empty sample list", `[]`},
-		{"null value", `[[null,"2026-08-02 20:04:57.754194"]]`},
+		{"empty sample list", []any{}},
+		{"null value", keaSamples(nil)},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			// Arrange
-			arguments := json.RawMessage(`{
-			  "subnet[1].assigned-addresses":` + testCase.samples + `,
-			  "subnet[1].total-addresses":[[256,"2026-08-02 20:04:57.754194"]]}`)
+			// Arrange: the real capture, subnet 1's assigned gauge with no
+			// value beside its capacity.
+			arguments := derivedStatistics(t, func(stats map[string]any) {
+				stats["subnet[1].assigned-addresses"] = testCase.samples
+			})
 			logger, records := logtest.CapturingLogger(slog.LevelDebug)
 			unhandled := &collecttest.KeyRecorder{}
 			collector := statisticsCollectorCountingIn(unhandled, arguments)
@@ -241,28 +243,27 @@ func TestRemovedSubnetsLeaveOutTheirAssignedGauge(t *testing.T) {
 	// subnet's assigned gauge is left out"). The left-out gauge is not read
 	// either: its unreadable value would otherwise count as unhandled.
 
-	// Arrange: subnet 1 configured, subnet 2 removed with leases remaining.
-	arguments := json.RawMessage(`{
-	  "subnet[1].total-addresses":[[121,"2026-08-02 20:04:57.754194"]],
-	  "subnet[1].assigned-addresses":[[23,"2026-08-02 20:04:57.754194"]],
-	  "subnet[1].declined-addresses":[[1,"2026-08-02 20:04:57.754194"]],
-	  "subnet[2].assigned-addresses":[["text","2026-08-02 20:04:57.754194"]],
-	  "subnet[2].declined-addresses":[[3,"2026-08-02 20:04:57.754194"]],
-	  "subnet[2].reclaimed-leases":[[4,"2026-08-02 20:04:57.754194"]],
-	  "subnet[2].v4-lease-reuses":[[7,"2026-08-02 20:04:57.754194"]]}`)
+	// Arrange: the real capture, its subnet 1 configured, with subnet 2
+	// removed and leases of it remaining, its assigned gauge unreadable.
+	arguments := derivedStatistics(t, func(stats map[string]any) {
+		stats["subnet[2].assigned-addresses"] = keaSamples("text")
+		stats["subnet[2].declined-addresses"] = keaSamples(3)
+		stats["subnet[2].reclaimed-leases"] = keaSamples(4)
+		stats["subnet[2].v4-lease-reuses"] = keaSamples(7)
+	})
 	unhandled := &collecttest.KeyRecorder{}
 	collector := statisticsCollectorCountingIn(unhandled, arguments)
 
 	// Act
 	families := promtest.Gather(t, collector)
 
-	// Assert
+	// Assert: subnet 1's values are the capture's.
 	want := map[string]map[string]float64{
 		"kea_dhcp4_addresses_assigned":               {"1": 23},
-		"kea_dhcp4_addresses_declined":               {"1": 1, "2": 3},
+		"kea_dhcp4_addresses_declined":               {"1": 0, "2": 3},
 		"kea_dhcp4_addresses_capacity":               {"1": 121},
-		"kea_dhcp4_leases_reclaimed_by_subnet_total": {"2": 4},
-		"kea_dhcp4_lease_reuses_total":               {"2": 7},
+		"kea_dhcp4_leases_reclaimed_by_subnet_total": {"1": 25, "2": 4},
+		"kea_dhcp4_lease_reuses_total":               {"1": 83712, "2": 7},
 	}
 	for name, wantValues := range want {
 		if got := promtest.ValuesByLabel(families, name, "subnet"); !maps.Equal(got, wantValues) {
@@ -279,22 +280,24 @@ func TestNoConfiguredSubnetLeavesOutEveryAssignedGauge(t *testing.T) {
 	// every assigned-addresses gauge belongs to a removed subnet; the declined
 	// gauge stays, and the scrape itself is healthy.
 
-	// Arrange
-	arguments := json.RawMessage(`{
-	  "subnet[3].assigned-addresses":[[5,"2026-08-02 20:04:57.754194"]],
-	  "subnet[3].declined-addresses":[[2,"2026-08-02 20:04:57.754194"]],
-	  "pkt4-received":[[10,"2026-08-02 20:04:57.754194"]]}`)
+	// Arrange: the real capture without subnet 1's capacity, and a subnet 3
+	// with leases remaining.
+	arguments := derivedStatistics(t, func(stats map[string]any) {
+		delete(stats, "subnet[1].total-addresses")
+		stats["subnet[3].assigned-addresses"] = keaSamples(5)
+		stats["subnet[3].declined-addresses"] = keaSamples(2)
+	})
 	collector := statisticsCollectorOf(arguments)
 
 	// Act
 	families := promtest.Gather(t, collector)
 
-	// Assert
+	// Assert: subnet 1's declined value is the capture's.
 	if got := promtest.ValuesByLabel(families, "kea_dhcp4_addresses_assigned", "subnet"); len(got) != 0 {
 		t.Errorf("kea_dhcp4_addresses_assigned = %v, want no series", got)
 	}
-	if got := promtest.ValuesByLabel(families, "kea_dhcp4_addresses_declined", "subnet"); !maps.Equal(got, map[string]float64{"3": 2}) {
-		t.Errorf("kea_dhcp4_addresses_declined = %v, want map[3:2]", got)
+	if got := promtest.ValuesByLabel(families, "kea_dhcp4_addresses_declined", "subnet"); !maps.Equal(got, map[string]float64{"1": 0, "3": 2}) {
+		t.Errorf("kea_dhcp4_addresses_declined = %v, want map[1:0 3:2]", got)
 	}
 	if outcome := collector.outcome(cmdStatisticGetAll); outcome.kind != succeeded {
 		t.Errorf("statistic-get-all went %+v, want succeeded", outcome)
@@ -306,11 +309,12 @@ func TestOnlyAMappedStatisticHasItsValueRead(t *testing.T) {
 	// drift worth counting. A statistic deliberately not exported is left
 	// out whatever it holds, so its value type is no reason to report it.
 
-	// Arrange
-	arguments := json.RawMessage(`{
-	  "subnet[1].total-addresses":[[121,"2026-08-02 20:04:57.754194"]],
-	  "subnet[1].assigned-addresses":[["text","2026-08-02 20:04:57.754194"]],
-	  "pkt4-received":[["text","2026-08-02 20:04:57.754194"]]}`)
+	// Arrange: the real capture, a mapped statistic and one not exported
+	// reported as text.
+	arguments := derivedStatistics(t, func(stats map[string]any) {
+		stats["subnet[1].assigned-addresses"] = keaSamples("text")
+		stats["pkt4-received"] = keaSamples("text")
+	})
 	unhandled := &collecttest.KeyRecorder{}
 	collector := statisticsCollectorCountingIn(unhandled, arguments)
 
@@ -328,11 +332,10 @@ func TestAMalformedSubnetKeyDoesNotFailTheScrape(t *testing.T) {
 	// one, which would duplicate the real key's series and fail the scrape
 	// (docs/explanation/metrics.md, "Defensive choices").
 
-	// Arrange
-	arguments := json.RawMessage(`{
-	  "subnet[1].total-addresses":[[121,"2026-08-02 20:04:57.754194"]],
-	  "subnet[1].assigned-addresses":[[23,"2026-08-02 20:04:57.754194"]],
-	  "subnet[1]_assigned-addresses":[[23,"2026-08-02 20:04:57.754194"]]}`)
+	// Arrange: the real capture, with a key that resembles one of its own.
+	arguments := derivedStatistics(t, func(stats map[string]any) {
+		stats["subnet[1]_assigned-addresses"] = keaSamples(23)
+	})
 	unhandled := &collecttest.KeyRecorder{}
 	collector := statisticsCollectorCountingIn(unhandled, arguments)
 
@@ -483,6 +486,146 @@ kea_dhcp4_allocation_failures_by_scope_total{scope="subnet"} 0
 		"kea_dhcp4_allocation_failures_by_scope_total",
 		"kea_dhcp4_allocation_failures_by_cause_total"); err != nil {
 		t.Errorf("allocation failures on a healthy server: %v", err)
+	}
+}
+
+// subnetAllocationFailureFamilies are the per-subnet allocation-failure
+// families.
+var subnetAllocationFailureFamilies = []string{
+	"kea_dhcp4_allocation_failures_by_subnet_and_cause_total",
+	"kea_dhcp4_allocation_failures_by_subnet_and_scope_total",
+}
+
+// subnetAllocationFailureExposition is the text exposition of the
+// per-subnet allocation-failure families, with their help, for the series
+// written in byCause and byScope, each a line without its metric name, such
+// as `{cause="no-pools",subnet="1"} 0`.
+func subnetAllocationFailureExposition(byCause, byScope []string) string {
+	var text strings.Builder
+	text.WriteString(`# HELP kea_dhcp4_allocation_failures_by_subnet_and_cause_total The same address allocation failures as kea_dhcp4_allocation_failures_by_cause_total, by subnet: never add the two, nor this to kea_dhcp4_allocation_failures_by_subnet_and_scope_total, a second partition of the same failures. Each cause of a configured subnet Kea has counted no failure under is exported at 0 by default. A failure in a shared network counts against one of its subnets, which can change from one failure to the next, so sum them over the network.
+# TYPE kea_dhcp4_allocation_failures_by_subnet_and_cause_total counter
+`)
+	for _, series := range byCause {
+		text.WriteString("kea_dhcp4_allocation_failures_by_subnet_and_cause_total" + series + "\n")
+	}
+	text.WriteString(`# HELP kea_dhcp4_allocation_failures_by_subnet_and_scope_total The same address allocation failures as kea_dhcp4_allocation_failures_by_scope_total, by subnet: never add the two. Each scope of a configured subnet Kea has counted no failure under is exported at 0 by default. A failure in a shared network counts against one of its subnets, which can change from one failure to the next, so sum them over the network.
+# TYPE kea_dhcp4_allocation_failures_by_subnet_and_scope_total counter
+`)
+	for _, series := range byScope {
+		text.WriteString("kea_dhcp4_allocation_failures_by_subnet_and_scope_total" + series + "\n")
+	}
+	return text.String()
+}
+
+func TestAHealthyServerExportsEachConfiguredSubnetsAllocationFailuresAtZero(t *testing.T) {
+	// Kea reports a subnet's allocation failures only from its first, so
+	// without a 0 a healthy server has no per-subnet series and an alert
+	// cannot tell "no failures" from "exporter broken"
+	// (docs/explanation/metrics.md, "Allocation failures are two metrics").
+	// A zero is the exporter's, not drift, so it is not noted as unhandled.
+
+	// Arrange: the real capture, a healthy server with subnet 1 configured.
+	unhandled := &collecttest.KeyRecorder{}
+	collector := statisticsCollectorCountingIn(unhandled, keatest.Arguments(t, keatest.StatisticGetAll))
+	expected := subnetAllocationFailureExposition(
+		[]string{`{cause="attempts-exhausted",subnet="1"} 0`, `{cause="no-pools",subnet="1"} 0`},
+		[]string{`{scope="shared-network",subnet="1"} 0`, `{scope="subnet",subnet="1"} 0`})
+
+	// Act + Assert: the Act is the Gather inside CollectAndCompare.
+	if err := testutil.CollectAndCompare(collector, strings.NewReader(expected), subnetAllocationFailureFamilies...); err != nil {
+		t.Errorf("per-subnet allocation failures on a healthy server: %v", err)
+	}
+	if len(unhandled.Keys) != 0 {
+		t.Errorf("noted %q as unhandled, want nothing: a zero is not drift", unhandled.Keys)
+	}
+}
+
+func TestPerSubnetAllocationFailuresAreExportedAsKeaCountsThem(t *testing.T) {
+	// A subnet Kea has counted failures for is exported at Kea's values,
+	// each partition summing to the same failures as its server-wide
+	// metric (4+6 == 3+7, as TestAllocationFailureMetricsAgainstAFailingServer
+	// pins server-wide); the by-class count is not exported
+	// (docs/explanation/metrics.md, "Allocation failures are two metrics").
+
+	// Arrange: the capture derived with failures in subnet 1.
+	collector := statisticsCollectorOf(keatest.Arguments(t, keatest.StatisticGetAllWithFailures))
+	expected := subnetAllocationFailureExposition(
+		[]string{`{cause="attempts-exhausted",subnet="1"} 7`, `{cause="no-pools",subnet="1"} 3`},
+		[]string{`{scope="shared-network",subnet="1"} 4`, `{scope="subnet",subnet="1"} 6`})
+
+	// Act + Assert: the Act is the Gather inside CollectAndCompare.
+	if err := testutil.CollectAndCompare(collector, strings.NewReader(expected), subnetAllocationFailureFamilies...); err != nil {
+		t.Errorf("per-subnet allocation failures: %v", err)
+	}
+}
+
+func TestOnlyTheFailuresKeaLeavesOutAreZeroed(t *testing.T) {
+	// Kea's value wins over a zero, and a key Kea reports with no value is
+	// left out as any mapped statistic with no value is
+	// (TestAMappedStatisticWithNoValueIsLeftOutNotUnhandled), not exported
+	// as a confident 0.
+
+	// Arrange: the real capture, its subnet 1 with failures by scope and
+	// cause counted, and the no-pools cause reported with no value.
+	collector := statisticsCollectorOf(derivedStatistics(t, func(stats map[string]any) {
+		stats["subnet[1].v4-allocation-fail-subnet"] = keaSamples(2)
+		stats["subnet[1].v4-allocation-fail"] = keaSamples(2)
+		stats["subnet[1].v4-allocation-fail-no-pools"] = []any{}
+	}))
+	expected := subnetAllocationFailureExposition(
+		[]string{`{cause="attempts-exhausted",subnet="1"} 2`},
+		[]string{`{scope="shared-network",subnet="1"} 0`, `{scope="subnet",subnet="1"} 2`})
+
+	// Act + Assert: the Act is the Gather inside CollectAndCompare.
+	if err := testutil.CollectAndCompare(collector, strings.NewReader(expected), subnetAllocationFailureFamilies...); err != nil {
+		t.Errorf("per-subnet allocation failures: %v", err)
+	}
+}
+
+func TestARemovedSubnetsFailuresAreExportedButNeverZeroed(t *testing.T) {
+	// Kea keeps a removed subnet's failure counts until it restarts, real
+	// counts that keep the per-subnet sums equal to the server-wide ones,
+	// so they are exported as Kea reports them; but a subnet Kea no longer
+	// configures gets no zero, or a removal would add series
+	// (docs/explanation/metrics.md, "A removed subnet's assigned gauge is
+	// left out").
+
+	// Arrange: the real capture, its subnet 1 configured, and subnet 2
+	// removed after a failure.
+	collector := statisticsCollectorOf(derivedStatistics(t, func(stats map[string]any) {
+		stats["subnet[2].v4-allocation-fail-subnet"] = keaSamples(5)
+		stats["subnet[2].v4-allocation-fail"] = keaSamples(5)
+	}))
+	expected := subnetAllocationFailureExposition(
+		[]string{`{cause="attempts-exhausted",subnet="1"} 0`, `{cause="attempts-exhausted",subnet="2"} 5`, `{cause="no-pools",subnet="1"} 0`},
+		[]string{`{scope="shared-network",subnet="1"} 0`, `{scope="subnet",subnet="1"} 0`, `{scope="subnet",subnet="2"} 5`})
+
+	// Act + Assert: the Act is the Gather inside CollectAndCompare.
+	if err := testutil.CollectAndCompare(collector, strings.NewReader(expected), subnetAllocationFailureFamilies...); err != nil {
+		t.Errorf("per-subnet allocation failures: %v", err)
+	}
+}
+
+func TestWithZerosOffOnlyTheFailuresKeaReportsAreExported(t *testing.T) {
+	// --allocation-failure-zeros=false exports only what Kea reports, for
+	// a server whose many subnets make the zeros costly; a failure Kea
+	// counts is still exported.
+
+	// Arrange: the real capture, its subnet 1 configured with no failure,
+	// and a subnet 2 configured with one.
+	options := StatisticsOptions{OmitAllocationFailureZeros: true}
+	collector := statisticsCollectorWith(options, &collecttest.KeyRecorder{}, derivedStatistics(t, func(stats map[string]any) {
+		stats["subnet[2].total-addresses"] = keaSamples(11)
+		stats["subnet[2].v4-allocation-fail-subnet"] = keaSamples(1)
+		stats["subnet[2].v4-allocation-fail"] = keaSamples(1)
+	}))
+	expected := subnetAllocationFailureExposition(
+		[]string{`{cause="attempts-exhausted",subnet="2"} 1`},
+		[]string{`{scope="subnet",subnet="2"} 1`})
+
+	// Act + Assert: the Act is the Gather inside CollectAndCompare.
+	if err := testutil.CollectAndCompare(collector, strings.NewReader(expected), subnetAllocationFailureFamilies...); err != nil {
+		t.Errorf("per-subnet allocation failures with the zeros off: %v", err)
 	}
 }
 

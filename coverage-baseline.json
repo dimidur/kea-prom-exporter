@@ -155,6 +155,9 @@
     "internal/collect/statistics_scraper.go": {
       "statements": 95
     },
+    "internal/collect/statistics_unreported.go": {
+      "statements": 95
+    },
     "internal/collect/status_number.go": {
       "statements": 95
     },

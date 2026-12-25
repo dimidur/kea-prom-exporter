@@ -5,9 +5,10 @@ package main
 // The compatibility check of Kea's per-subnet allocation-failure
 // statistics: which keys Kea reports for a subnet and from when, which
 // subnet a failure counts against, and what keeps them, on a Kea of its own
-// whose pools the test fills before sending it DHCPDISCOVER packets. Each
-// property is a subtest; the replies are saved to the test's
-// t.ArtifactDir(), formatted as fixtures, for captures to be taken from.
+// whose pools the test fills before sending it DHCPDISCOVER packets; and
+// what an exporter round exports for them. Each property is a subtest; the
+// replies are saved to the test's t.ArtifactDir(), formatted as fixtures,
+// for captures to be taken from.
 
 import (
 	"encoding/json"
@@ -24,6 +25,8 @@ import (
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
+	"github.com/dimidur/kea-prom-exporter/internal/promtest"
+	dto "github.com/prometheus/client_model/go"
 )
 
 // The keys Kea counts a failed allocation under, after subnet[N]., each also
@@ -42,6 +45,24 @@ const (
 var allocationFailureKeys = []string{
 	failedInSubnet, failedInSharedNetwork, failedAfterAttempts, failedWithNoPools, failedByClass,
 }
+
+// exportedFailureFamilies are the exporter's per-subnet allocation-failure
+// families, each with the label it partitions the failures by, and
+// exportedFailureKeys the Kea key each value of that label stands for,
+// written out here rather than read from the exporter's mapping, so a
+// mapping bug cannot agree with itself.
+var (
+	exportedFailureFamilies = map[string]string{
+		"kea_dhcp4_allocation_failures_by_subnet_and_scope_total": "scope",
+		"kea_dhcp4_allocation_failures_by_subnet_and_cause_total": "cause",
+	}
+	exportedFailureKeys = map[string]string{
+		"subnet":             failedInSubnet,
+		"shared-network":     failedInSharedNetwork,
+		"attempts-exhausted": failedAfterAttempts,
+		"no-pools":           failedWithNoPools,
+	}
+)
 
 // poolLessSubnetID and poolLessPrefix are the subnet the test adds with
 // subnet4-add, with no pools: an ID no subnet of keaConfig has, and a prefix
@@ -213,6 +234,40 @@ func subnetFailures(stats map[string]sample, id int) map[string]sample {
 	return failures
 }
 
+// exportedFailures returns the series of exportedFailureFamilies in
+// families, each by the Kea key of its subnet it stands for, such as
+// subnet[1].v4-allocation-fail; a label value exportedFailureKeys lacks
+// fails t.
+func exportedFailures(t *testing.T, families []*dto.MetricFamily) map[string]float64 {
+	t.Helper()
+	exported := map[string]float64{}
+	for family, label := range exportedFailureFamilies {
+		for metric := range promtest.FamilyMetrics(families, family) {
+			labels := promtest.Labels(metric)
+			key, known := exportedFailureKeys[labels[label]]
+			if !known {
+				t.Fatalf("%s has the %s %q, which stands for no Kea key", family, label, labels[label])
+			}
+			exported[fmt.Sprintf("subnet[%s].%s", labels["subnet"], key)] = promtest.SampleValue(metric)
+		}
+	}
+	return exported
+}
+
+// wantedFailures returns, by key, what an export of the per-subnet
+// allocation failures of the subnets with the given IDs holds for stats:
+// Kea's value of each key exportedFailureKeys names, or 0 where Kea reports
+// none.
+func wantedFailures(stats map[string]sample, ids []int) map[string]float64 {
+	wanted := map[string]float64{}
+	for _, id := range ids {
+		for _, key := range exportedFailureKeys {
+			wanted[subnetKey(id, key)] = stats[subnetKey(id, key)].value
+		}
+	}
+	return wanted
+}
+
 // settledStatistics returns Kea's statistics, read through client, once two
 // reads in a row agree, values and times alike, so no failure is read half
 // counted; statistics that never settle fail t.
@@ -304,9 +359,10 @@ func TestARealKeaCountsAllocationFailuresAsAPerSubnetExportNeeds(t *testing.T) {
 		// Kea reports a subnet's failure keys only from its first failure,
 		// and the server-wide ones from startup, as
 		// docs/explanation/metrics.md, "Allocation failures are two
-		// metrics", says. An export with 0 for a configured subnet needs both: a Kea that
-		// started a subnet's keys at 0 would need no zeroes, and one that
-		// left out the server-wide ones would need them there too.
+		// metrics", says. An export with 0 for a configured subnet needs
+		// both: a Kea that started a subnet's keys at 0 would need no
+		// zeros, and one that left out the server-wide ones would need them
+		// there too.
 
 		// Arrange: the parent's Kea, which has had no DHCP traffic.
 
@@ -326,6 +382,23 @@ func TestARealKeaCountsAllocationFailuresAsAPerSubnetExportNeeds(t *testing.T) {
 			if got, ok := stats[key]; !ok || got.value != 0 {
 				t.Errorf("Kea reports the server-wide %s as %v (present %v), want 0 from startup", key, got.value, ok)
 			}
+		}
+	})
+	t.Run("an_exporter_round_exports_each_configured_subnets_failures_at_zero", func(t *testing.T) {
+		// Kea has reported no subnet's failures yet, so the exporter's
+		// per-subnet series are its own zeros, one for each scope and
+		// cause of each subnet Kea is configured with.
+
+		// Arrange
+		runner, _, _ := newCompatRound(t, settings, newRecordingTransport(t.ArtifactDir(), http.DefaultTransport))
+		want := wantedFailures(map[string]sample{}, subnetIDs(subnets))
+
+		// Act
+		got := exportedFailures(t, gatherRound(t, runner, settings))
+
+		// Assert
+		if !maps.Equal(got, want) {
+			t.Errorf("the exporter's per-subnet failures are %v, want %v", got, want)
 		}
 	})
 	t.Run("a_failure_in_a_full_subnet_counts_against_it_by_subnet_scope_and_attempts", func(t *testing.T) {
@@ -416,6 +489,24 @@ func TestARealKeaCountsAllocationFailuresAsAPerSubnetExportNeeds(t *testing.T) {
 			t.Errorf("the network's subnets have %v %s, want the server-wide %v, above 0", inNetwork, failedInSharedNetwork, want)
 		}
 	})
+	t.Run("an_exporter_round_exports_keas_per_subnet_failures", func(t *testing.T) {
+		// After failures in a subnet of its own, one without pools and a
+		// shared network, the exporter's per-subnet series are Kea's
+		// counts where Kea reports them and 0 for the rest, for every
+		// configured subnet.
+
+		// Arrange
+		runner, _, _ := newCompatRound(t, settings, newRecordingTransport(t.ArtifactDir(), http.DefaultTransport))
+		want := wantedFailures(settledStatistics(t, client), everyID)
+
+		// Act
+		got := exportedFailures(t, gatherRound(t, runner, settings))
+
+		// Assert
+		if !maps.Equal(got, want) {
+			t.Errorf("the exporter's per-subnet failures are %v, want Kea's %v", got, want)
+		}
+	})
 	t.Run("the_per_subnet_failures_add_up_to_the_server_wide_ones", func(t *testing.T) {
 		// Kea counts each failure server-wide and against one subnet, so a
 		// sum over subnets equals the server-wide count: the two levels
@@ -445,7 +536,7 @@ func TestARealKeaCountsAllocationFailuresAsAPerSubnetExportNeeds(t *testing.T) {
 		// Kea deletes and recreates a subnet's lease counters on every
 		// configuration change (docs/explanation/metrics.md, "Counters Kea
 		// resets on reconfiguration") but leaves its failure keys as they
-		// are, so an export's zeroes never stand in for a failure count
+		// are, so an export's zeros never stand in for a failure count
 		// across a change. The cumulative-assigned-addresses Kea recreates
 		// is the control that the change took place.
 
@@ -482,7 +573,7 @@ func TestARealKeaCountsAllocationFailuresAsAPerSubnetExportNeeds(t *testing.T) {
 		// Kea keeps a removed subnet's failure keys until it restarts,
 		// while its total-addresses goes with it; an export that reports
 		// them as Kea does keeps its per-subnet sums equal to the
-		// server-wide ones, and stops its zeroes for the subnet with its
+		// server-wide ones, and stops its zeros for the subnet with its
 		// total-addresses.
 
 		// Arrange
