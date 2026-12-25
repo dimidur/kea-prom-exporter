@@ -48,22 +48,16 @@ func (s statusScraper) Describe(out chan<- *prometheus.Desc) {
 }
 
 // Scrape sends status-get through recorder and the metrics its reply
-// yields, logging to log. A reply that cannot be read fails the command. A
-// health field that cannot be read costs only its own metrics, and is
-// counted; an HA list that cannot be read costs every HA metric and fails
-// the command, but the daemon's health fields are still sent.
-func (s statusScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, out chan<- prometheus.Metric, log *slog.Logger) {
-	s.scrapeReturningHAList(ctx, recorder, out, log)
-}
-
-// scrapeReturningHAList sends status-get and the metrics its reply yields as
-// Scrape does, and returns the reply's HA list, with read false when
-// status-get failed or its HA list could not be read.
-func (s statusScraper) scrapeReturningHAList(ctx context.Context, recorder *outcomeRecorder, out chan<- prometheus.Metric, log *slog.Logger) (relationships []relationship, read bool) {
+// yields, logging to log, and leaves the reply's HA list in readings. A
+// reply that cannot be read fails the command. A health field that cannot
+// be read costs only its own metrics, and is counted; an HA list that
+// cannot be read costs every HA metric and fails the command, but the
+// daemon's health fields are still sent.
+func (s statusScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, readings *roundReadings, out chan<- prometheus.Metric, log *slog.Logger) {
 	defer s.counter.Emit(out)
 	arguments, err := decode[map[string]json.RawMessage](ctx, recorder, cmdStatusGet)
 	if err != nil {
-		return nil, false
+		return
 	}
 	// Kea's times are as of its reply, which has just arrived.
 	now := s.now()
@@ -75,6 +69,7 @@ func (s statusScraper) scrapeReturningHAList(ctx context.Context, recorder *outc
 	emitThreading(out, arguments, unhandled)
 	if haErr != nil {
 		recorder.Fail(cmdStatusGet, unreadable(cmdStatusGet, haErr))
+		return
 	}
-	return relationships, haErr == nil
+	readings.haList, readings.haListRead = relationships, true
 }

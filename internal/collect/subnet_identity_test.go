@@ -44,7 +44,7 @@ func errorOf[Decoded any](decode func(json.RawMessage) (Decoded, error)) func(js
 
 // readDetailError returns the error readSubnetDetail fails arguments with.
 func readDetailError(arguments json.RawMessage) error {
-	_, _, err := readSubnetDetail(arguments)
+	_, err := readSubnetDetail(arguments)
 	return err
 }
 

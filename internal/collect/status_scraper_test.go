@@ -239,25 +239,27 @@ func TestAMalformedHealthFieldCostsOnlyItsMetrics(t *testing.T) {
 	}
 }
 
-func TestAScrapeReturnsTheHAListItRead(t *testing.T) {
-	// The active export picks a scrape's leases by the HA list that scrape's
-	// status-get read: its relationships when it read one, and read false
+func TestAScrapeLeavesTheHAListItReadInTheRoundsReadings(t *testing.T) {
+	// The lease scraper later in the round picks the active export's leases
+	// by the HA list this status-get read, so the scrape leaves it in the
+	// round's readings: its relationships when it read one, and nothing read
 	// when status-get failed or its HA list could not be read, so that the
-	// scrape exports no lease as this server's. A reply without HA is a list
-	// read with no relationship.
+	// round exports no lease as this server's rather than every lease, or
+	// none, on a list it never had. A reply without HA is a list read with
+	// no relationship, which selects every lease.
 	tests := []struct {
-		name              string
-		arguments         func(t *testing.T) json.RawMessage
-		err               error
-		wantRelationships int
-		wantRead          bool
+		name      string
+		arguments func(t *testing.T) json.RawMessage
+		err       error
+		wantModes []string
+		wantRead  bool
 	}{
-		{"a hot-standby primary", statusCapture, nil, 1, true},
-		{"no HA", func(t *testing.T) json.RawMessage { return keatest.Arguments(t, keatest.StatusGetNoHA) }, nil, 0, true},
-		{"status-get failing", statusCapture, errKeaRestarting, 0, false},
+		{"a hot-standby primary", statusCapture, nil, []string{"hot-standby"}, true},
+		{"no HA", func(t *testing.T) json.RawMessage { return keatest.Arguments(t, keatest.StatusGetNoHA) }, nil, []string{}, true},
+		{"status-get failing", statusCapture, errKeaRestarting, []string{}, false},
 		{"an HA list that is not a list", func(t *testing.T) json.RawMessage {
 			return derivedStatus(t, func(arguments map[string]any) { arguments[haListField] = "not-a-list" })
-		}, nil, 0, false},
+		}, nil, []string{}, false},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -269,14 +271,19 @@ func TestAScrapeReturnsTheHAListItRead(t *testing.T) {
 			scraper := newStatusScraper(&collecttest.KeyRecorder{}, clocktest.Stopped)
 			recorder := newOutcomeRecorder(kea, scraper.Commands())
 			out := make(chan prometheus.Metric, 1000)
+			readings := &roundReadings{}
 
 			// Act
-			relationships, read := scraper.scrapeReturningHAList(t.Context(), recorder, out, logtest.QuietLogger)
+			scraper.Scrape(t.Context(), recorder, readings, out, logtest.QuietLogger)
 
 			// Assert
-			if len(relationships) != testCase.wantRelationships || read != testCase.wantRead {
-				t.Errorf("scrapeReturningHAList = %d relationships, read %v; want %d, %v",
-					len(relationships), read, testCase.wantRelationships, testCase.wantRead)
+			modes := []string{}
+			for _, read := range readings.haList {
+				modes = append(modes, read.HAMode)
+			}
+			if !slices.Equal(modes, testCase.wantModes) || readings.haListRead != testCase.wantRead {
+				t.Errorf("the readings hold relationships of modes %q, read %v; want %q, %v",
+					modes, readings.haListRead, testCase.wantModes, testCase.wantRead)
 			}
 		})
 	}

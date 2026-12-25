@@ -56,11 +56,11 @@ type RoundRunner struct {
 
 // NewRoundRunner returns the RoundRunner that scrapes caller with the
 // exporter's scrapers, those options turn on included, logging a failed
-// command to log and passing log to each scraper's Scrape, and reading the
-// time, for the round's duration and for any scraper that reports or paces
-// by time, from now.
+// command to log and passing log to each scraper as it is built and to its
+// Scrape, and reading the time, for the round's duration and for any
+// scraper that reports or paces by time, from now.
 func NewRoundRunner(caller Caller, options Options, log *slog.Logger, now func() time.Time) *RoundRunner {
-	return newRoundRunner(caller, newScrapers(options, now), log, now)
+	return newRoundRunner(caller, newScrapers(options, now, log), log, now)
 }
 
 // newRoundRunner returns the RoundRunner that scrapes caller with scrapers,
@@ -117,15 +117,17 @@ func (r *RoundRunner) describe(out chan<- *prometheus.Desc) {
 }
 
 // collect runs one round of its scrapers under ctx, each command sent through
-// the caller, and sends what the replies yield, followed by the round's own
+// the caller and each scraper reading what the replies of those before it
+// said, and sends what the replies yield, followed by the round's own
 // health metrics.
 func (r *RoundRunner) collect(ctx context.Context, out chan<- prometheus.Metric) {
 	start := r.now()
 
 	var commands []commandRound
+	readings := &roundReadings{}
 	for _, member := range r.scrapers {
 		recorder := newOutcomeRecorder(r.caller, member.declared())
-		member.scraper.Scrape(ctx, recorder, out, r.log)
+		member.scraper.Scrape(ctx, recorder, readings, out, r.log)
 		for _, health := range member.commands {
 			commands = append(commands, commandRound{health: health, outcome: recorder.outcome(health.name)})
 		}

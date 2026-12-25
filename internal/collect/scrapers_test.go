@@ -35,8 +35,8 @@ func gatherRound(t *testing.T, runner *collect.RoundRunner) []*dto.MetricFamily 
 }
 
 func TestARoundSendsStatisticsThenStatus(t *testing.T) {
-	// The order is the order of the per-command series and of the log lines
-	// of a failed scrape, and each scraper's command is the one Kea is sent.
+	// The order is that of the log lines of a failed scrape, and each
+	// scraper's command is the one Kea is sent.
 
 	// Arrange
 	kea := collecttest.HealthyKea(t)
@@ -49,6 +49,49 @@ func TestARoundSendsStatisticsThenStatus(t *testing.T) {
 	sent := kea.Commands()
 	if want := []string{"statistic-get-all", "status-get"}; !slices.Equal(sent, want) {
 		t.Errorf("a scrape sent %v, want %v", sent, want)
+	}
+}
+
+func TestEveryLeaseExportSendsItsCommandsInOneOrderOfImportance(t *testing.T) {
+	// A round sends its commands in one order of importance, whichever leases
+	// it exports: the statistics, then status-get, the health and HA state
+	// alerts are built on, then subnet identity, then the lease pages, which
+	// take whatever time is left. Were the active export to send the subnet
+	// commands first, a slow subnet read would eat into the time status-get
+	// has, and with it the HA list that picks the round's leases.
+	tests := []struct {
+		name   string
+		leases string
+	}{
+		{"the all lease export", "all"},
+		{"the active lease export", "active"},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			kea := collecttest.HealthyKea(t)
+			kea.Replies["list-commands"] = keatest.Arguments(t, keatest.ListCommands321)
+			kea.Replies["subnet4-list"] = keatest.Arguments(t, keatest.Subnet4List321)
+			kea.Replies["lease4-get-page"] = keatest.Arguments(t, keatest.Lease4GetPageEmpty321)
+			var leases collect.LeaseExport
+			if err := leases.UnmarshalText([]byte(testCase.leases)); err != nil {
+				t.Fatalf("set the lease export %q: %v", testCase.leases, err)
+			}
+			options := collect.Options{
+				Subnets: collect.SubnetOptions{Export: true, RefreshInterval: time.Minute},
+				Leases:  collect.LeaseOptions{Export: leases, RefreshInterval: time.Minute, PageSize: 2},
+			}
+			runner := collect.NewRoundRunner(kea, options, logtest.QuietLogger, clocktest.Stopped)
+
+			// Act
+			gatherRound(t, runner)
+
+			// Assert
+			want := []string{"statistic-get-all", "status-get", "list-commands", "subnet4-list", "lease4-get-page"}
+			if sent := kea.Commands(); !slices.Equal(sent, want) {
+				t.Errorf("a scrape sent %v, want %v", sent, want)
+			}
+		})
 	}
 }
 

@@ -19,6 +19,27 @@ type leaseSelection struct {
 	unplaced bool
 }
 
+// exportSelection returns the selection of the cached leases export exports
+// in a round whose replies said readings: every lease with the all export;
+// with the active export those the HA list of the round's status-get says
+// this server serves, none when that list was not read; none with the off
+// export or one no export has.
+func exportSelection(export LeaseExport, readings *roundReadings) leaseSelection {
+	switch export {
+	case leaseExportOff:
+		return leaseSelection{}
+	case leaseExportAll:
+		return everyLease()
+	case leaseExportActive:
+		if !readings.haListRead {
+			return leaseSelection{}
+		}
+		return servedByRelationships(readings.haList)
+	default:
+		return leaseSelection{}
+	}
+}
+
 // everyLease returns the selection of every lease.
 func everyLease() leaseSelection {
 	selection := leaseSelection{unplaced: true}

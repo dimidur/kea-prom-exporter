@@ -268,7 +268,10 @@ have a name ending in `test`: CI refuses a binary that imports one.
   Per-collector state must be safe under that, and a test that runs scrapes
   at once must pass under `-race`. What one command's reply decides about
   another command's metrics is passed within the scrape, never kept between
-  scrapes: overlapping scrapes would decide by each other's replies.
+  scrapes: overlapping scrapes would decide by each other's replies. A cache
+  that one round at a time fills, under a hold, and publishes whole may be
+  kept between scrapes, with how far its filling has got: a round reads it
+  whole or not at all.
 - **`Collect` must not start goroutines.** A panic inside `Collect` fails that
   scrape; a panic on a goroutine it starts is not recovered and kills the
   exporter.
@@ -281,6 +284,13 @@ have a name ending in `test`: CI refuses a binary that imports one.
   [docs/explanation/metrics.md](docs/explanation/metrics.md#totals-of-other-series-are-not-exported).
 - **Metric names are an API.** Renaming one breaks dashboards and alerts
   downstream, so treat it as a breaking change.
+- **A scrape reads in order of importance, the long reads last.** A command
+  that says whether Kea is healthy runs before one that adds detail. A read
+  that can go on in a later scrape runs after every command that cannot, so
+  it never takes the base telemetry's time, and takes what those left: it
+  starts a command only while one still fits before the scrape's deadline,
+  as `nextCallFits` judges it. Why is in
+  [docs/explanation/metrics.md](docs/explanation/metrics.md#the-order-a-scrape-reads-in).
 
 ## Pull requests
 

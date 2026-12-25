@@ -7,18 +7,24 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
+	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	dto "github.com/prometheus/client_model/go"
 )
 
-// Tests for lease_scraper.go: a round that exports Kea's leases.
+// Tests for lease_scraper.go: a round that exports Kea's leases, those of
+// the active export picked by the HA list of the round's own status-get.
+// The tests of pages judged against the round's deadline run in a synctest
+// bubble, whose clock moves only when every goroutine in it is blocked.
 
 // leaseInterval is the refresh interval of a test's lease export.
 const leaseInterval = 3 * time.Minute
@@ -98,25 +104,6 @@ func TestTheLeaseExportOffSendsNoLeaseCommand(t *testing.T) {
 	}
 	if size := promtest.FamilySize(families, "kea_dhcp4_lease_expiry_time_seconds"); size != 0 {
 		t.Errorf("exported %d lease series, want none", size)
-	}
-}
-
-func TestTheAllExportSendsTheLeasePagesAfterStatisticsAndStatus(t *testing.T) {
-	// The lease pages are read in whatever time a round has left, so they go
-	// after the commands every round sends and cannot crowd them out; the
-	// order is also that of the per-command series.
-
-	// Arrange
-	kea := newPagingKea(t, leaseAddresses...)
-	runner := NewRoundRunner(kea, leaseOptions(leaseInterval), logtest.QuietLogger, clocktest.Stopped)
-
-	// Act
-	gather(t, t.Context(), runner)
-
-	// Assert
-	want := []string{"statistic-get-all", cmdStatusGet, cmdLease4GetPage, cmdLease4GetPage, cmdLease4GetPage}
-	if sent := kea.Commands(); !slices.Equal(sent, want) {
-		t.Errorf("a round sent %q, want %q", sent, want)
 	}
 }
 
@@ -218,42 +205,75 @@ func TestARoundReadsTheTableOnceAtMost(t *testing.T) {
 	}
 }
 
-func TestASlowPageEndsTheRoundsReadingBeforeItsDeadline(t *testing.T) {
-	// A round starts a page only while twice the last page's time is left
-	// before its deadline, so a slow Kea leaves the rest of the read for
-	// later rounds rather than running the round out of time, and the next
-	// round, judging only its own pages, reads again.
-
-	// Arrange: each page takes 250 ms of a round with about 400 ms left,
-	// more than half, so a page's time carried into the next round would
-	// leave it no page.
-	kea := newPagingKea(t, leaseAddresses...)
-	kea.OnCall = func(command string) {
-		if command == cmdLease4GetPage {
-			time.Sleep(250 * time.Millisecond)
+func TestASlowPageDoesNotHoldBackTheNextRoundsPages(t *testing.T) {
+	// A page's time is not carried into the next round. Judged by it, a
+	// round given the same time would have less than twice it left before
+	// its first page, and so would every round after: the lease export would
+	// freeze for good with nothing failed, and only a stale read time would
+	// show it. A round given 500 ms runs 400 ms, answerMargin short of it;
+	// each page takes 250 ms, so the first round reads one page and has
+	// 150 ms left, less than twice 250 ms, for a second. The next round,
+	// given 500 ms too, starts its first page with 400 ms left and reads it.
+	synctest.Test(t, func(t *testing.T) {
+		// Arrange
+		kea := newPagingKea(t, leaseAddresses...)
+		kea.OnCall = takingTime(map[string]time.Duration{cmdLease4GetPage: 250 * time.Millisecond})
+		runner := NewRoundRunner(kea, leaseOptions(leaseInterval), logtest.QuietLogger, clocktest.At(readerStart).Now)
+		first := gather(t, deadlineAfter(t, 500*time.Millisecond), runner)
+		pagesInFirst := leasePageCalls(kea.Kea)
+		if pagesInFirst != 1 || leaseCommandUp(first) != 1 {
+			t.Fatalf("the round with the slow page sent %d pages with lease4-get-page up %v, want 1 page that fit and 1",
+				pagesInFirst, leaseCommandUp(first))
 		}
-	}
-	runner := NewRoundRunner(kea, leaseOptions(leaseInterval), logtest.QuietLogger, clocktest.At(readerStart).Now)
-	round := func() []*dto.MetricFamily {
-		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
-		defer cancel()
-		return gather(t, ctx, runner)
-	}
-	first := round()
-	callsInFirst := leasePageCalls(kea.Kea)
 
-	// Act
-	round()
-	callsInSecond := leasePageCalls(kea.Kea) - callsInFirst
+		// Act
+		next := gather(t, deadlineAfter(t, 500*time.Millisecond), runner)
 
-	// Assert
-	if callsInFirst != 1 || promtest.SumOf(first, "kea_up") != 1 || leaseCommandUp(first) != 1 {
-		t.Errorf("the first round sent %d pages with kea_up %v, lease4-get-page up %v; want 1 page that fit, 1, 1",
-			callsInFirst, promtest.SumOf(first, "kea_up"), leaseCommandUp(first))
-	}
-	if callsInSecond != 1 {
-		t.Errorf("the next round sent %d pages, want 1: reading resumes", callsInSecond)
-	}
+		// Assert
+		if pages, up := leasePageCalls(kea.Kea)-pagesInFirst, promtest.SumOf(next, "kea_up"); pages != 1 || up != 1 || leaseCommandUp(next) != 1 {
+			t.Errorf("the next round sent %d pages with kea_up %v, lease4-get-page up %v; want 1 page, reading resumed, 1, 1",
+				pages, up, leaseCommandUp(next))
+		}
+	})
+}
+
+func TestAFailedPageDoesNotHoldBackTheNextRoundsPages(t *testing.T) {
+	// A page that hangs until its round's deadline cuts it ends that round's
+	// reading only: the next round, Kea answering again, reads the whole
+	// table. The cut page took the whole round; judged by that, every later
+	// round would have less than twice it left and send no page, so the
+	// cached leases would go stale for good, with nothing failed. Each page
+	// takes 50 ms of a round given 1100 ms, which runs 1000 ms, answerMargin
+	// short of it; in the round between, Kea holds the page 2 s.
+	synctest.Test(t, func(t *testing.T) {
+		// Arrange
+		kea := newPagingKea(t, leaseAddresses...)
+		answering := takingTime(map[string]time.Duration{cmdLease4GetPage: 50 * time.Millisecond})
+		kea.OnCall = answering
+		clock := clocktest.At(readerStart)
+		runner := NewRoundRunner(kea, leaseOptions(leaseInterval), logtest.QuietLogger, clock.Now)
+		gather(t, deadlineAfter(t, 1100*time.Millisecond), runner)
+		clock.Advance(leaseInterval)
+		kea.OnCall = takingTime(map[string]time.Duration{cmdLease4GetPage: 2 * time.Second})
+		cut := gather(t, deadlineAfter(t, 1100*time.Millisecond), runner)
+		if leaseCommandUp(cut) != 0 {
+			t.Fatalf("the round whose page Kea held has lease4-get-page up %v, want 0: the page was not cut", leaseCommandUp(cut))
+		}
+		clock.Advance(leaseInterval)
+		kea.OnCall = answering
+		pagesBefore := leasePageCalls(kea.Kea)
+
+		// Act
+		families := gather(t, deadlineAfter(t, 1100*time.Millisecond), runner)
+
+		// Assert
+		if pages := leasePageCalls(kea.Kea) - pagesBefore; pages != 3 {
+			t.Errorf("the round after the cut page sent %d pages, want the 3 of the table", pages)
+		}
+		if up := promtest.SumOf(families, "kea_up"); up != 1 || leaseCommandUp(families) != 1 {
+			t.Errorf("kea_up %v, lease4-get-page up %v; want 1 and 1", up, leaseCommandUp(families))
+		}
+	})
 }
 
 func TestAFailedPageLeavesTheCachedLeasesStanding(t *testing.T) {
@@ -383,5 +403,243 @@ func TestTwoRoundsAtOnceShareOneReader(t *testing.T) {
 	if callsWhileHeld != 1 || promtest.FamilySize(families, "kea_dhcp4_lease_expiry_time_seconds") != 0 {
 		t.Errorf("while one round read, the other left %d lease4-get-page calls and exported %d leases; want 1 and the empty cache",
 			callsWhileHeld, promtest.FamilySize(families, "kea_dhcp4_lease_expiry_time_seconds"))
+	}
+}
+
+func TestTheLeaseScraperExportsWhatItsExportSelectsByTheRoundsReadings(t *testing.T) {
+	// The lease scraper reads every page whichever leases it exports, and
+	// hands its own export and the round's readings to exportSelection: a
+	// scraper that dropped either would export a standby's leases, counting
+	// each twice beside its partner's, or none of a primary's. Which leases
+	// each export selects is exportSelection's own table.
+	tests := []struct {
+		name   string
+		export LeaseExport
+		status string
+		want   []string
+	}{
+		{"the all export with a standby's HA list", leaseExportAll, keatest.StatusGetStandby, leaseAddresses},
+		{"the active export with a primary's HA list", leaseExportActive, keatest.StatusGet, leaseAddresses},
+		{"the active export with a standby's HA list", leaseExportActive, keatest.StatusGetStandby, nil},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			kea := newPagingKea(t, leaseAddresses...)
+			options := LeaseOptions{Export: testCase.export, RefreshInterval: leaseInterval, PageSize: 2}
+			collector := newScraperCollector(newLeaseScraper(options, clocktest.At(readerStart).Now), kea)
+			collector.readings = &roundReadings{
+				haList:     relationshipsOf(t, keatest.Arguments(t, testCase.status), &collecttest.KeyRecorder{}),
+				haListRead: true,
+			}
+
+			// Act
+			families := promtest.Gather(t, collector)
+
+			// Assert
+			if ips, pages := exportedIPs(t, families), leasePageCalls(kea.Kea); !slices.Equal(ips, testCase.want) || pages != 3 {
+				t.Errorf("exported %v after %d pages, want %v after all 3", ips, pages, testCase.want)
+			}
+		})
+	}
+}
+
+// keaReporting returns a pagingKea holding leaseAddresses whose status-get
+// answers with the capture called status.
+func keaReporting(t *testing.T, status string) *pagingKea {
+	t.Helper()
+	kea := newPagingKea(t, leaseAddresses...)
+	kea.Replies[cmdStatusGet] = keatest.Arguments(t, status)
+	return kea
+}
+
+func TestTheActiveExportExportsWhatItsStatusGetServesAndReportsEachCommand(t *testing.T) {
+	// The leases a round of the active export exports are picked by the HA
+	// list of its own status-get: a primary's exports every lease it read.
+	// status-get and lease4-get-page each keep their own health, so an alert
+	// on one is not set off by the other.
+
+	// Arrange
+	kea := keaReporting(t, keatest.StatusGet)
+	runner := NewRoundRunner(kea, activeOptions(leaseInterval), logtest.QuietLogger, clocktest.At(readerStart).Now)
+
+	// Act
+	families := gather(t, t.Context(), runner)
+
+	// Assert
+	up := promtest.ValuesByLabel(families, "kea_command_up", "command")
+	if up[cmdStatusGet] != 1 || up[cmdLease4GetPage] != 1 {
+		t.Errorf("kea_command_up = %v, want 1 for status-get and for lease4-get-page", up)
+	}
+	if ips := exportedIPs(t, families); !slices.Equal(ips, leaseAddresses) {
+		t.Errorf("the primary exported %v, want %v", ips, leaseAddresses)
+	}
+}
+
+func TestAStandbyReadsTheTableButExportsNoLease(t *testing.T) {
+	// In the active export a hot-standby standby serves no lease, so it
+	// exports none, but it reads the table all the same, so that it can
+	// export them the moment it takes over.
+
+	// Arrange
+	kea := keaReporting(t, keatest.StatusGetStandby)
+	runner := NewRoundRunner(kea, activeOptions(leaseInterval), logtest.QuietLogger, clocktest.At(readerStart).Now)
+
+	// Act
+	families := gather(t, t.Context(), runner)
+
+	// Assert
+	read := promtest.FamilySize(families, "kea_exporter_lease_table_read_time_seconds")
+	if ips, pages := exportedIPs(t, families), leasePageCalls(kea.Kea); len(ips) != 0 || pages != 3 || read != 1 {
+		t.Errorf("exported %v after %d pages, read time series %d; want none after all 3 pages, and the read time", ips, pages, read)
+	}
+}
+
+func TestAStandbyThatTakesOverExportsWhatItReadAtOnce(t *testing.T) {
+	// When its partner goes down and the standby takes the primary's scope,
+	// the next round exports every lease from the table it read as the
+	// standby, before any page is due again.
+
+	// Arrange
+	kea := keaReporting(t, keatest.StatusGetStandby)
+	runner := NewRoundRunner(kea, activeOptions(leaseInterval), logtest.QuietLogger, clocktest.At(readerStart).Now)
+	gather(t, t.Context(), runner)
+	pagesBefore := leasePageCalls(kea.Kea)
+	kea.Replies[cmdStatusGet] = keatest.Arguments(t, keatest.StatusGetPartnerDown)
+
+	// Act
+	families := gather(t, t.Context(), runner)
+
+	// Assert
+	if ips, pages := exportedIPs(t, families), leasePageCalls(kea.Kea)-pagesBefore; !slices.Equal(ips, leaseAddresses) || pages != 0 {
+		t.Errorf("exported %v after %d more pages, want %v with none", ips, pages, leaseAddresses)
+	}
+}
+
+func TestAnActiveExportWhoseStatusGetFailsExportsNoLease(t *testing.T) {
+	// A server whose Kea stops answering cannot say which leases it serves,
+	// and its partner may be taking them over: exporting the leases it
+	// cached would count each twice. So a round whose status-get fails, or
+	// whose HA list cannot be read, exports none, though it reads the pages
+	// that are due as any round does.
+	tests := []struct {
+		name string
+		fail func(t *testing.T, kea *pagingKea)
+	}{
+		{"status-get failing", func(_ *testing.T, kea *pagingKea) {
+			kea.Errs = map[string]error{cmdStatusGet: errKeaRestarting}
+		}},
+		{"an HA list that is not a list", func(t *testing.T, kea *pagingKea) {
+			kea.Replies[cmdStatusGet] = derivedStatus(t, func(arguments map[string]any) {
+				arguments[haListField] = "not-a-list"
+			})
+		}},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			kea := keaReporting(t, keatest.StatusGet)
+			testCase.fail(t, kea)
+			runner := NewRoundRunner(kea, activeOptions(leaseInterval), logtest.QuietLogger, clocktest.At(readerStart).Now)
+
+			// Act
+			families := gather(t, t.Context(), runner)
+
+			// Assert
+			up := promtest.ValuesByLabel(families, "kea_command_up", "command")
+			if ips, pages := exportedIPs(t, families), leasePageCalls(kea.Kea); len(ips) != 0 || pages != 3 ||
+				up[cmdStatusGet] != 0 || up[cmdLease4GetPage] != 1 {
+				t.Errorf("exported %v after %d pages, kea_command_up %v; want none after all 3 pages, status-get 0 and lease4-get-page 1",
+					ips, pages, up)
+			}
+		})
+	}
+}
+
+func TestOverlappingRoundsEachExportByTheirOwnStatusGet(t *testing.T) {
+	// Overlapping scrapes each run a round, and the HA list one round's
+	// status-get reads picks that round's leases only: a round whose
+	// status-get succeeded exports what it serves though another round's
+	// failed meanwhile, and a round whose status-get failed exports none
+	// though another round's succeeded. The later round finds the earlier
+	// one reading and exports the leases cached by its own HA list.
+	tests := []struct {
+		name                  string
+		first, second         func(t *testing.T, kea *pagingKea)
+		wantFirst, wantSecond []string
+	}{
+		{"the first serves, the second's status-get fails",
+			func(t *testing.T, kea *pagingKea) {
+				kea.Errs, kea.Replies[cmdStatusGet] = nil, keatest.Arguments(t, keatest.StatusGet)
+			},
+			func(_ *testing.T, kea *pagingKea) { kea.Errs = map[string]error{cmdStatusGet: errKeaRestarting} },
+			leaseAddresses, nil},
+		{"the first's status-get fails, the second took over",
+			func(_ *testing.T, kea *pagingKea) { kea.Errs = map[string]error{cmdStatusGet: errKeaRestarting} },
+			func(t *testing.T, kea *pagingKea) {
+				kea.Errs, kea.Replies[cmdStatusGet] = nil, keatest.Arguments(t, keatest.StatusGetPartnerDown)
+			},
+			nil, leaseAddresses},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange: a round reads every lease, a refresh interval passes so
+			// pages are due again, and the first lease page of the next round
+			// holds it until the other round has run.
+			kea := keaReporting(t, keatest.StatusGet)
+			clock := clocktest.At(readerStart)
+			runner := NewRoundRunner(kea, activeOptions(leaseInterval), logtest.QuietLogger, clock.Now)
+			if ips := exportedIPs(t, gather(t, t.Context(), runner)); !slices.Equal(ips, leaseAddresses) {
+				t.Fatalf("the round before the overlap exported %v, want %v", ips, leaseAddresses)
+			}
+			clock.Advance(leaseInterval)
+			entered, release := make(chan struct{}), make(chan struct{})
+			var releaseOnce sync.Once
+			releaseFirst := func() { releaseOnce.Do(func() { close(release) }) }
+			// A test that fails before releasing the first round still lets
+			// it end.
+			t.Cleanup(releaseFirst)
+			var leaseCalls atomic.Int32
+			kea.OnCall = func(command string) {
+				if command == cmdLease4GetPage && leaseCalls.Add(1) == 1 {
+					close(entered)
+					<-release
+				}
+			}
+			testCase.first(t, kea)
+			first := make(chan []string, 1)
+
+			// Act: the first round runs up to its first lease page, the
+			// second runs whole, then the first ends.
+			go func() {
+				families, err := runner.Gather(t.Context())
+				if err != nil {
+					first <- []string{"gather failed: " + err.Error()}
+					return
+				}
+				first <- promtest.LabelValues(families, "kea_dhcp4_lease_expiry_time_seconds", "ip")
+			}()
+			select {
+			case <-entered:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the first round sent no lease page")
+			}
+			testCase.second(t, kea)
+			second := exportedIPs(t, gather(t, t.Context(), runner))
+			releaseFirst()
+			var firstIPs []string
+			select {
+			case firstIPs = <-first:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the first round did not end once released")
+			}
+
+			// Assert
+			slices.SortFunc(firstIPs, func(left, right string) int { return addressOf(t, left).Compare(addressOf(t, right)) })
+			if !slices.Equal(firstIPs, testCase.wantFirst) || !slices.Equal(second, testCase.wantSecond) {
+				t.Errorf("the first round exported %v and the second %v, want %v and %v",
+					firstIPs, second, testCase.wantFirst, testCase.wantSecond)
+			}
+		})
 	}
 }

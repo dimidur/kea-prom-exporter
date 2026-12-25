@@ -186,24 +186,29 @@ func TestARejectedValueLeavesTheFlagUntouched(t *testing.T) {
 
 	// Arrange
 	flags, _ := parsedOptions(t)
-	rejecting := 0
+	type rejection struct{ flag, before, after string }
 
-	// Act and Assert: per flag, on the production flags.
+	// Act: set each production flag a variable sets to a value it may
+	// reject, keeping what it showed before and after each rejection.
+	var rejections []rejection
 	flags.VisitAll(func(defined *flag.Flag) {
 		if noEnv[defined.Name] {
 			return
 		}
 		before := defined.Value.String()
-		if err := flags.Set(defined.Name, "not a value"); err == nil {
-			return
-		}
-		rejecting++
-		if after := defined.Value.String(); after != before {
-			t.Errorf("--%s rejected a value and changed from %q to %q", defined.Name, before, after)
+		if err := flags.Set(defined.Name, "not a value"); err != nil {
+			rejections = append(rejections, rejection{defined.Name, before, defined.Value.String()})
 		}
 	})
-	if rejecting == 0 {
+
+	// Assert
+	if len(rejections) == 0 {
 		t.Fatal("no flag rejected the value; this guard would be vacuous")
+	}
+	for _, rejected := range rejections {
+		if rejected.after != rejected.before {
+			t.Errorf("--%s rejected a value and changed from %q to %q", rejected.flag, rejected.before, rejected.after)
+		}
 	}
 }
 
@@ -260,6 +265,9 @@ func TestFlagDefaultsAreTheDocumentedOnes(t *testing.T) {
 		{"lease-export", "off"},
 		{"lease-refresh-interval", "5m0s"},
 		{"lease-page-size", "1000"},
+		{"subnet-info", "false"},
+		{"subnet-info-labels", ""},
+		{"subnet-info-refresh-interval", "5m0s"},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.flag, func(t *testing.T) {
@@ -297,6 +305,9 @@ func TestEnvNamesAreTheDocumentedOnes(t *testing.T) {
 		"LOG_FORMAT",
 		"LOG_LEVEL",
 		"SCRAPE_TIMEOUT_OFFSET",
+		"SUBNET_INFO",
+		"SUBNET_INFO_LABELS",
+		"SUBNET_INFO_REFRESH_INTERVAL",
 	}
 	flags, _ := parsedOptions(t)
 	var queried []string
@@ -414,6 +425,69 @@ func TestCollectOptionsCarryWhatTheLeaseFlagsSay(t *testing.T) {
 	}
 }
 
+func TestCollectOptionsCarryWhatTheSubnetFlagsSay(t *testing.T) {
+	// The round runner is built from these options alone, so a subnet flag
+	// lost on the way is one the command line accepts and the exporter then
+	// ignores; with none set, the subnet export is off, refreshed every five
+	// minutes once turned on, with no user-context.
+	tests := []struct {
+		name         string
+		args         []string
+		wantExport   bool
+		wantInterval time.Duration
+		wantKeys     []string
+	}{
+		{"the defaults", nil, false, 5 * time.Minute, nil},
+		{"every subnet flag", []string{"--subnet-info", "--subnet-info-labels=site, vlan", "--subnet-info-refresh-interval=2m"},
+			true, 2 * time.Minute, []string{"site", "vlan"}},
+		{"the export turned off by value", []string{"--subnet-info=false"}, false, 5 * time.Minute, nil},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			_, opts := parsedOptions(t, testCase.args...)
+
+			// Act
+			options, err := opts.collectOptions()
+
+			// Assert
+			subnets := options.Subnets
+			if err != nil || subnets.Export != testCase.wantExport || subnets.RefreshInterval != testCase.wantInterval ||
+				!slices.Equal(subnets.ContextKeys, testCase.wantKeys) {
+				t.Errorf("collectOptions = %+v, %v; want %v, %v, %q", subnets, err,
+					testCase.wantExport, testCase.wantInterval, testCase.wantKeys)
+			}
+		})
+	}
+}
+
+func TestTheEnvironmentSetsTheSubnetExport(t *testing.T) {
+	// A container is configured by its environment, so each subnet flag is
+	// read from its variable as the documented table says, the keys split
+	// as on the command line.
+
+	// Arrange
+	flags, opts := parsedOptions(t)
+	env := envOf(map[string]string{
+		"SUBNET_INFO":                  "true",
+		"SUBNET_INFO_LABELS":           "site,vlan",
+		"SUBNET_INFO_REFRESH_INTERVAL": "90s",
+	})
+
+	// Act
+	problems := applyEnv(flags, env)
+
+	// Assert
+	if len(problems) != 0 {
+		t.Errorf("problems = %v, want none", problems)
+	}
+	if !opts.subnetInfo || !slices.Equal(opts.subnetInfoLabels, []string{"site", "vlan"}) ||
+		opts.subnetInfoRefreshInterval != 90*time.Second {
+		t.Errorf("subnet-info %v, labels %q, interval %v; want true, [site vlan], 1m30s",
+			opts.subnetInfo, opts.subnetInfoLabels, opts.subnetInfoRefreshInterval)
+	}
+}
+
 func TestTheLeaseHookNamedIsTheOneTheCompatibilityKeaLoads(t *testing.T) {
 	// --help and the error of a Kea without the hook name the hook the lease
 	// export needs; the compatibility check's Kea loads it and answers
@@ -448,10 +522,14 @@ func TestTheLeaseHookNamedIsTheOneTheCompatibilityKeaLoads(t *testing.T) {
 	}
 }
 
-func TestCollectOptionsRefuseWhatTheLeaseExportCannotRunWith(t *testing.T) {
+func TestCollectOptionsRefuseWhatTheOptionalExportsCannotRunWith(t *testing.T) {
 	// A refresh interval that is no time at all, or pages smaller than the
 	// cache can merge cheaply, stop the exporter at start, where the error
-	// names the flag.
+	// names the flag. With several refused, the first is named, the lease
+	// refresh interval's, then the lease page size's, then the subnet
+	// refresh interval's, so the same command line always gives the same
+	// error. Each is refused with its export off too, as the lease settings
+	// are with the lease export off.
 	tests := []struct {
 		name string
 		args []string
@@ -460,6 +538,14 @@ func TestCollectOptionsRefuseWhatTheLeaseExportCannotRunWith(t *testing.T) {
 		{"no refresh interval", []string{"--lease-refresh-interval=0s"}, errLeaseRefreshInterval},
 		{"a negative refresh interval", []string{"--lease-refresh-interval=-1m"}, errLeaseRefreshInterval},
 		{"pages below the minimum", []string{"--lease-page-size=999"}, errLeasePageSize},
+		{"no subnet refresh interval", []string{"--subnet-info", "--subnet-info-refresh-interval=0s"}, errSubnetInfoRefreshInterval},
+		{"a negative subnet refresh interval", []string{"--subnet-info-refresh-interval=-1m"}, errSubnetInfoRefreshInterval},
+		{"every one refused", []string{"--lease-refresh-interval=0s", "--lease-page-size=999", "--subnet-info-refresh-interval=0s"},
+			errLeaseRefreshInterval},
+		{"the page size and the subnet interval refused", []string{"--lease-page-size=999", "--subnet-info-refresh-interval=0s"},
+			errLeasePageSize},
+		{"the lease and subnet intervals refused", []string{"--lease-refresh-interval=0s", "--subnet-info-refresh-interval=0s"},
+			errLeaseRefreshInterval},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -519,6 +605,7 @@ func TestFlagHelpStatesWhatTheCodeUses(t *testing.T) {
 	}{
 		{"kea-timeout", scrapeTimeoutHeader},
 		{"kea-service", "Only " + supportedService + " is implemented"},
+		{"subnet-info", collect.SubnetCommandsHook},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.flag, func(t *testing.T) {

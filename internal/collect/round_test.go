@@ -28,11 +28,13 @@ import (
 
 // fakeScraper is a scraper of the commands it declares that makes no metric.
 // Describe sends families. Scrape logs "scraped" at debug level, with each
-// command under "command", to the logger it is given, then runs script, or
-// while script is nil sends each command.
+// command under "command", to the logger it is given, hands the round's
+// readings to readings while it is not nil, then runs script, or while
+// script is nil sends each command.
 type fakeScraper struct {
 	commands []string
 	families []*prometheus.Desc
+	readings func(readings *roundReadings)
 	script   func(ctx context.Context, recorder *outcomeRecorder)
 }
 
@@ -49,11 +51,14 @@ func (s fakeScraper) Describe(out chan<- *prometheus.Desc) {
 	}
 }
 
-// Scrape logs each command to log, then runs script or sends each command
-// through recorder.
-func (s fakeScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, _ chan<- prometheus.Metric, log *slog.Logger) {
+// Scrape logs each command to log, hands readings to s.readings, then runs
+// script or sends each command through recorder.
+func (s fakeScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, readings *roundReadings, _ chan<- prometheus.Metric, log *slog.Logger) {
 	for _, name := range s.commands {
 		log.Debug("scraped", "command", name)
+	}
+	if s.readings != nil {
+		s.readings(readings)
 	}
 	if s.script != nil {
 		s.script(ctx, recorder)
@@ -315,6 +320,72 @@ func TestARoundRunsEachScraperOnceInOrder(t *testing.T) {
 	sent := kea.Commands()
 	if want := []string{"first", "second"}; !slices.Equal(sent, want) {
 		t.Errorf("Collect sent %v, want %v", sent, want)
+	}
+}
+
+func TestAScraperReadsWhatOneBeforeItInTheRoundLeftInTheReadings(t *testing.T) {
+	// Every scraper of a round gets the round's one readings, so what an
+	// earlier scraper's replies said reaches a later one: the lease scraper
+	// picks the active export's leases by the HA list status-get left
+	// there. Were each handed readings of its own, the later one would read
+	// nothing, and the active export would export no lease on any round.
+
+	// Arrange
+	writer := sendOnly("first")
+	writer.readings = func(readings *roundReadings) {
+		readings.haList = []relationship{{HAMode: haModeLoadBalancing}}
+		readings.haListRead = true
+	}
+	var seen roundReadings
+	reader := sendOnly("second")
+	reader.readings = func(readings *roundReadings) { seen = *readings }
+	runner := newRoundRunner(&collecttest.Kea{}, []scraper{writer, reader}, logtest.QuietLogger, clocktest.Stopped)
+
+	// Act
+	promtest.CollectAll(runner.collectorFor(t.Context()))
+
+	// Assert
+	if len(seen.haList) != 1 || seen.haList[0].HAMode != haModeLoadBalancing || !seen.haListRead {
+		t.Errorf("the later scraper read %+v, want the load-balancing relationship the earlier one left, read", seen)
+	}
+}
+
+func TestEachRoundStartsWithReadingsOfItsOwn(t *testing.T) {
+	// What one round's replies said is that round's alone: a round whose
+	// status-get fails must not pick its leases by the HA list an earlier
+	// round read, which may be long out of date, and then export leases
+	// its partner has taken over. The earlier scraper leaves an HA list in
+	// the first round only; the later scraper reads it there, and reads
+	// nothing in the second.
+
+	// Arrange
+	rounds := 0
+	writer := sendOnly("first")
+	writer.readings = func(readings *roundReadings) {
+		rounds++
+		if rounds == 1 {
+			readings.haList = []relationship{{HAMode: haModeLoadBalancing}}
+			readings.haListRead = true
+		}
+	}
+	var seen []roundReadings
+	reader := sendOnly("second")
+	reader.readings = func(readings *roundReadings) { seen = append(seen, *readings) }
+	runner := newRoundRunner(&collecttest.Kea{}, []scraper{writer, reader}, logtest.QuietLogger, clocktest.Stopped)
+	promtest.CollectAll(runner.collectorFor(t.Context()))
+
+	// Act
+	promtest.CollectAll(runner.collectorFor(t.Context()))
+
+	// Assert
+	if len(seen) != 2 {
+		t.Fatalf("the later scraper ran %d times, want once a round for 2 rounds", len(seen))
+	}
+	if !seen[0].haListRead || len(seen[0].haList) != 1 {
+		t.Errorf("the first round's later scraper read %+v, want the relationship left that round, read", seen[0])
+	}
+	if seen[1].haListRead || seen[1].haList != nil {
+		t.Errorf("the second round's later scraper read %+v, want nothing read", seen[1])
 	}
 }
 

@@ -10,6 +10,10 @@ import (
 	"errors"
 )
 
+// SubnetCommandsHook is the Kea hook library that provides subnet4-list and
+// subnet4-get.
+const SubnetCommandsHook = "libdhcp_subnet_cmds.so"
+
 // Kea's control commands of the subnet_cmds hook that read its IPv4
 // subnets.
 const (
@@ -37,26 +41,33 @@ func decodeSubnetList(arguments json.RawMessage) ([]subnetIdentity, error) {
 	return subnetIdentities(list.Subnets)
 }
 
-// readSubnetDetail returns the subnet the arguments of a subnet4-get reply
-// hold, and true; it is false, with no error, when there are no arguments,
-// as Kea answers for a subnet it does not have. The identity read carries
-// no shared network, which subnet4-get leaves out.
-func readSubnetDetail(arguments json.RawMessage) (subnetIdentity, bool, error) {
+// subnetDetail is what subnet4-get says of one subnet: its identity,
+// without the shared network, which subnet4-get leaves out, and whether Kea
+// has the subnet at all.
+type subnetDetail struct {
+	subnet subnetIdentity
+	found  bool
+}
+
+// readSubnetDetail returns what the arguments of a subnet4-get reply say of
+// the subnet: found, with its identity, or not found, with no error, when
+// there are no arguments, as Kea answers for a subnet it does not have.
+func readSubnetDetail(arguments json.RawMessage) (subnetDetail, error) {
 	if len(arguments) == 0 {
-		return subnetIdentity{}, false, nil
+		return subnetDetail{}, nil
 	}
 	var detail struct {
 		Subnets []keaSubnet `json:"subnet4"`
 	}
 	if err := json.Unmarshal(arguments, &detail); err != nil {
-		return subnetIdentity{}, false, err
+		return subnetDetail{}, err
 	}
 	if len(detail.Subnets) != 1 {
-		return subnetIdentity{}, false, errNotOneSubnet
+		return subnetDetail{}, errNotOneSubnet
 	}
 	identities, err := subnetIdentities(detail.Subnets)
 	if err != nil {
-		return subnetIdentity{}, false, err
+		return subnetDetail{}, err
 	}
-	return identities[0], true, nil
+	return subnetDetail{subnet: identities[0], found: true}, nil
 }

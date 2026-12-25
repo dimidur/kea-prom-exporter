@@ -121,14 +121,14 @@ func TestACapturedSubnetsUserContextGivesItsLabelValuesInLabelOrder(t *testing.T
 	// subnet with another key's value.
 
 	// Arrange
-	subnet, _, err := readSubnetDetail(keatest.Arguments(t, keatest.Subnet4Get321))
+	detail, err := readSubnetDetail(keatest.Arguments(t, keatest.Subnet4Get321))
 	if err != nil {
 		t.Fatalf("readSubnetDetail: %v", err)
 	}
 	labels, _ := newContextLabels([]string{"vlan", "owner", "site", "absent"})
 
 	// Act
-	names, values := labels.names(), labels.values(subnet.context)
+	names, values := labels.names(), labels.values(detail.subnet.context)
 
 	// Assert
 	wantNames := []string{"context_absent", "context_owner", "context_site", "context_vlan"}

@@ -109,6 +109,67 @@ func TestTheLeasesServedAreThoseKeasHAHookSaysThisServerServes(t *testing.T) {
 	}
 }
 
+func TestTheExportedLeasesAreTheExportsChoiceByTheRoundsReadings(t *testing.T) {
+	// The all export exports every cached lease whatever the round's
+	// status-get said. The active export exports the leases the HA list of
+	// the round's status-get says this server serves, every lease without
+	// HA, and none when no HA list was read: a server that cannot say which
+	// leases it serves may have a partner serving them, and exporting them
+	// would count each twice. The off export, and a value no export has,
+	// export none whatever was read: an export that reads no lease, or one
+	// the code does not know, fails closed rather than export every lease.
+	tests := []struct {
+		name      string
+		export    LeaseExport
+		arguments func(t *testing.T) json.RawMessage
+		want      []string
+	}{
+		{"the all export with nothing read", leaseExportAll, nil, everyName},
+		{"the all export with a standby's HA list", leaseExportAll, func(t *testing.T) json.RawMessage {
+			return keatest.Arguments(t, keatest.StatusGetStandby)
+		}, everyName},
+		{"the active export with nothing read", leaseExportActive, nil, nil},
+		{"the active export without HA", leaseExportActive, func(t *testing.T) json.RawMessage {
+			return keatest.Arguments(t, keatest.StatusGetNoHA)
+		}, everyName},
+		{"the active export of a hot-standby primary", leaseExportActive, func(t *testing.T) json.RawMessage {
+			return keatest.Arguments(t, keatest.StatusGet)
+		}, everyName},
+		{"the active export of a hot-standby standby", leaseExportActive, func(t *testing.T) json.RawMessage {
+			return keatest.Arguments(t, keatest.StatusGetStandby)
+		}, nil},
+		{"the active export of a load-balancing primary", leaseExportActive, func(t *testing.T) json.RawMessage {
+			return loadBalancingStatus(t, "primary", "kea-primary", []any{"kea-primary"}, "secondary", "kea-secondary")
+		}, []string{"the primary's"}},
+		{"the off export with nothing read", leaseExportOff, nil, nil},
+		{"the off export with a primary's HA list", leaseExportOff, func(t *testing.T) json.RawMessage {
+			return keatest.Arguments(t, keatest.StatusGet)
+		}, nil},
+		{"an export no export has, with nothing read", LeaseExport(99), nil, nil},
+		{"an export no export has, with a primary's HA list", LeaseExport(99), func(t *testing.T) json.RawMessage {
+			return keatest.Arguments(t, keatest.StatusGet)
+		}, nil},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			readings := &roundReadings{}
+			if testCase.arguments != nil {
+				readings.haList = relationshipsOf(t, testCase.arguments(t), &collecttest.KeyRecorder{})
+				readings.haListRead = true
+			}
+
+			// Act
+			selection := exportSelection(testCase.export, readings)
+
+			// Assert
+			if selected := selectedNames(selection); !slices.Equal(selected, testCase.want) {
+				t.Errorf("selected %q, want %q", selected, testCase.want)
+			}
+		})
+	}
+}
+
 func TestTheZeroSelectionSelectsNoLease(t *testing.T) {
 	// A scrape whose status-get failed selects by the zero selection: no
 	// lease, since which are this server's is unknown.

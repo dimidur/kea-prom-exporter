@@ -204,21 +204,14 @@ func TestExitCodesAreTheConventionalOnes(t *testing.T) {
 	// non-zero one, and 2 is what Go's flag package and shell tools use for a
 	// command line they cannot make sense of.
 
-	// Arrange
-	codes := []struct {
-		name      string
-		got, want int
-	}{
-		{"exitOK", exitOK, 0},
-		{"exitFailure", exitFailure, 1},
-		{"exitUsage", exitUsage, 2},
-	}
+	// Arrange: the codes are constants; nothing to build.
 
-	// Act + Assert
-	for _, code := range codes {
-		if code.got != code.want {
-			t.Errorf("%s = %d, want %d", code.name, code.got, code.want)
-		}
+	// Act
+	codes := []int{exitOK, exitFailure, exitUsage}
+
+	// Assert
+	if want := []int{0, 1, 2}; !slices.Equal(codes, want) {
+		t.Errorf("exitOK, exitFailure, exitUsage = %v, want %v", codes, want)
 	}
 }
 

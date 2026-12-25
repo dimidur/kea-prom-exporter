@@ -310,6 +310,36 @@ a partner whose own configuration names its peers differently: a
 configuration matter, not something a later Kea changed, so it is exported
 like any other scope and not counted as unhandled.
 
+## The order a scrape reads in
+
+A Kea answers its control commands one at a time, so the commands of one
+scrape queue at Kea and their times add up, and running them at once would
+not make them faster. When a scrape runs out of time it is the command
+running last that is cut, so a scrape reads in order of importance, the long
+reads last. `statistic-get-all` and `status-get` run first: they say whether
+Kea is up and serving, and each is one command that cannot be left for
+later. Subnet identity runs next: it labels the per-subnet series, and is
+usually short, one `config-hash-get` while the configuration is unchanged.
+The lease pages run last.
+
+The subnet detail read and the lease pages can go on in a later scrape.
+Each starts a command only while twice its last one's time is left before
+the scrape's deadline, so a scrape reads as much as fits, a long read takes
+the fewest scrapes, and nothing is decided by time but the one deadline.
+The lease pages take what the subnet read leaves: little or nothing for the
+few scrapes a read of tens of thousands of subnets takes after the
+configuration changes, while the leases read before stand in. A scrape's
+first page has no time of its own to be judged by, so in such a scrape it
+starts with little time left and the deadline cuts it: a failure that is
+logged and counted, with `kea_up` 0 until leases are cached. A share of
+the scrape for each read was rejected: it leaves for a later scrape work
+that would have fitted. So was reading the leases first: their first read
+is not paced, and would fill scrapes ahead of subnet identity.
+
+In the active lease export, `status-get` runs before the subnets as in the
+others, and still picks the leases its scrape exports: it leaves its HA
+list to the lease pages later in the same scrape, never to another.
+
 ## The lease table is read over an interval, not every scrape
 
 Kea's lease table can hold tens of thousands of leases. An exporter that
@@ -330,7 +360,8 @@ Prometheus asks to be synchronous
 not by a background task that polls Kea while nobody scrapes. A scrape reads
 the pages that are due and fit its deadline, so a short interval cannot make
 a scrape read the table more than once. A scrape that finds another reading
-exports the leases read so far.
+exports the leases read so far. The pages are read last in a scrape, as
+[the order a scrape reads in](#the-order-a-scrape-reads-in) explains.
 
 Each page replaces the leases cached for the range it covers, from the
 address after the page before to its own last address, or to the end on the
