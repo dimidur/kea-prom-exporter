@@ -2,11 +2,14 @@ package collect
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -77,32 +80,70 @@ kea_exporter_subnet_info_read_time_seconds 1.7981136e+09
 	}
 }
 
-func TestARoundThatPanicsWhileRefreshingLeavesTheNextFreeToRefresh(t *testing.T) {
-	// client_golang recovers a panic in a round and the exporter goes on;
-	// the refresher the panicking round held is given up all the same, or
-	// no later round would refresh and no identity would ever be exported,
-	// with no error.
+func TestARoundWithNoRefreshDueExportsTheCachedIdentity(t *testing.T) {
+	// Identity is read once an interval and every round between exports
+	// the cache: a round with no refresh due that exported nothing would
+	// drop kea_dhcp4_subnet_info from every scrape but one an interval, and
+	// every query joining it would go empty; one that asked Kea anyway
+	// would load it for nothing.
 
 	// Arrange
 	kea := newSubnetKea(t)
-	panicked := false
-	kea.OnCall = func(command string) {
-		if command == cmdSubnet4List && !panicked {
-			panicked = true
-			panic("reading the subnets failed unexpectedly")
-		}
-	}
-	runner := NewRoundRunner(kea, subnetOptions(), logtest.QuietLogger, clocktest.At(subnetTime).Now)
-	if _, err := runner.Gather(t.Context()); err == nil {
-		t.Fatal("the first round did not fail: the panic this test needs was not raised")
-	}
+	runner := NewRoundRunner(kea, subnetOptions("site"), logtest.QuietLogger, clocktest.At(subnetTime).Now)
+	gather(t, t.Context(), runner)
+	sentBefore := subnetCommandsSent(kea)
 
 	// Act
 	families := gather(t, t.Context(), runner)
 
 	// Assert
-	if subnets := promtest.FamilySize(families, "kea_dhcp4_subnet_info"); subnets != 4 {
-		t.Errorf("the round after the panic exported %d subnets, want all 4", subnets)
+	if sent := subnetCommandsSent(kea) - sentBefore; sent != 0 {
+		t.Errorf("the round sent %d subnet commands, want none", sent)
+	}
+	if series := promtest.Series(t, families, "kea_dhcp4_subnet_info", "kea_exporter_subnet_info_read_time_seconds"); series != capturedIdentity {
+		t.Errorf("the round exported\n%s\nwant\n%s", series, capturedIdentity)
+	}
+}
+
+func TestARoundThatPanicsWhileRefreshingLeavesTheNextFreeToRefresh(t *testing.T) {
+	// client_golang recovers a panic in a round and the exporter goes on;
+	// the refresher the panicking round held is given up all the same, or
+	// no later round would refresh and no identity would ever be exported,
+	// with no error. The refresher is held by the scraper while the refresh
+	// starts, and by the round's read while the round sends subnet4-get, so
+	// a panic in either gives it up.
+	tests := []struct {
+		name     string
+		keys     []string
+		panicsOn string
+	}{
+		{"while the refresh starts", nil, cmdSubnet4List},
+		{"while the round sends subnet4-get", []string{"site"}, cmdSubnet4Get},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			kea := newSubnetKea(t)
+			panicked := false
+			kea.OnCall = func(command string) {
+				if command == testCase.panicsOn && !panicked {
+					panicked = true
+					panic("reading the subnets failed unexpectedly")
+				}
+			}
+			runner := NewRoundRunner(kea, subnetOptions(testCase.keys...), logtest.QuietLogger, clocktest.At(subnetTime).Now)
+			if _, err := runner.Gather(t.Context()); err == nil {
+				t.Fatal("the first round did not fail: the panic this test needs was not raised")
+			}
+
+			// Act
+			families := gather(t, t.Context(), runner)
+
+			// Assert
+			if subnets := promtest.FamilySize(families, "kea_dhcp4_subnet_info"); subnets != 4 {
+				t.Errorf("the round after the panic exported %d subnets, want all 4", subnets)
+			}
+		})
 	}
 }
 
@@ -355,14 +396,121 @@ func TestTwoRoundsAtOnceShareOneRefresher(t *testing.T) {
 	}
 }
 
+func TestARoundWhoseRefresherIsHeldInASubnet4GetExportsTheCache(t *testing.T) {
+	// A round sends a refresh's subnet4-get calls after the scrapers, in
+	// turns with the lease pages, and holds the refresher until they end. A
+	// round that comes in meanwhile exports the cache as it is: sending
+	// the same calls again would read the same subnets twice and spoil the
+	// cursor the other round is walking, and leaving the cache out would
+	// drop the subnets from that scrape.
+
+	// Arrange: with an interval of 0 every round's refresh is due, so only
+	// the held refresher keeps the other round from refreshing. The round
+	// after the first, the configuration changed, holds its first
+	// subnet4-get until the other round has run. The waits are bounded: a
+	// round that ends without sending subnet4-get fails the test, and the
+	// bubble fails it on any other deadlock.
+	synctest.Test(t, func(t *testing.T) {
+		kea := newSubnetKea(t)
+		options := Options{Subnets: SubnetOptions{Export: true, ContextKeys: []string{"site"}}}
+		runner := NewRoundRunner(kea, options, logtest.QuietLogger, clocktest.At(subnetTime).Now)
+		gather(t, t.Context(), runner)
+		kea.setHash(t, otherConfigHash)
+		entered, release := make(chan struct{}), make(chan struct{})
+		var armed atomic.Bool
+		armed.Store(true)
+		kea.OnCall = func(command string) {
+			if command == cmdSubnet4Get && armed.CompareAndSwap(true, false) {
+				close(entered)
+				<-release
+			}
+		}
+		refreshing := make(chan error, 1)
+		go func() {
+			_, err := runner.Gather(t.Context())
+			refreshing <- err
+		}()
+		select {
+		case <-entered:
+		case err := <-refreshing:
+			t.Fatalf("the refreshing round ended with %v without sending subnet4-get, which this test needs it held in", err)
+		}
+		sentBefore := subnetCommandsSent(kea)
+
+		// Act
+		families, err := runner.Gather(t.Context())
+		sentWhileHeld := subnetCommandsSent(kea) - sentBefore
+		close(release)
+		refreshingErr := <-refreshing
+
+		// Assert
+		if sentWhileHeld != 0 {
+			t.Errorf("while one round sent subnet4-get, the other sent %d subnet commands, want none", sentWhileHeld)
+		}
+		if err != nil || refreshingErr != nil {
+			t.Fatalf("gather = %v and %v while refreshing, want both to succeed", err, refreshingErr)
+		}
+		if series := promtest.Series(t, families, "kea_dhcp4_subnet_info", "kea_exporter_subnet_info_read_time_seconds"); series != capturedIdentity {
+			t.Errorf("the round exported\n%s\nwant the cache\n%s", series, capturedIdentity)
+		}
+	})
+}
+
+func TestTheTimeARefreshSpendsOnItsFirstCommandsLeavesLessForSubnet4Get(t *testing.T) {
+	// A round sends a refresh's first commands and its subnet4-get calls
+	// under one deadline, so the calls fit in what list-commands and the
+	// hash left of the round, not in the round as a whole: calls judged by
+	// the time left when the refresh started would start one the deadline
+	// cuts off, failing it and taking kea_up down. A round given 1100 ms
+	// runs 1000 ms, answerMargin short of it; list-commands takes 100 ms and
+	// each subnet4-get 50 ms. With config-hash-get taking 750 ms the first
+	// subnet4-get starts at 850 ms and the second at 900 ms, with exactly
+	// twice the first's 50 ms left; with config-hash-get a millisecond
+	// slower the second has a millisecond less, and is not sent.
+	tests := []struct {
+		name     string
+		hashTook time.Duration
+		wantIDs  []uint32
+	}{
+		{"time for a second call exactly", 750 * time.Millisecond, []uint32{1, 2}},
+		{"a millisecond short of a second call", 751 * time.Millisecond, []uint32{1}},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				// Arrange
+				kea := newSubnetKea(t)
+				kea.OnCall = takingTime(map[string]time.Duration{
+					cmdListCommands:  100 * time.Millisecond,
+					cmdConfigHashGet: testCase.hashTook,
+					cmdSubnet4Get:    50 * time.Millisecond,
+				})
+				runner := NewRoundRunner(kea, subnetOptions("site"), logtest.QuietLogger, clocktest.At(subnetTime).Now)
+				ctx := deadlineAfter(t, 1100*time.Millisecond)
+
+				// Act
+				families := gather(t, ctx, runner)
+
+				// Assert
+				if ids := detailIDs(t, kea); !slices.Equal(ids, testCase.wantIDs) {
+					t.Errorf("the round asked for %v, want %v", ids, testCase.wantIDs)
+				}
+				if up := subnetCommandUp(families)[cmdSubnet4Get]; up != 1 {
+					t.Errorf("kea_command_up of subnet4-get = %v, want 1", up)
+				}
+			})
+		})
+	}
+}
+
 func TestEveryRoundReadsASubnetWhenListCommandsTakesMostOfTheRound(t *testing.T) {
 	// A slow Kea can take most of a round to answer list-commands alone,
 	// leaving less than twice the time a subnet4-get took in the round
 	// before. Were each round's first subnet4-get judged by that, every
 	// round would send list-commands and nothing more: the read would never
 	// end, kea_dhcp4_subnet_info would never appear, and kea_up would stay
-	// 1 with nothing failed or logged. So each round's read times its own
-	// calls, its first starting while the deadline has not passed, and
+	// 1 with nothing failed or logged. So each round's turns time the read's
+	// calls afresh, its first starting while the deadline has not passed, and
 	// enough rounds finish the read and export it. A round given 1100 ms
 	// runs 1000 ms, answerMargin short of it; list-commands takes 600 ms
 	// and each subnet4-get 250 ms, so each round sends subnet4-get at
@@ -451,15 +599,15 @@ func commandCount(kea *subnetKea, command string) int {
 }
 
 func TestASubnetReadThatFitsTheRoundIsExportedInThatRound(t *testing.T) {
-	// A subnet read starts each subnet4-get while twice the time the last
-	// one took is left before the round's deadline, as the lease pages do,
-	// so a read that fits the round is exported in that round, however much
-	// of it the read takes. Cut short at a fixed share of the round instead,
-	// a read that fits would still take two rounds, and kea_dhcp4_subnet_info
-	// would be missing from the first scrape after each start and each
-	// reconfiguration for nothing. A round given 1100 ms runs 1000 ms,
-	// answerMargin short of it, and every command but subnet4-get answers at
-	// once.
+	// The round's turns start each subnet4-get of a subnet read while twice
+	// the time the last one took is left before its deadline, as for the
+	// lease pages, so a read that fits the round is exported in that round,
+	// however much of it the read takes. Cut short at a fixed share of the
+	// round instead, a read that fits would still take two rounds, and
+	// kea_dhcp4_subnet_info would be missing from the first scrape after
+	// each start and each reconfiguration for nothing. A round given
+	// 1100 ms runs 1000 ms, answerMargin short of it, and every command but
+	// subnet4-get answers at once.
 	tests := []struct {
 		name       string
 		detailTook time.Duration
@@ -539,63 +687,113 @@ func TestASubnetReadTooBigForOneRoundTakesTheFewestRounds(t *testing.T) {
 	})
 }
 
-func TestTheAllExportReadsTheLeasePagesInTheTimeTheSubnetReadLeaves(t *testing.T) {
-	// The lease pages run last and read in whatever time the round has left
-	// once the subnet read ends, as twice the time the last page took
-	// allows: no share of the round is held back for them, so subnet
-	// identity is read whole when it fits, and the pages lag instead when
-	// the subnets leave them too little, to go on the next round. A round
-	// given 1100 ms runs 1000 ms, answerMargin short of it; each subnet4-get
-	// takes 150 ms, sent at 0, 150, 300 and 450 ms, so the read leaves the
-	// pages 400 ms from 600 ms.
-	tests := []struct {
-		name      string
-		pageTook  time.Duration
-		wantPages int
-	}{
-		// Pages at 600, 650 and 700 ms, the last with 300 ms left: the whole
-		// table.
-		{"pages that fit what the read leaves", 50 * time.Millisecond, 3},
-		// A page at 600 ms, then 250 ms left at 750 ms, less than twice
-		// 150 ms: one page.
-		{"pages slower than what the read leaves allows", 150 * time.Millisecond, 1},
-	}
-	for _, testCase := range tests {
-		t.Run(testCase.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				// Arrange
-				kea := newSubnetKea(t, leaseAddresses...)
-				kea.OnCall = takingTime(map[string]time.Duration{
-					cmdSubnet4Get:    150 * time.Millisecond,
-					cmdLease4GetPage: testCase.pageTook,
-				})
-				runner := NewRoundRunner(kea, subnetAndLeaseOptions(leaseExportAll), logtest.QuietLogger, clocktest.At(subnetTime).Now)
-				ctx := deadlineAfter(t, 1100*time.Millisecond)
+// subnetsOverTwoRounds is more subnets than two rounds of defaultRoundTime
+// have time to send a subnet4-get each at subnetCallTime: a read of them
+// spans the second round.
+const subnetsOverTwoRounds = 3 * int(defaultRoundTime/subnetCallTime)
 
-				// Act
-				families := gather(t, ctx, runner)
-
-				// Assert
-				sent := kea.Commands()
-				lastDetail := -1
-				for index, command := range sent {
-					if command == cmdSubnet4Get {
-						lastDetail = index
-					}
-				}
-				if firstPage := slices.Index(sent, cmdLease4GetPage); firstPage < lastDetail {
-					t.Errorf("the round sent %q, want every lease4-get-page after every subnet4-get", sent)
-				}
-				if exported := promtest.FamilySize(families, "kea_dhcp4_subnet_info"); exported != 4 {
-					t.Errorf("the round exported %d subnets, want the 4 captured", exported)
-				}
-				if pages := commandCount(kea, cmdLease4GetPage); pages != testCase.wantPages {
-					t.Errorf("the round sent %d lease pages, want %d", pages, testCase.wantPages)
-				}
-				if up, pagesUp := promtest.SumOf(families, "kea_up"), leaseCommandUp(families); up != 1 || pagesUp != 1 {
-					t.Errorf("kea_up %v, kea_command_up of lease4-get-page %v; want 1 and 1", up, pagesUp)
-				}
-			})
-		})
+// listingSubnets returns an edit of a subnet4-list reply that lists count
+// subnets: those it lists, then as many more as count needs, each a copy of
+// its first with the next ID and a /24 of 10.0.0.0/8 of its own, which
+// subnetKea answers as subnets Kea does not have.
+func listingSubnets(count int) func(arguments map[string]any) {
+	return func(arguments map[string]any) {
+		subnets := arguments["subnets"].([]any)
+		template := subnets[0].(map[string]any)
+		for id := len(subnets) + 1; id <= count; id++ {
+			subnet := maps.Clone(template)
+			subnet["id"] = json.Number(strconv.Itoa(id))
+			subnet["subnet"] = fmt.Sprintf("10.%d.%d.0/24", id/256, id%256)
+			subnets = append(subnets, subnet)
+		}
+		arguments["subnets"] = subnets
 	}
+}
+
+// spanningSubnetKea returns the subnetKea of newSubnetKea, paging through
+// leaseAddresses, that lists subnetsOverTwoRounds subnets and answers each
+// subnet4-get in subnetCallTime and each lease page in pageCallTime, the
+// times measured against Kea, on the clock of the synctest bubble the test
+// runs in.
+func spanningSubnetKea(t *testing.T) *subnetKea {
+	t.Helper()
+	kea := newSubnetKea(t, leaseAddresses...)
+	kea.Replies[cmdSubnet4List] = keatest.DerivedArguments(t, keatest.Subnet4List321, listingSubnets(subnetsOverTwoRounds))
+	kea.allowCalls(subnetsOverTwoRounds + subnetKeaCalls)
+	kea.OnCall = takingTime(map[string]time.Duration{cmdSubnet4Get: subnetCallTime, cmdLease4GetPage: pageCallTime})
+	return kea
+}
+
+// roundOfDefaultTime returns a context of t's whose deadline gives a round
+// defaultRoundTime, answerMargin more, cancelled when t ends.
+func roundOfDefaultTime(t *testing.T) context.Context {
+	t.Helper()
+	return deadlineAfter(t, defaultRoundTime+answerMargin)
+}
+
+func TestARoundASubnetReadSpansReadsEveryLeasePageDue(t *testing.T) {
+	// A subnet read too big for one round takes its turns with the lease
+	// pages instead of running first. Run first, it would leave the round
+	// about twice a 0.6 ms subnet4-get for its first page, and in every
+	// round the read spans each page due would start that close to the
+	// deadline and be cut by it: lease4-get-page failed, logged and counted,
+	// and the leases stale until the read ended. The subnets listed take
+	// three rounds of subnet4-get calls, so the read still spans the second
+	// round, in which a read of the whole lease table is due again, an
+	// interval after the first.
+	synctest.Test(t, func(t *testing.T) {
+		// Arrange
+		kea := spanningSubnetKea(t)
+		logger, records := logtest.CapturingLogger(slog.LevelInfo)
+		clock := clocktest.At(subnetTime)
+		runner := NewRoundRunner(kea, subnetAndLeaseOptions(leaseExportAll), logger, clock.Now)
+		gather(t, roundOfDefaultTime(t), runner)
+		clock.Advance(leaseInterval)
+		pagesBefore := commandCount(kea, cmdLease4GetPage)
+
+		// Act
+		families := gather(t, roundOfDefaultTime(t), runner)
+
+		// Assert
+		if exported := promtest.FamilySize(families, "kea_dhcp4_subnet_info"); exported != 0 {
+			t.Fatalf("the round exported %d subnets, want none: the subnet read this test needs did not span it", exported)
+		}
+		if pages := commandCount(kea, cmdLease4GetPage) - pagesBefore; pages != 3 {
+			t.Errorf("the round sent %d lease pages, want the 3 due", pages)
+		}
+		if up := leaseCommandUp(families); up != 1 {
+			t.Errorf("kea_command_up of lease4-get-page = %v, want 1", up)
+		}
+		if failures := loggedLeaseFailures(records); len(failures) != 0 {
+			t.Errorf("logged lease4-get-page failures %v, want none", failures)
+		}
+	})
+}
+
+func TestTheFirstRoundCachesTheLeasesWhileASubnetReadTooBigForItGoesOn(t *testing.T) {
+	// Nothing is cached before the first read of the lease table, which is
+	// not paced, so a page of it cut by the deadline leaves the leases
+	// missing and kea_up 0 until a later round reads them. With a subnet
+	// read too big for the round taking turns with the pages, the first
+	// round reads the whole table and exports every lease while the subnet
+	// read goes on.
+	synctest.Test(t, func(t *testing.T) {
+		// Arrange
+		kea := spanningSubnetKea(t)
+		runner := NewRoundRunner(kea, subnetAndLeaseOptions(leaseExportAll), logtest.QuietLogger, clocktest.At(subnetTime).Now)
+
+		// Act
+		families := gather(t, roundOfDefaultTime(t), runner)
+
+		// Assert
+		if exported := promtest.FamilySize(families, "kea_dhcp4_subnet_info"); exported != 0 {
+			t.Fatalf("the round exported %d subnets, want none: the subnet read this test needs did not outlast it", exported)
+		}
+		if ips := exportedIPs(t, families); !slices.Equal(ips, leaseAddresses) {
+			t.Errorf("the round exported the leases %v, want %v", ips, leaseAddresses)
+		}
+		if up, pagesUp := promtest.SumOf(families, "kea_up"), leaseCommandUp(families); up != 1 || pagesUp != 1 {
+			t.Errorf("kea_up %v, kea_command_up of lease4-get-page %v; want 1 and 1", up, pagesUp)
+		}
+	})
 }

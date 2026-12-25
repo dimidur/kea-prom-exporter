@@ -91,9 +91,9 @@ func TestTheActiveExportSendsStatusGetBeforeASubnetReadThatTakesMostOfTheRound(t
 	// the leases exported are those its HA list says this server serves, a
 	// standby's none. A round given 1100 ms runs 1000 ms, answerMargin short
 	// of it; status-get takes 50 ms, each subnet4-get 150 ms and each lease
-	// page 10 ms: status-get from 0 to 50 ms, subnet4-get at 50, 200, 350
-	// and 500 ms, the read taking 600 ms of the round, and the three lease
-	// pages from 650 ms, everything ending by 680 ms.
+	// page 10 ms: status-get from 0 to 50 ms, then the subnet4-get calls and
+	// the lease pages in turns, the four calls and the three pages taking
+	// 630 ms together and ending by 680 ms.
 	tests := []struct {
 		name   string
 		status string
@@ -120,13 +120,12 @@ func TestTheActiveExportSendsStatusGetBeforeASubnetReadThatTakesMostOfTheRound(t
 				families := gather(t, ctx, runner)
 
 				// Assert
-				want := []string{
-					"statistic-get-all", cmdStatusGet,
-					cmdListCommands, cmdConfigHashGet, cmdSubnet4List, cmdSubnet4Get, cmdSubnet4Get, cmdSubnet4Get, cmdSubnet4Get,
-					cmdLease4GetPage, cmdLease4GetPage, cmdLease4GetPage,
+				sent := kea.Commands()
+				if want := []string{"statistic-get-all", cmdStatusGet}; !slices.Equal(sent[:min(2, len(sent))], want) {
+					t.Errorf("the round sent %q, want %q before any subnet command or lease page", sent, want)
 				}
-				if sent := kea.Commands(); !slices.Equal(sent, want) {
-					t.Errorf("the round sent %q, want %q", sent, want)
+				if details, pages := commandCount(kea, cmdSubnet4Get), commandCount(kea, cmdLease4GetPage); details != 4 || pages != 3 {
+					t.Errorf("the round sent %d subnet4-get and %d lease pages, want 4 and 3", details, pages)
 				}
 				if up, statusUp := promtest.SumOf(families, "kea_up"), promtest.ValuesByLabel(families, "kea_command_up", "command")[cmdStatusGet]; up != 1 || statusUp != 1 {
 					t.Errorf("kea_up %v, kea_command_up of status-get %v; want 1 and 1", up, statusUp)

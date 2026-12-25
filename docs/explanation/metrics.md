@@ -318,23 +318,26 @@ not make them faster. When a scrape runs out of time it is the command
 running last that is cut, so a scrape reads in order of importance, the long
 reads last. `statistic-get-all` and `status-get` run first: they say whether
 Kea is up and serving, and each is one command that cannot be left for
-later. Subnet identity runs next: it labels the per-subnet series, and is
-usually short, one `config-hash-get` while the configuration is unchanged.
-The lease pages run last.
+later. Subnet identity's commands run next: it labels the per-subnet series,
+and is usually short, one `config-hash-get` while the configuration is
+unchanged. The reads that can go on in a later scrape run last, after every
+command that cannot: the `subnet4-get` of each subnet, when user-context is
+exported, and the lease pages.
 
-The subnet detail read and the lease pages can go on in a later scrape.
-Each starts a command only while twice its last one's time is left before
-the scrape's deadline, so a scrape reads as much as fits, a long read takes
-the fewest scrapes, and nothing is decided by time but the one deadline.
-The lease pages take what the subnet read leaves: little or nothing for the
-few scrapes a read of tens of thousands of subnets takes after the
-configuration changes, while the leases read before stand in. A scrape's
-first page has no time of its own to be judged by, so in such a scrape it
-starts with little time left and the deadline cuts it: a failure that is
-logged and counted, with `kea_up` 0 until leases are cached. A share of
-the scrape for each read was rejected: it leaves for a later scrape work
-that would have fitted. So was reading the leases first: their first read
-is not paced, and would fill scrapes ahead of subnet identity.
+Those two reads take turns in the time left, shared by the time their calls
+take: each turn goes to the read whose calls have taken the least time in
+the scrape, the subnets on a tie. So a read of 0.6 ms `subnet4-get` calls and
+one of 9 ms pages get the same time while both run, and each sends its first
+call before either sends a second, while the scrape has the most time left.
+Each starts a call only while twice its last call's time is left before the
+scrape's deadline, so a scrape reads as much as fits, a long read takes the
+fewest scrapes, and nothing is decided by time but the one deadline. Nothing
+is carried from one scrape to the next, so a slow page in one scrape holds
+back no read in the next. Turns by count of calls were rejected: they would
+give the 9 ms pages about 94% of the time. A fixed share of the scrape for
+each read was rejected too: it leaves for a later scrape work that would
+have fitted. So was reading the leases first: their first read is not paced,
+and would fill scrapes ahead of subnet identity.
 
 In the active lease export, `status-get` runs before the subnets as in the
 others, and still picks the leases its scrape exports: it leaves its HA
@@ -360,7 +363,8 @@ Prometheus asks to be synchronous
 not by a background task that polls Kea while nobody scrapes. A scrape reads
 the pages that are due and fit its deadline, so a short interval cannot make
 a scrape read the table more than once. A scrape that finds another reading
-exports the leases read so far. The pages are read last in a scrape, as
+exports the leases read so far. The pages are read in a scrape's last
+phase, in turns with any read of subnet detail, as
 [the order a scrape reads in](#the-order-a-scrape-reads-in) explains.
 
 Each page replaces the leases cached for the range it covers, from the

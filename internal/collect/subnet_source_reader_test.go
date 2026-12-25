@@ -6,17 +6,15 @@ import (
 	"log/slog"
 	"slices"
 	"testing"
-	"testing/synctest"
-	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 )
 
 // Tests for subnet_source_reader.go: subnet identity read the way the
-// commands Kea offers allow, and each change of way logged. The tests of a
-// read cut short by its deadline run in a synctest bubble, whose clock moves
-// only when every goroutine in it is blocked.
+// commands Kea offers allow, and each change of way logged. A read with
+// user-context leaves its subnet4-get calls to the round; a test that needs
+// them sent sends them as the round's turns do, with readSending.
 
 // sourceRead is what one read of a subnetSourceReader did: the commands it
 // sent, what it read, and the error it ended with.
@@ -27,10 +25,22 @@ type sourceRead struct {
 }
 
 // readThrough reads once with reader under ctx through kea, cachedHash being
-// the hash of the identity cached, logging to log.
+// the hash of the identity cached, logging to log, and sends none of the
+// subnet4-get calls the read leaves to the round.
 func readThrough(ctx context.Context, reader *subnetSourceReader, kea *subnetKea, cachedHash string, log *slog.Logger) sourceRead {
+	return readSending(ctx, reader, kea, cachedHash, log, 0)
+}
+
+// readSending reads once as readThrough does, then sends up to calls of the
+// subnet4-get calls the read leaves to the round, as sendCalls does, and
+// returns what the read found then.
+func readSending(ctx context.Context, reader *subnetSourceReader, kea *subnetKea, cachedHash string, log *slog.Logger, calls int) sourceRead {
 	before := len(kea.Calls())
-	read, err := reader.read(ctx, newOutcomeRecorder(kea, subnetCommands), cachedHash, log)
+	recorder := newOutcomeRecorder(kea, subnetCommands)
+	read, err := reader.read(ctx, recorder, cachedHash, log)
+	if err == nil {
+		read, err = sendCalls(ctx, recorder, read, calls)
+	}
 	return sourceRead{sent: commandsAfter(kea, before), read: read, err: err}
 }
 
@@ -46,7 +56,9 @@ func TestEachWayOfReadingSendsItsOwnCommands(t *testing.T) {
 	// alone without user-context, subnet4-get for each subnet with it, and
 	// config-get, Kea's whole configuration, secrets included, only without
 	// the subnet_cmds hook. A read sent the wrong way either misses the
-	// user-context asked for or asks Kea for its secrets for nothing.
+	// user-context asked for or asks Kea for its secrets for nothing. A read
+	// with user-context leaves its subnet4-get calls to the round, which
+	// sends them here.
 	tests := []struct {
 		name        string
 		capture     string
@@ -69,7 +81,7 @@ func TestEachWayOfReadingSendsItsOwnCommands(t *testing.T) {
 			reader := newSubnetSourceReader(testCase.wantContext)
 
 			// Act
-			done := readThrough(t.Context(), reader, kea, "", logtest.QuietLogger)
+			done := readSending(t.Context(), reader, kea, "", logtest.QuietLogger, len(detailedSubnets))
 
 			// Assert
 			if !slices.Equal(done.sent, testCase.wantSent) {
@@ -190,70 +202,68 @@ func TestAChangeOfTheWayOfReadingIsLoggedAsTheNewWay(t *testing.T) {
 
 func TestAFailedListCommandsLeavesTheReadUnderWayWhereItStopped(t *testing.T) {
 	// A read that cannot learn what Kea offers sends nothing more, and the
-	// detail read under way, which its deadline cut short, is kept: the next
-	// read, the hook still offered, goes on at the subnet it stopped at
-	// rather than ask again for every subnet already read. Each subnet4-get
-	// takes 250 ms, so a deadline 750 ms off fits the calls at 0 and 250 ms.
-	synctest.Test(t, func(t *testing.T) {
-		// Arrange
-		kea := newSubnetKea(t)
-		slowDetails(kea)
-		reader := newSubnetSourceReader(true)
-		cutShort := readThrough(deadlineAfter(t, 750*time.Millisecond), reader, kea, "", logtest.QuietLogger)
-		refusal := errors.New("refused")
-		kea.Errs = map[string]error{cmdListCommands: refusal}
-		failed := readThrough(t.Context(), reader, kea, "", logtest.QuietLogger)
-		kea.Errs = nil
-		askedBefore := len(detailIDs(t, kea))
+	// detail read under way, which a round left after two of its subnet4-get
+	// calls, is kept: the next read, the hook still offered, goes on at the
+	// subnet it stopped at rather than ask again for every subnet already
+	// read.
 
-		// Act
-		next := readThrough(t.Context(), reader, kea, "", logtest.QuietLogger)
+	// Arrange
+	kea := newSubnetKea(t)
+	reader := newSubnetSourceReader(true)
+	cutShort := readSending(t.Context(), reader, kea, "", logtest.QuietLogger, 2)
+	refusal := errors.New("refused")
+	kea.Errs = map[string]error{cmdListCommands: refusal}
+	failed := readThrough(t.Context(), reader, kea, "", logtest.QuietLogger)
+	kea.Errs = nil
+	askedBefore := len(detailIDs(t, kea))
 
-		// Assert
-		if cutShort.err != nil || cutShort.read.state != subnetReadPending || !slices.Equal(detailIDs(t, kea)[:askedBefore], []uint32{1, 2}) {
-			t.Errorf("the read cut short asked for %v and read state %v, %v; want 1, 2, pending, nil",
-				detailIDs(t, kea)[:askedBefore], cutShort.read.state, cutShort.err)
-		}
-		if !errors.Is(failed.err, refusal) || !slices.Equal(failed.sent, []string{cmdListCommands}) {
-			t.Errorf("the failed read sent %q and ended with %v; want list-commands alone, refused", failed.sent, failed.err)
-		}
-		want := []string{cmdListCommands, cmdSubnet4Get, cmdSubnet4Get}
-		if ids := detailIDs(t, kea)[askedBefore:]; next.err != nil || !slices.Equal(next.sent, want) || !slices.Equal(ids, []uint32{3, 4}) {
-			t.Errorf("the next read sent %q asking for %v, %v; want %q asking for 3, 4, nil", next.sent, ids, next.err, want)
-		}
-	})
+	// Act
+	next := readSending(t.Context(), reader, kea, "", logtest.QuietLogger, len(detailedSubnets))
+
+	// Assert
+	if cutShort.err != nil || cutShort.read.state != subnetReadPending || !slices.Equal(detailIDs(t, kea)[:askedBefore], []uint32{1, 2}) {
+		t.Errorf("the read cut short asked for %v and read state %v, %v; want 1, 2, pending, nil",
+			detailIDs(t, kea)[:askedBefore], cutShort.read.state, cutShort.err)
+	}
+	if !errors.Is(failed.err, refusal) || !slices.Equal(failed.sent, []string{cmdListCommands}) {
+		t.Errorf("the failed read sent %q and ended with %v; want list-commands alone, refused", failed.sent, failed.err)
+	}
+	want := []string{cmdListCommands, cmdSubnet4Get, cmdSubnet4Get}
+	if ids := detailIDs(t, kea)[askedBefore:]; next.err != nil || !slices.Equal(next.sent, want) || !slices.Equal(ids, []uint32{3, 4}) ||
+		next.read.state != subnetReadDone {
+		t.Errorf("the next read sent %q asking for %v and read state %v, %v; want %q asking for 3, 4, done, nil",
+			next.sent, ids, next.read.state, next.err, want)
+	}
 }
 
 func TestAChangeOfTheWayOfReadingDropsTheDetailReadUnderWay(t *testing.T) {
 	// A detail read under way belongs to the configuration and hooks it
 	// began on; once Kea stops offering subnet4-get it is dropped, so a
 	// later return of the hook starts from the hash rather than finishing a
-	// read of a configuration that may be long gone. Each subnet4-get takes
-	// 250 ms, so a deadline 750 ms off fits the calls at 0 and 250 ms.
-	synctest.Test(t, func(t *testing.T) {
-		// Arrange
-		kea := newSubnetKea(t)
-		slowDetails(kea)
-		reader := newSubnetSourceReader(true)
-		cutShort := readThrough(deadlineAfter(t, 750*time.Millisecond), reader, kea, "", logtest.QuietLogger)
-		withoutTheHook(t, kea)
-		viaConfig := readThrough(t.Context(), reader, kea, "", logtest.QuietLogger)
-		kea.Replies[cmdListCommands] = keatest.Arguments(t, keatest.ListCommands321)
+	// read of a configuration that may be long gone. The read put under way
+	// is left by its round after two of its subnet4-get calls.
 
-		// Act
-		back := readThrough(t.Context(), reader, kea, capturedConfigHash, logtest.QuietLogger)
+	// Arrange
+	kea := newSubnetKea(t)
+	reader := newSubnetSourceReader(true)
+	cutShort := readSending(t.Context(), reader, kea, "", logtest.QuietLogger, 2)
+	withoutTheHook(t, kea)
+	viaConfig := readThrough(t.Context(), reader, kea, "", logtest.QuietLogger)
+	kea.Replies[cmdListCommands] = keatest.Arguments(t, keatest.ListCommands321)
 
-		// Assert
-		if cutShort.err != nil || cutShort.read.state != subnetReadPending {
-			t.Errorf("the read cut short read state %v, %v; want pending, nil", cutShort.read.state, cutShort.err)
-		}
-		if want := []string{cmdListCommands, cmdConfigHashGet, cmdConfigGet}; viaConfig.err != nil || !slices.Equal(viaConfig.sent, want) {
-			t.Errorf("the read without the hook sent %q, %v; want %q, nil", viaConfig.sent, viaConfig.err, want)
-		}
-		if want := []string{cmdListCommands, cmdConfigHashGet}; back.err != nil || !slices.Equal(back.sent, want) ||
-			back.read.state != subnetReadUnchanged {
-			t.Errorf("the read with the hook back sent %q and read state %v, %v; want %q, unchanged, nil",
-				back.sent, back.read.state, back.err, want)
-		}
-	})
+	// Act
+	back := readThrough(t.Context(), reader, kea, capturedConfigHash, logtest.QuietLogger)
+
+	// Assert
+	if cutShort.err != nil || cutShort.read.state != subnetReadPending {
+		t.Errorf("the read cut short read state %v, %v; want pending, nil", cutShort.read.state, cutShort.err)
+	}
+	if want := []string{cmdListCommands, cmdConfigHashGet, cmdConfigGet}; viaConfig.err != nil || !slices.Equal(viaConfig.sent, want) {
+		t.Errorf("the read without the hook sent %q, %v; want %q, nil", viaConfig.sent, viaConfig.err, want)
+	}
+	if want := []string{cmdListCommands, cmdConfigHashGet}; back.err != nil || !slices.Equal(back.sent, want) ||
+		back.read.state != subnetReadUnchanged {
+		t.Errorf("the read with the hook back sent %q and read state %v, %v; want %q, unchanged, nil",
+			back.sent, back.read.state, back.err, want)
+	}
 }

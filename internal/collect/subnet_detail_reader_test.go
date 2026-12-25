@@ -6,18 +6,16 @@ import (
 	"reflect"
 	"slices"
 	"testing"
-	"testing/synctest"
-	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect/collecttest"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 )
 
-// Tests for subnet_detail_reader.go: subnet identity with user-context, read
-// over as many reads as each read's deadline needs, and resumed after a
-// failed command. The timing tests run in a synctest bubble, whose
-// clock moves only when every goroutine in it is blocked; each subnet4-get
-// there takes 250 ms, detailCallTime.
+// Tests for subnet_detail_reader.go: a read of subnet identity with
+// user-context begun at the hash and the list, left pending with its
+// subnet4-get calls, each call sent with sendNext, gone on with until those
+// are done, and dropped by the reader then. sendCalls sends the calls one at
+// a time, as a round does.
 
 // detailedSubnets are the subnets a whole read of the captures gives: each
 // listed subnet, with its network from subnet4-list and its user-context
@@ -31,64 +29,137 @@ var detailedSubnets = []subnetView{
 	{4, "203.0.113.64/26", "compat-net", nil},
 }
 
-// wholeDetailRead is what a read of every listed subnet sends.
-var wholeDetailRead = []string{cmdConfigHashGet, cmdSubnet4List, cmdSubnet4Get, cmdSubnet4Get, cmdSubnet4Get, cmdSubnet4Get}
+// beginDetailRead is what a detail read sends to begin, once the hash is
+// not the cached one.
+var beginDetailRead = []string{cmdConfigHashGet, cmdSubnet4List}
 
 // commandsAfter returns the commands kea received after its first sent.
 func commandsAfter(kea *subnetKea, sent int) []string { return kea.Commands()[sent:] }
 
-func TestTheDetailReaderReadsEachListedSubnetsContextWithItsListedNetwork(t *testing.T) {
-	// subnet4-get is the only command that carries a subnet's user-context,
-	// and it leaves out the shared network, which only subnet4-list gives,
-	// so each subnet's identity joins the two.
+// noSubnetListed edits a subnet4-list reply to list no subnet, as Kea
+// answers with none configured.
+func noSubnetListed(arguments map[string]any) { arguments["subnets"] = []any{} }
+
+func TestTheDetailReaderBeginsAtTheHashAndTheListAndLeavesEachSubnetsDetailToItsCalls(t *testing.T) {
+	// A read with user-context costs a subnet4-get per subnet, too many for
+	// one round on a Kea with many subnets, so the reader sends only the
+	// hash and the list and hands the round the rest as the read's calls. A
+	// reader that sent subnet4-get itself would hold the round until its
+	// subnets were done, starving the lease pages; calls that missed a
+	// listed subnet, or the hash the read began on, would cache the wrong
+	// identity. subnet4-get alone carries a subnet's user-context and only
+	// subnet4-list its shared network, so each subnet joins the two.
 
 	// Arrange
 	kea := newSubnetKea(t)
 	recorder := newOutcomeRecorder(kea, subnetCommands)
 	var reader subnetDetailReader
 
-	// Act
+	// Act: the read, then its calls sent as a round sends them.
 	read, err := reader.read(t.Context(), recorder, "")
+	sentByRead := kea.Commands()
+	whole, wholeErr := sendCalls(t.Context(), recorder, read, len(detailedSubnets))
 
 	// Assert
-	if err != nil || read.state != subnetReadDone || read.hash != capturedConfigHash {
-		t.Fatalf("read = state %v, hash %q, %v; want done, %q, nil", read.state, read.hash, err, capturedConfigHash)
+	if !slices.Equal(sentByRead, beginDetailRead) {
+		t.Errorf("the read sent %q, want %q", sentByRead, beginDetailRead)
 	}
-	if views := viewsOf(t, read.subnets); !reflect.DeepEqual(views, detailedSubnets) {
-		t.Errorf("read %+v, want %+v", views, detailedSubnets)
+	if err != nil || read.state != subnetReadPending || read.subnets != nil || read.calls == nil {
+		t.Errorf("read = state %v, subnets %v, calls %v, %v; want pending with calls and nothing found, nil",
+			read.state, read.subnets, read.calls, err)
 	}
-	if sent := kea.Commands(); !slices.Equal(sent, wholeDetailRead) {
-		t.Errorf("sent %q, want %q", sent, wholeDetailRead)
+	if wholeErr != nil || whole.state != subnetReadDone || whole.hash != capturedConfigHash || whole.calls != nil {
+		t.Fatalf("the calls sent = state %v, hash %q, calls %+v, %v; want done, %q, no calls, nil",
+			whole.state, whole.hash, whole.calls, wholeErr, capturedConfigHash)
 	}
-	if ids := detailIDs(t, kea); !slices.Equal(ids, []uint32{1, 2, 3, 4}) {
-		t.Errorf("subnet4-get asked for %v, want each listed subnet in order", ids)
+	if views := viewsOf(t, whole.subnets); !reflect.DeepEqual(views, detailedSubnets) {
+		t.Errorf("the calls read %+v, want %+v", views, detailedSubnets)
 	}
 }
 
-func TestADetailReadThatEndedLeavesNothingToGoOnWith(t *testing.T) {
-	// A read that ends is over: the next read begins at the hash. One that
-	// went on from the ended read instead would send nothing and return the
-	// subnets read before, so a reconfigured Kea would never be read again.
+func TestEachCallOfADetailReadSendsOneSubnet4GetForTheNextListedSubnet(t *testing.T) {
+	// The round shares its time between its reads call by call, so each
+	// call sends exactly one subnet4-get, for the next listed subnet in
+	// order, and returns the read pending while another is left and done
+	// after the last. A call that sent more would take its time from the
+	// lease pages; one that skipped a subnet would leave its user-context
+	// out; one still pending after the last would spend a turn of the round
+	// for nothing and never be cached.
 
 	// Arrange
 	kea := newSubnetKea(t)
+	recorder := newOutcomeRecorder(kea, subnetCommands)
 	var reader subnetDetailReader
-	if _, err := reader.read(t.Context(), newOutcomeRecorder(kea, subnetCommands), ""); err != nil {
-		t.Fatalf("the first read: %v", err)
+	read, err := reader.read(t.Context(), recorder, "")
+	if err != nil {
+		t.Fatalf("the read: %v", err)
 	}
-	kea.setHash(t, otherConfigHash)
-	sentBefore := len(kea.Calls())
+	type call struct {
+		asked []uint32
+		state subnetReadState
+	}
+	var calls []call
 
-	// Act
-	read, err := reader.read(t.Context(), newOutcomeRecorder(kea, subnetCommands), capturedConfigHash)
+	// Act: one call more than the subnets listed at most.
+	for read.calls != nil && len(calls) <= len(detailedSubnets) {
+		askedBefore := len(detailIDs(t, kea))
+		read, err = read.calls.sendNext(t.Context(), recorder)
+		if err != nil {
+			t.Fatalf("call %d: %v", len(calls)+1, err)
+		}
+		calls = append(calls, call{asked: detailIDs(t, kea)[askedBefore:], state: read.state})
+	}
 
 	// Assert
-	if sent := commandsAfter(kea, sentBefore); !slices.Equal(sent, wholeDetailRead) {
-		t.Errorf("the next read sent %q, want %q", sent, wholeDetailRead)
+	want := []call{
+		{[]uint32{1}, subnetReadPending}, {[]uint32{2}, subnetReadPending},
+		{[]uint32{3}, subnetReadPending}, {[]uint32{4}, subnetReadDone},
 	}
-	if err != nil || read.state != subnetReadDone || read.hash != otherConfigHash {
-		t.Errorf("the next read = state %v, hash %q, %v; want done, %q, nil", read.state, read.hash, err, otherConfigHash)
+	if !reflect.DeepEqual(calls, want) {
+		t.Errorf("the calls asked for and left the read %+v, want %+v", calls, want)
 	}
+}
+
+func TestEachSubnet4GetAsksForOneSubnetByItsIDAlone(t *testing.T) {
+	// The fake Kea reads only the ID, so a query that carried anything more
+	// or named the subnet another way would pass every other test; this pins
+	// each query itself to {"id": N}, the form the captures answer.
+
+	// Arrange
+	kea := newSubnetKea(t)
+	recorder := newOutcomeRecorder(kea, subnetCommands)
+	var reader subnetDetailReader
+	read, err := reader.read(t.Context(), recorder, "")
+	if err != nil {
+		t.Fatalf("the read: %v", err)
+	}
+
+	// Act
+	_, err = sendCalls(t.Context(), recorder, read, len(detailedSubnets))
+
+	// Assert
+	var queries []map[string]any
+	for _, sent := range kea.Calls() {
+		if sent.Command != cmdSubnet4Get {
+			continue
+		}
+		queries = append(queries, decodedQuery(t, sent))
+	}
+	want := []map[string]any{{"id": float64(1)}, {"id": float64(2)}, {"id": float64(3)}, {"id": float64(4)}}
+	if err != nil || !reflect.DeepEqual(queries, want) {
+		t.Errorf("the calls sent subnet4-get with %v, %v; want %v, nil", queries, err, want)
+	}
+}
+
+// decodedQuery returns the arguments sent carried, decoded, failing the test
+// if they cannot be.
+func decodedQuery(t *testing.T, sent collecttest.Call) map[string]any {
+	t.Helper()
+	var query map[string]any
+	if err := json.Unmarshal(sent.Arguments, &query); err != nil {
+		t.Fatalf("decode the arguments %s of %s: %v", sent.Arguments, sent.Command, err)
+	}
+	return query
 }
 
 func TestASubnetGoneBeforeItsDetailIsLeftOut(t *testing.T) {
@@ -103,219 +174,31 @@ func TestASubnetGoneBeforeItsDetailIsLeftOut(t *testing.T) {
 	kea.answer(2, keatest.Arguments(t, keatest.Subnet4GetMissing321))
 	recorder := newOutcomeRecorder(kea, subnetCommands)
 	var reader subnetDetailReader
+	read, err := reader.read(t.Context(), recorder, "")
+	if err != nil {
+		t.Fatalf("the read: %v", err)
+	}
 
 	// Act
-	read, err := reader.read(t.Context(), recorder, "")
+	whole, err := sendCalls(t.Context(), recorder, read, len(detailedSubnets))
 
 	// Assert
-	if err != nil || read.state != subnetReadDone || !slices.Equal(idsOf(read.subnets), []uint32{1, 3, 4}) {
-		t.Errorf("read = state %v, subnets %v, %v; want done with 1, 3, 4, nil", read.state, idsOf(read.subnets), err)
+	if err != nil || whole.state != subnetReadDone || !slices.Equal(idsOf(whole.subnets), []uint32{1, 3, 4}) {
+		t.Errorf("the calls read state %v, subnets %v, %v; want done with 1, 3, 4, nil", whole.state, idsOf(whole.subnets), err)
 	}
 	if outcome := recorder.outcome(cmdSubnet4Get); outcome.kind != succeeded {
 		t.Errorf("subnet4-get went %+v, want succeeded", outcome)
 	}
 }
 
-func TestEachSubnet4GetAsksForOneSubnetByItsIDAlone(t *testing.T) {
-	// The fake Kea reads only the ID, so a query that carried anything more
-	// or named the subnet another way would pass every other test; this pins
-	// the query itself to {"id": N}, the form the captures answer.
-
-	// Arrange
-	kea := newSubnetKea(t)
-	recorder := newOutcomeRecorder(kea, subnetCommands)
-	var reader subnetDetailReader
-
-	// Act
-	_, _ = reader.read(t.Context(), recorder, "")
-
-	// Assert
-	calls := kea.Calls()
-	index := slices.IndexFunc(calls, func(call collecttest.Call) bool { return call.Command == cmdSubnet4Get })
-	if index < 0 {
-		t.Fatalf("sent %q, want subnet4-get among them", kea.Commands())
-	}
-	var query map[string]any
-	if err := json.Unmarshal(calls[index].Arguments, &query); err != nil || !reflect.DeepEqual(query, map[string]any{"id": float64(1)}) {
-		t.Errorf("the first subnet4-get was sent %s (%v), want {\"id\":1}", calls[index].Arguments, err)
-	}
-}
-
-func TestTheDetailReaderSendsOnlyTheHashCheckWhileTheHashIsTheCachedOne(t *testing.T) {
-	// A read with user-context costs one subnet4-get per subnet; while the
-	// hash shows the configuration is the one cached, none of that is sent.
-
-	// Arrange
-	kea := newSubnetKea(t)
-	recorder := newOutcomeRecorder(kea, subnetCommands)
-	var reader subnetDetailReader
-
-	// Act
-	read, err := reader.read(t.Context(), recorder, capturedConfigHash)
-
-	// Assert
-	if err != nil || read.state != subnetReadUnchanged || read.subnets != nil {
-		t.Errorf("read = %+v, %v; want unchanged with no subnets, nil", read, err)
-	}
-	if sent := kea.Commands(); !slices.Equal(sent, []string{cmdConfigHashGet}) {
-		t.Errorf("sent %q, want config-hash-get alone", sent)
-	}
-}
-
-func TestADetailReadCutShortByItsDeadlineGoesOnWhereItStopped(t *testing.T) {
-	// A Kea with many subnets cannot answer a subnet4-get each within one
-	// round, so a read stops once twice the last call's time no longer fits
-	// before ctx's deadline, and the next read goes on at the next subnet,
-	// without asking for the hash or the list again; starting over would
-	// never finish. With the deadline 750 ms off, the second call, at
-	// 250 ms, has exactly the 500 ms that twice the first call's 250 ms
-	// needs, and with the deadline a millisecond closer it has a millisecond
-	// less.
-	tests := []struct {
-		name      string
-		deadline  time.Duration
-		wantFirst []uint32
-		wantRest  []uint32
-	}{
-		{"time for a second call exactly", 750 * time.Millisecond, []uint32{1, 2}, []uint32{3, 4}},
-		{"a millisecond short of a second call", 749 * time.Millisecond, []uint32{1}, []uint32{2, 3, 4}},
-	}
-	for _, testCase := range tests {
-		t.Run(testCase.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				// Arrange
-				kea := newSubnetKea(t)
-				slowDetails(kea)
-				var reader subnetDetailReader
-				first, firstErr := reader.read(deadlineAfter(t, testCase.deadline), newOutcomeRecorder(kea, subnetCommands), "")
-				firstIDs := detailIDs(t, kea)
-				sentBefore := len(kea.Calls())
-
-				// Act
-				rest, err := reader.read(t.Context(), newOutcomeRecorder(kea, subnetCommands), "")
-
-				// Assert
-				if firstErr != nil || first.state != subnetReadPending || first.subnets != nil || !slices.Equal(firstIDs, testCase.wantFirst) {
-					t.Errorf("the first read asked for %v and returned %+v, %v; want %v, pending with nothing, nil",
-						firstIDs, first, firstErr, testCase.wantFirst)
-				}
-				if ids := detailIDs(t, kea)[len(firstIDs):]; !slices.Equal(ids, testCase.wantRest) {
-					t.Errorf("the next read asked for %v, want %v", ids, testCase.wantRest)
-				}
-				if sent := commandsAfter(kea, sentBefore); slices.Contains(sent, cmdConfigHashGet) || slices.Contains(sent, cmdSubnet4List) {
-					t.Errorf("the next read sent %q, want subnet4-get alone", sent)
-				}
-				if err != nil || rest.state != subnetReadDone || rest.hash != capturedConfigHash {
-					t.Fatalf("the next read = state %v, hash %q, %v; want done, %q, nil", rest.state, rest.hash, err, capturedConfigHash)
-				}
-				if views := viewsOf(t, rest.subnets); !reflect.DeepEqual(views, detailedSubnets) {
-					t.Errorf("the next read returned %+v, want %+v", views, detailedSubnets)
-				}
-			})
-		})
-	}
-}
-
-func TestADetailReadReturnsOnceItsNextCallWouldNotEndByItsDeadline(t *testing.T) {
-	// A subnet4-get started too close to the round's deadline is cut off by
-	// it and fails, taking kea_up down, and leaves the round no time to
-	// report. With the deadline 1000 ms off, the calls at 0, 250 and 500 ms
-	// fit, the one at 750 ms, with 250 ms to the deadline, does not, so the
-	// read returns at 750 ms, before the deadline, with nothing failed, and
-	// the next read goes on at subnet 4.
-	synctest.Test(t, func(t *testing.T) {
-		// Arrange
-		kea := newSubnetKea(t)
-		slowDetails(kea)
-		var reader subnetDetailReader
-		start := time.Now()
-		firstRecorder := newOutcomeRecorder(kea, subnetCommands)
-		first, firstErr := reader.read(deadlineAfter(t, 1000*time.Millisecond), firstRecorder, "")
-		took := time.Since(start)
-		firstIDs := detailIDs(t, kea)
-
-		// Act
-		rest, err := reader.read(deadlineAfter(t, 1000*time.Millisecond), newOutcomeRecorder(kea, subnetCommands), "")
-
-		// Assert
-		if firstErr != nil || first.state != subnetReadPending || !slices.Equal(firstIDs, []uint32{1, 2, 3}) {
-			t.Errorf("the first read asked for %v and returned state %v, %v; want 1, 2, 3, pending, nil", firstIDs, first.state, firstErr)
-		}
-		if outcome := firstRecorder.outcome(cmdSubnet4Get); outcome.kind != succeeded {
-			t.Errorf("subnet4-get went %+v in the first read, want succeeded", outcome)
-		}
-		if took != 750*time.Millisecond {
-			t.Errorf("the first read returned after %v, want 750ms", took)
-		}
-		if ids := detailIDs(t, kea)[len(firstIDs):]; err != nil || rest.state != subnetReadDone || !slices.Equal(ids, []uint32{4}) {
-			t.Errorf("the next read asked for %v and returned state %v, %v; want 4, done, nil", ids, rest.state, err)
-		}
-	})
-}
-
-func TestEachDetailReadStartsItsFirstSubnet4GetWhileItsDeadlineHasNotPassed(t *testing.T) {
-	// A read judges each subnet4-get by the last one it timed itself, and
-	// the first one by nothing, so it starts while ctx's deadline has not
-	// passed. A read that judged its first call by the last read's timing
-	// would send nothing in a round left less than twice one call's time,
-	// though one call fits, and a slow Kea's read would never end. With the
-	// deadline 400 ms off, the read goes on with one subnet4-get, for the
-	// subnet the read under way stopped at, though 400 ms is less than twice
-	// the 250 ms the last read's calls took; with the deadline passed it
-	// sends none and is still pending, not failed. The read under way is
-	// cut short after subnet 1 the same way: with 400 ms to its deadline,
-	// the second call does not fit.
-	tests := []struct {
-		name     string
-		deadline time.Duration
-		wantSent []string
-		wantIDs  []uint32
-		wantRest []uint32
-	}{
-		{"a deadline 400 ms ahead", 400 * time.Millisecond, []string{cmdSubnet4Get}, []uint32{2}, []uint32{3, 4}},
-		{"a deadline a millisecond passed", -time.Millisecond, []string{}, []uint32{}, []uint32{2, 3, 4}},
-	}
-	for _, testCase := range tests {
-		t.Run(testCase.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				// Arrange
-				kea := newSubnetKea(t)
-				slowDetails(kea)
-				var reader subnetDetailReader
-				underWay, err := reader.read(deadlineAfter(t, 400*time.Millisecond), newOutcomeRecorder(kea, subnetCommands), "")
-				if err != nil || underWay.state != subnetReadPending || !slices.Equal(detailIDs(t, kea), []uint32{1}) {
-					t.Fatalf("the read put under way asked for %v and returned state %v, %v; want 1, pending, nil",
-						detailIDs(t, kea), underWay.state, err)
-				}
-				sentBefore := len(kea.Calls())
-				ctx := deadlineAfter(t, testCase.deadline)
-
-				// Act
-				read, err := reader.read(ctx, newOutcomeRecorder(kea, subnetCommands), "")
-				sent, askedInRead := commandsAfter(kea, sentBefore), detailIDs(t, kea)[1:]
-				rest, restErr := reader.read(t.Context(), newOutcomeRecorder(kea, subnetCommands), "")
-
-				// Assert
-				if !slices.Equal(sent, testCase.wantSent) || !slices.Equal(askedInRead, testCase.wantIDs) {
-					t.Errorf("the read sent %q asking for %v, want %q asking for %v", sent, askedInRead, testCase.wantSent, testCase.wantIDs)
-				}
-				if err != nil || read.state != subnetReadPending || read.subnets != nil {
-					t.Errorf("the read returned %+v, %v; want pending with nothing, nil", read, err)
-				}
-				if ids := detailIDs(t, kea)[1+len(askedInRead):]; restErr != nil || rest.state != subnetReadDone || !slices.Equal(ids, testCase.wantRest) {
-					t.Errorf("the next read asked for %v and returned state %v, %v; want %v, done, nil", ids, rest.state, restErr, testCase.wantRest)
-				}
-			})
-		})
-	}
-}
-
 func TestADetailReadAFailedSubnet4GetStoppedGoesOnAtThatSubnet(t *testing.T) {
-	// A read a failed subnet4-get stopped is not over: the next read goes on
-	// at the subnet that failed, on the configuration the read began on,
-	// without the hash or the list; starting over would ask again for every
-	// subnet already read, and a Kea with many subnets that fails now and
-	// then would never finish. A later hash shows any change since.
+	// A failed subnet4-get stops the read at that subnet with its failure,
+	// recorded on subnet4-get, and the next read goes on there, on the
+	// configuration it began on, without the hash or the list: starting
+	// over would ask again for every subnet already read, and a Kea with
+	// many subnets that fails now and then would never finish; moving past
+	// the subnet would read the identity without it. A later hash shows any
+	// change since.
 	refusal := errors.New("refused")
 	tests := []struct {
 		name    string
@@ -334,44 +217,220 @@ func TestADetailReadAFailedSubnet4GetStoppedGoesOnAtThatSubnet(t *testing.T) {
 			kea.refuse(2, testCase.refused)
 			var reader subnetDetailReader
 			recorder := newOutcomeRecorder(kea, subnetCommands)
-			failed, failure := reader.read(t.Context(), recorder, "")
+			begun, err := reader.read(t.Context(), recorder, "")
+			if err != nil {
+				t.Fatalf("the read: %v", err)
+			}
+			failed, failure := sendCalls(t.Context(), recorder, begun, len(detailedSubnets))
+			askedBefore := len(detailIDs(t, kea))
 			kea.answer(2, keatest.Arguments(t, keatest.Subnet4GetNoContext321))
 			kea.refuse(2, nil)
 			kea.setHash(t, otherConfigHash)
 			sentBefore := len(kea.Calls())
-			askedBefore := len(detailIDs(t, kea))
 
-			// Act
-			read, err := reader.read(t.Context(), newOutcomeRecorder(kea, subnetCommands), "")
+			// Act: the next read, then its calls, through that round's own
+			// recorder.
+			nextRecorder := newOutcomeRecorder(kea, subnetCommands)
+			next, err := reader.read(t.Context(), nextRecorder, "")
+			sentByRead := commandsAfter(kea, sentBefore)
+			whole, wholeErr := sendCalls(t.Context(), nextRecorder, next, len(detailedSubnets))
 
 			// Assert
-			if !errors.Is(failure, testCase.want) || failed.state != 0 || failed.subnets != nil {
-				t.Errorf("the failed read = %+v, %v; want nothing, %v", failed, failure, testCase.want)
+			if ids := detailIDs(t, kea)[:askedBefore]; !errors.Is(failure, testCase.want) || failed.state != 0 || failed.calls != nil ||
+				!slices.Equal(ids, []uint32{1, 2}) {
+				t.Errorf("the failed calls asked for %v and left %+v, %v; want 1, 2, nothing, %v", ids, failed, failure, testCase.want)
 			}
 			if outcome := recorder.outcome(cmdSubnet4Get); !outcome.metricsMissing() || !errors.Is(outcome.err, testCase.want) {
 				t.Errorf("subnet4-get went %+v, want failed with %v", outcome, testCase.want)
 			}
-			want := []string{cmdSubnet4Get, cmdSubnet4Get, cmdSubnet4Get}
-			if sent := commandsAfter(kea, sentBefore); !slices.Equal(sent, want) {
-				t.Errorf("the next read sent %q, want %q", sent, want)
+			if err != nil || len(sentByRead) != 0 || next.state != subnetReadPending {
+				t.Errorf("the next read sent %q and read state %v, %v; want nothing, pending, nil", sentByRead, next.state, err)
 			}
 			if ids := detailIDs(t, kea)[askedBefore:]; !slices.Equal(ids, []uint32{2, 3, 4}) {
-				t.Errorf("the next read asked for %v, want 2, 3, 4", ids)
+				t.Errorf("the next read's calls asked for %v, want 2, 3, 4", ids)
 			}
-			if err != nil || read.state != subnetReadDone || read.hash != capturedConfigHash {
-				t.Fatalf("the next read = state %v, hash %q, %v; want done, %q, nil", read.state, read.hash, err, capturedConfigHash)
+			if wholeErr != nil || whole.state != subnetReadDone || whole.hash != capturedConfigHash {
+				t.Fatalf("the next read's calls read state %v, hash %q, %v; want done, the hash it began on, %q, nil",
+					whole.state, whole.hash, wholeErr, capturedConfigHash)
 			}
-			if views := viewsOf(t, read.subnets); !reflect.DeepEqual(views, detailedSubnets) {
-				t.Errorf("the next read returned %+v, want %+v", views, detailedSubnets)
+			if views := viewsOf(t, whole.subnets); !reflect.DeepEqual(views, detailedSubnets) {
+				t.Errorf("the next read's calls read %+v, want %+v", views, detailedSubnets)
 			}
 		})
 	}
 }
 
+func TestADetailReadUnderWayGoesOnWithItsCallsWithoutTheHashOrTheList(t *testing.T) {
+	// A read whose calls a round left unfinished goes on where it stopped,
+	// on the configuration it began on, and asks Kea nothing to do so:
+	// asking the hash or the list again would start over, and a read too
+	// big for one round would never end. A later hash shows any change
+	// since.
+
+	// Arrange
+	kea := newSubnetKea(t)
+	var reader subnetDetailReader
+	recorder := newOutcomeRecorder(kea, subnetCommands)
+	underWay, err := reader.read(t.Context(), recorder, "")
+	if err != nil {
+		t.Fatalf("the read put under way: %v", err)
+	}
+	if _, err := sendCalls(t.Context(), recorder, underWay, 2); err != nil {
+		t.Fatalf("the round that sent two of its calls: %v", err)
+	}
+	kea.setHash(t, otherConfigHash)
+	sentBefore := len(kea.Calls())
+
+	// Act: the read going on, then the calls it has left, through that
+	// round's own recorder.
+	nextRecorder := newOutcomeRecorder(kea, subnetCommands)
+	read, err := reader.read(t.Context(), nextRecorder, "")
+	sentByRead := commandsAfter(kea, sentBefore)
+	rest, restErr := sendCalls(t.Context(), nextRecorder, read, len(detailedSubnets))
+
+	// Assert
+	if len(sentByRead) != 0 {
+		t.Errorf("the read going on sent %q, want nothing", sentByRead)
+	}
+	if err != nil || read.state != subnetReadPending || read.calls == nil {
+		t.Errorf("the read going on = state %v, calls %+v, %v; want pending with calls, nil", read.state, read.calls, err)
+	}
+	if ids := detailIDs(t, kea)[2:]; restErr != nil || !slices.Equal(ids, []uint32{3, 4}) || rest.hash != capturedConfigHash {
+		t.Errorf("the rest asked for %v and read hash %q, %v; want 3, 4, the hash it began on, %q, nil",
+			ids, rest.hash, restErr, capturedConfigHash)
+	}
+}
+
+func TestADetailReadThatEndedLeavesNothingToGoOnWith(t *testing.T) {
+	// A read whose calls are done is over: the next read begins at the hash.
+	// One that went on from the ended read instead would send nothing and
+	// return the subnets read before, so a reconfigured Kea would never be
+	// read again.
+
+	// Arrange
+	kea := newSubnetKea(t)
+	var reader subnetDetailReader
+	recorder := newOutcomeRecorder(kea, subnetCommands)
+	first, err := reader.read(t.Context(), recorder, "")
+	if err != nil {
+		t.Fatalf("the first read: %v", err)
+	}
+	if ended, err := sendCalls(t.Context(), recorder, first, len(detailedSubnets)); err != nil || ended.state != subnetReadDone {
+		t.Fatalf("the first read's calls = state %v, %v; want done, nil", ended.state, err)
+	}
+	kea.setHash(t, otherConfigHash)
+	sentBefore := len(kea.Calls())
+
+	// Act: the next read, then its calls, through that round's own recorder.
+	nextRecorder := newOutcomeRecorder(kea, subnetCommands)
+	read, err := reader.read(t.Context(), nextRecorder, capturedConfigHash)
+	sentByRead := commandsAfter(kea, sentBefore)
+	whole, wholeErr := sendCalls(t.Context(), nextRecorder, read, len(detailedSubnets))
+
+	// Assert
+	if !slices.Equal(sentByRead, beginDetailRead) {
+		t.Errorf("the next read sent %q, want %q", sentByRead, beginDetailRead)
+	}
+	if err != nil || read.state != subnetReadPending || read.calls == nil {
+		t.Errorf("the next read = state %v, calls %+v, %v; want pending with calls, nil", read.state, read.calls, err)
+	}
+	if ids := detailIDs(t, kea)[len(detailedSubnets):]; wholeErr != nil || whole.state != subnetReadDone ||
+		whole.hash != otherConfigHash || !slices.Equal(ids, []uint32{1, 2, 3, 4}) {
+		t.Errorf("the next read's calls asked for %v and read state %v, hash %q, %v; want 1 to 4, done, %q, nil",
+			ids, whole.state, whole.hash, wholeErr, otherConfigHash)
+	}
+}
+
+func TestADetailReadOfAKeaWithNoSubnetIsDone(t *testing.T) {
+	// A Kea with no subnet yet lists none, which leaves no subnet4-get to
+	// send: the read is done with no subnets and the hash. Left pending, it
+	// would make every round a refresh due at once, each sending
+	// config-hash-get, which serialises Kea's whole configuration, and
+	// nothing would ever be cached. The reply with no subnet is derived from
+	// the capture.
+
+	// Arrange
+	kea := newSubnetKea(t)
+	kea.Replies[cmdSubnet4List] = keatest.DerivedArguments(t, keatest.Subnet4List321, noSubnetListed)
+	var reader subnetDetailReader
+
+	// Act
+	read, err := reader.read(t.Context(), newOutcomeRecorder(kea, subnetCommands), "")
+
+	// Assert
+	if err != nil || read.state != subnetReadDone || len(read.subnets) != 0 || read.hash != capturedConfigHash || read.calls != nil {
+		t.Errorf("read = state %v, subnets %v, hash %q, calls %+v, %v; want done with none, %q, no calls, nil",
+			read.state, read.subnets, read.hash, read.calls, err, capturedConfigHash)
+	}
+	if sent := kea.Commands(); !slices.Equal(sent, beginDetailRead) {
+		t.Errorf("sent %q, want %q", sent, beginDetailRead)
+	}
+}
+
+func TestAFinishedDetailReadLeavesTheReaderHoldingNoSubnet(t *testing.T) {
+	// The reader lives as long as the exporter, so a read it kept once done
+	// would hold every listed subnet and every one found beside the cache
+	// until the next read began, a copy of the whole configuration's
+	// identity for an interval at a time. Once a read is done, whether its
+	// last call was sent or Kea listed no subnet, the reader holds none of
+	// it; a read with a call left is still held, to go on from.
+	tests := []struct {
+		name     string
+		edit     func(arguments map[string]any)
+		sent     int
+		wantHeld bool
+	}{
+		{"every call sent", unedited, 4, false},
+		{"no subnet listed", noSubnetListed, 0, false},
+		{"a call left", unedited, 3, true},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			kea := newSubnetKea(t)
+			kea.Replies[cmdSubnet4List] = keatest.DerivedArguments(t, keatest.Subnet4List321, testCase.edit)
+			recorder := newOutcomeRecorder(kea, subnetCommands)
+			var reader subnetDetailReader
+
+			// Act
+			read, err := reader.read(t.Context(), recorder, "")
+			if err == nil {
+				read, err = sendCalls(t.Context(), recorder, read, testCase.sent)
+			}
+
+			// Assert
+			if held := reader.cursor != nil; err != nil || held != testCase.wantHeld {
+				t.Errorf("the reader holds a read %v after state %v, %v; want %v, nil", held, read.state, err, testCase.wantHeld)
+			}
+		})
+	}
+}
+
+func TestTheDetailReaderSendsOnlyTheHashCheckWhileTheHashIsTheCachedOne(t *testing.T) {
+	// A read with user-context costs one subnet4-get per subnet; while the
+	// hash shows the configuration is the one cached, none of that is sent.
+
+	// Arrange
+	kea := newSubnetKea(t)
+	recorder := newOutcomeRecorder(kea, subnetCommands)
+	var reader subnetDetailReader
+
+	// Act
+	read, err := reader.read(t.Context(), recorder, capturedConfigHash)
+
+	// Assert
+	if err != nil || read.state != subnetReadUnchanged || read.subnets != nil || read.calls != nil {
+		t.Errorf("read = %+v, %v; want unchanged with no subnets and no calls, nil", read, err)
+	}
+	if sent := kea.Commands(); !slices.Equal(sent, []string{cmdConfigHashGet}) {
+		t.Errorf("sent %q, want config-hash-get alone", sent)
+	}
+}
+
 func TestADetailReadThatFailsEndsWithItsFailureRecorded(t *testing.T) {
-	// Whichever of its commands fails, the read ends with that failure and
-	// the round sees it on that command: kea_command_up names it, and the
-	// cached identity, if any, is reported as stale.
+	// Whichever command a read sends to begin fails, the read ends with
+	// that failure and the round sees it on that command: kea_command_up
+	// names it, and the cached identity, if any, is reported as stale.
 	refusal := errors.New("refused")
 	tests := []struct {
 		name    string
@@ -387,7 +446,6 @@ func TestADetailReadThatFailsEndsWithItsFailureRecorded(t *testing.T) {
 		{"subnet4-list refused", cmdSubnet4List, keatest.Subnet4List321, unedited, refusal, refusal},
 		{"subnet4-list without an ID", cmdSubnet4List, keatest.Subnet4List321, dropFromFirstSubnet("id", "subnets"), nil,
 			errSubnetWithoutIdentity},
-		{"subnet4-get refused", cmdSubnet4Get, keatest.Subnet4Get321, unedited, refusal, refusal},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -402,7 +460,7 @@ func TestADetailReadThatFailsEndsWithItsFailureRecorded(t *testing.T) {
 			read, err := reader.read(t.Context(), recorder, "")
 
 			// Assert
-			if !errors.Is(err, testCase.want) || read.state != 0 || read.subnets != nil {
+			if !errors.Is(err, testCase.want) || read.state != 0 || read.subnets != nil || read.calls != nil {
 				t.Errorf("read = %+v, %v; want nothing, %v", read, err, testCase.want)
 			}
 			if outcome := recorder.outcome(testCase.command); !outcome.metricsMissing() || !errors.Is(outcome.err, testCase.want) {

@@ -13,7 +13,9 @@ func TestEachWayOfReadingDeclaresTheCommandsAWholeReadSends(t *testing.T) {
 	// series from the first round; a command a read sends undeclared is not
 	// sent at all and fails the read, and one declared that no read sends
 	// has a series that can never fail. A whole read, with nothing cached,
-	// sends every command its way may send.
+	// sends every command its way may send: the reader's own, and the
+	// subnet4-get calls it leaves as the read's calls, sent here as the
+	// round's turns send them.
 	tests := []struct {
 		name   string
 		reader subnetReader
@@ -27,9 +29,13 @@ func TestEachWayOfReadingDeclaresTheCommandsAWholeReadSends(t *testing.T) {
 			// Arrange
 			kea := newSubnetKea(t)
 			declared := testCase.reader.commands()
+			recorder := newOutcomeRecorder(kea, declared)
 
 			// Act
-			_, err := testCase.reader.read(t.Context(), newOutcomeRecorder(kea, declared), "")
+			read, err := testCase.reader.read(t.Context(), recorder, "")
+			if err == nil {
+				_, err = sendCalls(t.Context(), recorder, read, len(detailedSubnets))
+			}
 
 			// Assert
 			sent := slices.Compact(slices.Sorted(slices.Values(kea.Commands())))

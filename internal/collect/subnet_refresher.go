@@ -52,16 +52,27 @@ func newSubnetRefresher(cache *subnetCache, family subnetInfo, reader *subnetSou
 	}
 }
 
-// refresh refreshes the cached identity through recorder when a refresh is
-// due, as subnetRefresher describes, logging to log. A command that fails
-// ends the refresh with its error, which recorder has recorded. The slot
-// must be held.
-func (r *subnetRefresher) refresh(ctx context.Context, recorder *outcomeRecorder, log *slog.Logger) error {
+// start starts a refresh through recorder when one is due, as
+// subnetRefresher describes, logging to log: it sends the commands of the
+// read that cannot be left for later, and returns the read, whose calls, if
+// any, are left to send, true, and the error of a command that failed. It
+// returns false when no refresh is due. The slot must be held until the
+// refresh is settled.
+func (r *subnetRefresher) start(ctx context.Context, recorder *outcomeRecorder, log *slog.Logger) (subnetRead, bool, error) {
 	if !r.pending && !r.pace.AllowN(r.now(), 1) {
-		return nil
+		return subnetRead{}, false, nil
 	}
 	cached, _ := r.cache.load()
 	read, err := r.reader.read(ctx, recorder, cached.hash, log)
+	return read, true, err
+}
+
+// settle stores what a refresh found, read and err being where its read
+// stopped, its calls sent or not, and the error that stopped it: the
+// identity read, the configuration found unchanged, or nothing while the
+// read is pending or failed, and when the next refresh is due. It returns
+// err.
+func (r *subnetRefresher) settle(read subnetRead, err error) error {
 	r.pending = err == nil && read.state == subnetReadPending
 	now := r.now()
 	if err != nil {

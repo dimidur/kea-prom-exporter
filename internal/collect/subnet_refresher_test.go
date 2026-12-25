@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"slices"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/clocktest"
@@ -17,8 +16,9 @@ import (
 
 // Tests for subnet_refresher.go: when subnet identity is read again, and
 // what a refresh stores. The refresher reads its time from a clocktest
-// clock; the tests of a read cut short by its deadline run in a synctest
-// bubble, whose clock moves only when every goroutine in it is blocked.
+// clock. A read cut short, as a round's deadline cuts it, is one whose
+// refresh was sent fewer calls than it had left, as refreshSending sends
+// them.
 
 // subnetInterval is the refresh interval of a test's subnet export.
 const subnetInterval = 5 * time.Minute
@@ -38,10 +38,26 @@ func refresherOf(cache *subnetCache, wantContext bool, clock *clocktest.Clock) *
 	return newSubnetRefresher(cache, newSubnetInfo(nil), newSubnetSourceReader(wantContext), subnetInterval, clock.Now)
 }
 
+// everyCall is more calls than any refresh of these tests has left: a
+// refresh given it sends all of its calls.
+const everyCall = subnetKeaCalls
+
 // refreshThrough holds refresher's slot, refreshes it once under ctx
-// through kea, logging to log, and releases the slot, failing the test if
-// another holds it.
+// through kea, logging to log, sending every call its read has left, as
+// refreshSending does. It releases the slot, failing the test if another
+// holds it.
 func refreshThrough(t *testing.T, ctx context.Context, refresher *subnetRefresher, kea *subnetKea, log *slog.Logger) refreshed {
+	t.Helper()
+	return refreshSending(t, ctx, refresher, kea, log, everyCall)
+}
+
+// refreshSending holds refresher's slot and refreshes it once under ctx
+// through kea, logging to log, as a round does: it starts the refresh, sends
+// up to calls of the calls its read has left, as sendCalls does, and
+// settles what the read found then. A refresh sent fewer calls than it has
+// left is one its round's deadline cut short. It releases the slot, failing
+// the test if another holds it.
+func refreshSending(t *testing.T, ctx context.Context, refresher *subnetRefresher, kea *subnetKea, log *slog.Logger, calls int) refreshed {
 	t.Helper()
 	before := len(kea.Calls())
 	recorder := newOutcomeRecorder(kea, subnetCommands)
@@ -49,8 +65,24 @@ func refreshThrough(t *testing.T, ctx context.Context, refresher *subnetRefreshe
 		t.Fatal("the refresher is held by another")
 	}
 	defer refresher.release()
-	err := refresher.refresh(ctx, recorder, log)
+	var err error
+	if read, due, readErr := refresher.start(ctx, recorder, log); due {
+		if readErr == nil {
+			read, readErr = sendCalls(ctx, recorder, read, calls)
+		}
+		err = refresher.settle(read, readErr)
+	}
 	return refreshed{sent: commandsAfter(kea, before), err: err, recorder: recorder}
+}
+
+// refreshCutShort refreshes refresher once through kea, as refreshSending
+// does with calls, logging nowhere and failing the test if the refresh
+// fails.
+func refreshCutShort(t *testing.T, refresher *subnetRefresher, kea *subnetKea, calls int) {
+	t.Helper()
+	if done := refreshSending(t, t.Context(), refresher, kea, logtest.QuietLogger, calls); done.err != nil {
+		t.Fatalf("refresh: %v", done.err)
+	}
 }
 
 // refreshQuietly refreshes refresher once through kea, as refreshThrough
@@ -283,38 +315,36 @@ func TestAPendingReadContinuesAtOnce(t *testing.T) {
 	// A read cut short by the round's deadline is not done: the next round
 	// goes on with it whatever the interval, and the cache keeps the
 	// identity read before until the read ends, so a round never exports
-	// half a configuration. Each subnet4-get takes 250 ms, so a deadline
-	// 750 ms off fits the calls at 0 and 250 ms.
-	synctest.Test(t, func(t *testing.T) {
-		// Arrange
-		kea := newSubnetKea(t)
-		slowDetails(kea)
-		cache := &subnetCache{}
-		clock := clocktest.At(subnetTime)
-		refresher := refresherOf(cache, true, clock)
-		refreshQuietly(t, t.Context(), refresher, kea)
-		kea.setHash(t, otherConfigHash)
-		clock.Advance(subnetInterval)
-		refreshQuietly(t, deadlineAfter(t, 750*time.Millisecond), refresher, kea)
-		pending, _ := cache.load()
+	// half a configuration. The read cut short sent two of its four
+	// subnet4-get calls.
 
-		// Act
-		done := refreshThrough(t, t.Context(), refresher, kea, logtest.QuietLogger)
+	// Arrange
+	kea := newSubnetKea(t)
+	cache := &subnetCache{}
+	clock := clocktest.At(subnetTime)
+	refresher := refresherOf(cache, true, clock)
+	refreshQuietly(t, t.Context(), refresher, kea)
+	kea.setHash(t, otherConfigHash)
+	clock.Advance(subnetInterval)
+	refreshCutShort(t, refresher, kea, 2)
+	pending, _ := cache.load()
 
-		// Assert
-		if !pending.readAt.Equal(subnetTime) || pending.hash != capturedConfigHash {
-			t.Errorf("while pending the cache was read at %v with hash %q, want the earlier read at %v, %q",
-				pending.readAt, pending.hash, subnetTime, capturedConfigHash)
-		}
-		if want := []string{cmdListCommands, cmdSubnet4Get, cmdSubnet4Get}; done.err != nil || !slices.Equal(done.sent, want) {
-			t.Errorf("the refresh at the same instant sent %q, %v; want %q, nil", done.sent, done.err, want)
-		}
-		if after, _ := cache.load(); !after.readAt.Equal(subnetTime.Add(subnetInterval)) || after.hash != otherConfigHash ||
-			len(after.info) != 4 {
-			t.Errorf("the finished read cached %d series read at %v with hash %q; want 4 at %v, %q",
-				len(after.info), after.readAt, after.hash, subnetTime.Add(subnetInterval), otherConfigHash)
-		}
-	})
+	// Act
+	done := refreshThrough(t, t.Context(), refresher, kea, logtest.QuietLogger)
+
+	// Assert
+	if !pending.readAt.Equal(subnetTime) || pending.hash != capturedConfigHash {
+		t.Errorf("while pending the cache was read at %v with hash %q, want the earlier read at %v, %q",
+			pending.readAt, pending.hash, subnetTime, capturedConfigHash)
+	}
+	if want := []string{cmdListCommands, cmdSubnet4Get, cmdSubnet4Get}; done.err != nil || !slices.Equal(done.sent, want) {
+		t.Errorf("the refresh at the same instant sent %q, %v; want %q, nil", done.sent, done.err, want)
+	}
+	if after, _ := cache.load(); !after.readAt.Equal(subnetTime.Add(subnetInterval)) || after.hash != otherConfigHash ||
+		len(after.info) != 4 {
+		t.Errorf("the finished read cached %d series read at %v with hash %q; want 4 at %v, %q",
+			len(after.info), after.readAt, after.hash, subnetTime.Add(subnetInterval), otherConfigHash)
+	}
 }
 
 func TestAReadUnderWayThatFailedGoesOnAnIntervalAfterTheFailure(t *testing.T) {
@@ -323,8 +353,8 @@ func TestAReadUnderWayThatFailedGoesOnAnIntervalAfterTheFailure(t *testing.T) {
 	// cached the next refresh is due an interval on, as after any failure,
 	// whether subnet4-get failed or list-commands did before the read could
 	// go on. That refresh goes on at the subnet the read stopped at, without
-	// the hash or the list. Each subnet4-get takes 250 ms, so a deadline
-	// 750 ms off fits the calls at 0 and 250 ms.
+	// the hash or the list. The read cut short sent two of its four
+	// subnet4-get calls.
 	tests := []struct {
 		name    string
 		failing string
@@ -341,33 +371,30 @@ func TestAReadUnderWayThatFailedGoesOnAnIntervalAfterTheFailure(t *testing.T) {
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				// Arrange
-				kea := newSubnetKea(t)
-				slowDetails(kea)
-				clock := clocktest.At(subnetTime)
-				refresher := refresherOf(&subnetCache{}, true, clock)
-				refreshQuietly(t, t.Context(), refresher, kea)
-				kea.setHash(t, otherConfigHash)
-				clock.Advance(subnetInterval)
-				refreshQuietly(t, deadlineAfter(t, 750*time.Millisecond), refresher, kea)
-				kea.Errs = map[string]error{testCase.failing: errors.New("refused")}
-				refreshFailing(t, t.Context(), refresher, kea)
-				kea.Errs = nil
-				askedBefore := len(detailIDs(t, kea))
-				clock.Advance(testCase.after)
+			// Arrange
+			kea := newSubnetKea(t)
+			clock := clocktest.At(subnetTime)
+			refresher := refresherOf(&subnetCache{}, true, clock)
+			refreshQuietly(t, t.Context(), refresher, kea)
+			kea.setHash(t, otherConfigHash)
+			clock.Advance(subnetInterval)
+			refreshCutShort(t, refresher, kea, 2)
+			kea.Errs = map[string]error{testCase.failing: errors.New("refused")}
+			refreshFailing(t, t.Context(), refresher, kea)
+			kea.Errs = nil
+			askedBefore := len(detailIDs(t, kea))
+			clock.Advance(testCase.after)
 
-				// Act
-				done := refreshThrough(t, t.Context(), refresher, kea, logtest.QuietLogger)
+			// Act
+			done := refreshThrough(t, t.Context(), refresher, kea, logtest.QuietLogger)
 
-				// Assert
-				if done.err != nil || !slices.Equal(done.sent, testCase.want) {
-					t.Errorf("the refresh %v after the failure sent %q, %v; want %q, nil", testCase.after, done.sent, done.err, testCase.want)
-				}
-				if ids := detailIDs(t, kea)[askedBefore:]; !slices.Equal(ids, testCase.wantIDs) {
-					t.Errorf("the refresh asked for %v, want %v", ids, testCase.wantIDs)
-				}
-			})
+			// Assert
+			if done.err != nil || !slices.Equal(done.sent, testCase.want) {
+				t.Errorf("the refresh %v after the failure sent %q, %v; want %q, nil", testCase.after, done.sent, done.err, testCase.want)
+			}
+			if ids := detailIDs(t, kea)[askedBefore:]; !slices.Equal(ids, testCase.wantIDs) {
+				t.Errorf("the refresh asked for %v, want %v", ids, testCase.wantIDs)
+			}
 		})
 	}
 }
@@ -377,8 +404,8 @@ func TestAFirstReadThatFailedUnderWayGoesOnAtOnce(t *testing.T) {
 	// refresh is due: a first read cut short by its deadline, then stopped
 	// by a failure, goes on at the next round at once, at the subnet it
 	// stopped at. Waiting an interval there would leave the export empty for
-	// that long over one failed command. Each subnet4-get takes 250 ms, so a
-	// deadline 750 ms off fits the calls at 0 and 250 ms.
+	// that long over one failed command. The read cut short sent two of its
+	// four subnet4-get calls.
 	tests := []struct {
 		name    string
 		failing string
@@ -388,32 +415,29 @@ func TestAFirstReadThatFailedUnderWayGoesOnAtOnce(t *testing.T) {
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				// Arrange
-				kea := newSubnetKea(t)
-				slowDetails(kea)
-				cache := &subnetCache{}
-				refresher := refresherOf(cache, true, clocktest.At(subnetTime))
-				refreshQuietly(t, deadlineAfter(t, 750*time.Millisecond), refresher, kea)
-				kea.Errs = map[string]error{testCase.failing: errors.New("refused")}
-				refreshFailing(t, t.Context(), refresher, kea)
-				kea.Errs = nil
-				askedBefore := len(detailIDs(t, kea))
+			// Arrange
+			kea := newSubnetKea(t)
+			cache := &subnetCache{}
+			refresher := refresherOf(cache, true, clocktest.At(subnetTime))
+			refreshCutShort(t, refresher, kea, 2)
+			kea.Errs = map[string]error{testCase.failing: errors.New("refused")}
+			refreshFailing(t, t.Context(), refresher, kea)
+			kea.Errs = nil
+			askedBefore := len(detailIDs(t, kea))
 
-				// Act
-				done := refreshThrough(t, t.Context(), refresher, kea, logtest.QuietLogger)
+			// Act
+			done := refreshThrough(t, t.Context(), refresher, kea, logtest.QuietLogger)
 
-				// Assert
-				if want := []string{cmdListCommands, cmdSubnet4Get, cmdSubnet4Get}; done.err != nil || !slices.Equal(done.sent, want) {
-					t.Errorf("the refresh at the same instant sent %q, %v; want %q, nil", done.sent, done.err, want)
-				}
-				if ids := detailIDs(t, kea)[askedBefore:]; !slices.Equal(ids, []uint32{3, 4}) {
-					t.Errorf("the refresh asked for %v, want 3, 4", ids)
-				}
-				if cached, ok := cache.load(); !ok || len(cached.info) != 4 {
-					t.Errorf("the finished read cached %d series (%v), want 4", len(cached.info), ok)
-				}
-			})
+			// Assert
+			if want := []string{cmdListCommands, cmdSubnet4Get, cmdSubnet4Get}; done.err != nil || !slices.Equal(done.sent, want) {
+				t.Errorf("the refresh at the same instant sent %q, %v; want %q, nil", done.sent, done.err, want)
+			}
+			if ids := detailIDs(t, kea)[askedBefore:]; !slices.Equal(ids, []uint32{3, 4}) {
+				t.Errorf("the refresh asked for %v, want 3, 4", ids)
+			}
+			if cached, ok := cache.load(); !ok || len(cached.info) != 4 {
+				t.Errorf("the finished read cached %d series (%v), want 4", len(cached.info), ok)
+			}
 		})
 	}
 }
@@ -423,85 +447,34 @@ func TestAResumedReadCutShortAgainGoesOnAtOnce(t *testing.T) {
 	// refresh resumes it, it is under way again: cut short by the round's
 	// deadline then, it goes on at the next round at once rather than an
 	// interval later, or a Kea with many subnets would take an interval per
-	// round's worth of them. Each subnet4-get takes 250 ms: a deadline
-	// 750 ms off fits the calls at 0 and 250 ms; one 500 ms off fits the
-	// call at 0 alone, since the one at 250 ms would need 500 ms left.
-	synctest.Test(t, func(t *testing.T) {
-		// Arrange
-		kea := newSubnetKea(t)
-		slowDetails(kea)
-		clock := clocktest.At(subnetTime)
-		refresher := refresherOf(&subnetCache{}, true, clock)
-		refreshQuietly(t, t.Context(), refresher, kea)
-		kea.setHash(t, otherConfigHash)
-		clock.Advance(subnetInterval)
-		refreshQuietly(t, deadlineAfter(t, 750*time.Millisecond), refresher, kea)
-		kea.Errs = map[string]error{cmdSubnet4Get: errors.New("refused")}
-		refreshFailing(t, t.Context(), refresher, kea)
-		kea.Errs = nil
-		clock.Advance(subnetInterval)
-		askedBefore := len(detailIDs(t, kea))
-		refreshQuietly(t, deadlineAfter(t, 500*time.Millisecond), refresher, kea)
-		askedResuming := detailIDs(t, kea)[askedBefore:]
+	// round's worth of them. The read is cut short after two of its four
+	// subnet4-get calls, then resumed and cut short again after one more.
 
-		// Act
-		done := refreshThrough(t, t.Context(), refresher, kea, logtest.QuietLogger)
+	// Arrange
+	kea := newSubnetKea(t)
+	clock := clocktest.At(subnetTime)
+	refresher := refresherOf(&subnetCache{}, true, clock)
+	refreshQuietly(t, t.Context(), refresher, kea)
+	kea.setHash(t, otherConfigHash)
+	clock.Advance(subnetInterval)
+	refreshCutShort(t, refresher, kea, 2)
+	kea.Errs = map[string]error{cmdSubnet4Get: errors.New("refused")}
+	refreshFailing(t, t.Context(), refresher, kea)
+	kea.Errs = nil
+	clock.Advance(subnetInterval)
+	askedBefore := len(detailIDs(t, kea))
+	refreshCutShort(t, refresher, kea, 1)
+	askedResuming := detailIDs(t, kea)[askedBefore:]
 
-		// Assert
-		if !slices.Equal(askedResuming, []uint32{3}) {
-			t.Errorf("the resumed read asked for %v, want 3 alone", askedResuming)
-		}
-		if want := []string{cmdListCommands, cmdSubnet4Get}; done.err != nil || !slices.Equal(done.sent, want) {
-			t.Errorf("the refresh at the same instant sent %q, %v; want %q, nil", done.sent, done.err, want)
-		}
-	})
-}
+	// Act
+	done := refreshThrough(t, t.Context(), refresher, kea, logtest.QuietLogger)
 
-func TestTheTimeARefreshSpendsOnItsFirstCommandsLeavesLessForSubnet4Get(t *testing.T) {
-	// A refresh's subnet4-get calls fit in what list-commands and the hash
-	// left of the round's deadline, not in the round as a whole: a read that
-	// judged them by the time left when the refresh started would start a
-	// call the deadline cuts off, failing it and taking kea_up down. Of a
-	// round of 1000 ms, list-commands takes 100 ms and each subnet4-get
-	// 50 ms. With config-hash-get taking 750 ms the first subnet4-get starts
-	// at 850 ms and the second at 900 ms, with exactly twice the first's
-	// 50 ms left; with config-hash-get a millisecond slower the second has a
-	// millisecond less, and is not sent.
-	tests := []struct {
-		name     string
-		hashTook time.Duration
-		wantIDs  []uint32
-	}{
-		{"time for a second call exactly", 750 * time.Millisecond, []uint32{1, 2}},
-		{"a millisecond short of a second call", 751 * time.Millisecond, []uint32{1}},
+	// Assert
+	if !slices.Equal(askedResuming, []uint32{3}) {
+		t.Errorf("the resumed read asked for %v, want 3 alone", askedResuming)
 	}
-	for _, testCase := range tests {
-		t.Run(testCase.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				// Arrange
-				kea := newSubnetKea(t)
-				kea.OnCall = func(command string) {
-					switch command {
-					case cmdListCommands:
-						time.Sleep(100 * time.Millisecond)
-					case cmdConfigHashGet:
-						time.Sleep(testCase.hashTook)
-					case cmdSubnet4Get:
-						time.Sleep(50 * time.Millisecond)
-					}
-				}
-				refresher := refresherOf(&subnetCache{}, true, clocktest.At(subnetTime))
-				ctx := deadlineAfter(t, 1000*time.Millisecond)
-
-				// Act
-				done := refreshThrough(t, ctx, refresher, kea, logtest.QuietLogger)
-
-				// Assert
-				if ids := detailIDs(t, kea); done.err != nil || !slices.Equal(ids, testCase.wantIDs) {
-					t.Errorf("the refresh asked for %v, %v; want %v, nil", ids, done.err, testCase.wantIDs)
-				}
-			})
-		})
+	if want := []string{cmdListCommands, cmdSubnet4Get}; done.err != nil || !slices.Equal(done.sent, want) {
+		t.Errorf("the refresh at the same instant sent %q, %v; want %q, nil", done.sent, done.err, want)
 	}
 }
 

@@ -25,14 +25,9 @@ func newSubnetDetailCursor(hash string, listed []subnetIdentity) *subnetDetailCu
 	return &subnetDetailCursor{hash: hash, listed: listed, found: make([]subnetIdentity, 0, len(listed))}
 }
 
-// next returns the ID of the listed subnet whose detail is read next, and
-// true; false once every listed subnet's detail is read.
-func (c *subnetDetailCursor) next() (uint32, bool) {
-	if c.at == len(c.listed) {
-		return 0, false
-	}
-	return c.listed[c.at].id, true
-}
+// next returns the ID of the listed subnet whose detail is read next; the
+// cursor must not be done.
+func (c *subnetDetailCursor) next() uint32 { return c.listed[c.at].id }
 
 // advance moves the cursor past the subnet next returned, whose detail is
 // detail: the subnet as listed, with the user-context detail carries, when
@@ -47,12 +42,11 @@ func (c *subnetDetailCursor) advance(detail subnetDetail) {
 	c.found = append(c.found, subnet)
 }
 
-// result returns what the read has found: done, with every subnet found
-// and the hash of the configuration it began on, once every listed
-// subnet's detail is read; pending before.
+// done reports whether every listed subnet's detail is read.
+func (c *subnetDetailCursor) done() bool { return c.at == len(c.listed) }
+
+// result returns what the read found: done, with every subnet found and the
+// hash of the configuration it began on; the cursor must be done.
 func (c *subnetDetailCursor) result() subnetRead {
-	if c.at < len(c.listed) {
-		return subnetRead{state: subnetReadPending}
-	}
 	return subnetRead{state: subnetReadDone, subnets: c.found, hash: c.hash}
 }
