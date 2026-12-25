@@ -15,8 +15,9 @@ import (
 // plain values to compare.
 
 // subnetCommands are every command a read of subnet identity may send, as a
-// recorder of a test's reads declares them.
-var subnetCommands = []string{cmdListCommands, cmdSubnet4List, cmdConfigHashGet, cmdConfigGet, cmdSubnet4Get}
+// recorder of a test's reads declares them: those of a read of user-context,
+// which may take every way.
+var subnetCommands = newSubnetSourceReader(true).commands()
 
 // otherConfigHash is the hash of a configuration other than the captured
 // one.

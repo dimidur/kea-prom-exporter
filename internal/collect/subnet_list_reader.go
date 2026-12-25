@@ -21,3 +21,6 @@ func (subnetListReader) read(ctx context.Context, recorder *outcomeRecorder, _ s
 	}
 	return subnetRead{state: subnetReadDone, subnets: subnets}, nil
 }
+
+// commands is subnet4-list, the one command a read sends.
+func (subnetListReader) commands() []string { return []string{cmdSubnet4List} }

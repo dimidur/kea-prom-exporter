@@ -98,7 +98,7 @@
     "internal/collect/lease_page.go": {
       "statements": 95
     },
-    "internal/collect/lease_reader.go": {
+    "internal/collect/lease_page_cursor.go": {
       "statements": 95
     },
     "internal/collect/lease_scraper.go": {
@@ -177,6 +177,9 @@
       "statements": 95
     },
     "internal/collect/subnet_config_reader.go": {
+      "statements": 95
+    },
+    "internal/collect/subnet_detail_cursor.go": {
       "statements": 95
     },
     "internal/collect/subnet_detail_reader.go": {

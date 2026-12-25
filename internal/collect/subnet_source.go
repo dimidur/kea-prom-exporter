@@ -47,6 +47,17 @@ func chooseSubnetSource(listed []string, wantContext bool) subnetSource {
 	}
 }
 
+// possibleSubnetSources returns every way chooseSubnetSource may return for
+// wantContext, whatever commands are listed: subnet4-list alone without
+// user-context, subnet4-list and subnet4-get with it, and config-get
+// either way.
+func possibleSubnetSources(wantContext bool) []subnetSource {
+	if wantContext {
+		return []subnetSource{subnetSourceListAndDetail, subnetSourceConfig}
+	}
+	return []subnetSource{subnetSourceList, subnetSourceConfig}
+}
+
 // String names the commands the source reads subnet identity with, or says
 // it is none.
 func (s subnetSource) String() string {

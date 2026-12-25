@@ -9,6 +9,7 @@ package collect
 import (
 	"context"
 	"log/slog"
+	"slices"
 )
 
 // subnetSourceReader reads Kea's subnet identity the way the commands Kea
@@ -42,7 +43,7 @@ func (s *subnetSourceReader) read(ctx context.Context, recorder *outcomeRecorder
 		return subnetRead{}, err
 	}
 	s.choose(chooseSubnetSource(listed, s.wantContext), log)
-	return s.reader().read(ctx, recorder, cachedHash)
+	return s.readerOf(s.source).read(ctx, recorder, cachedHash)
 }
 
 // choose makes source the way identity is read, logging to log when it is
@@ -64,15 +65,30 @@ func (s *subnetSourceReader) choose(source subnetSource, log *slog.Logger) {
 	log.Info("reading subnet identity", "source", source.String())
 }
 
-// reader returns the reader of the way identity is read.
-func (s *subnetSourceReader) reader() subnetReader {
-	switch s.source {
+// commands are every command a read may send, each once: list-commands and
+// those of every way possibleSubnetSources says it may choose.
+func (s *subnetSourceReader) commands() []string {
+	commands := []string{cmdListCommands}
+	for _, source := range possibleSubnetSources(s.wantContext) {
+		for _, command := range s.readerOf(source).commands() {
+			if !slices.Contains(commands, command) {
+				commands = append(commands, command)
+			}
+		}
+	}
+	return commands
+}
+
+// readerOf returns the reader of the way source reads identity.
+func (s *subnetSourceReader) readerOf(source subnetSource) subnetReader {
+	switch source {
 	case subnetSourceList:
 		return s.list
 	case subnetSourceListAndDetail:
 		return &s.detail
 	default:
-		// subnetSourceConfig, the only other way choose sets.
+		// subnetSourceConfig, the only other way chooseSubnetSource
+		// returns.
 		return s.config
 	}
 }

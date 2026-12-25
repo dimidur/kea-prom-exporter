@@ -40,4 +40,6 @@ type subnetReader interface {
 	// nextCallFits judges it. A command that fails ends the read with its
 	// error, which recorder has recorded.
 	read(ctx context.Context, recorder *outcomeRecorder, cachedHash string) (subnetRead, error)
+	// commands are every command a read may send, each once.
+	commands() []string
 }
