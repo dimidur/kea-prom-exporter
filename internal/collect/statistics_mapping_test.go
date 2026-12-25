@@ -47,6 +47,51 @@ func TestTheLabelsOfEveryEntryFitItsMetric(t *testing.T) {
 	}
 }
 
+func TestEveryStatisticZeroedUntilReportedIsExported(t *testing.T) {
+	// A zero is sent as the metric the entry maps its statistic to, so an
+	// entry zeroed but not exported would have no metric to send it as,
+	// and every scrape that zeroed it would fail.
+
+	// Arrange
+	entries := subnetSuffixes
+
+	// Act
+	var unexported []string
+	for suffix, entry := range entries {
+		if entry.zeroUntilReported && entry.metric == nil {
+			unexported = append(unexported, suffix)
+		}
+	}
+
+	// Assert
+	if len(unexported) != 0 {
+		t.Errorf("subnetSuffixes zeroes %q until reported but exports none of them", unexported)
+	}
+}
+
+func TestOnlyAllocationFailuresAreZeroedUntilReported(t *testing.T) {
+	// --allocation-failure-zeros turns off every zero subnetSuffixes
+	// declares, so a statistic of another metric marked for zeros would be
+	// switched by a flag, and documented by a help, that name allocation
+	// failures alone.
+
+	// Arrange: the per-subnet allocation-failure metrics, written out.
+	failureMetrics := []*statisticMetric{metricAllocFailBySubnetAndScope, metricAllocFailBySubnetAndCause}
+
+	// Act
+	var others []string
+	for suffix, entry := range subnetSuffixes {
+		if entry.zeroUntilReported && !slices.Contains(failureMetrics, entry.metric) {
+			others = append(others, suffix)
+		}
+	}
+
+	// Assert
+	if len(others) != 0 {
+		t.Errorf("subnetSuffixes zeroes %q until reported, which are not allocation failures", others)
+	}
+}
+
 func TestExportedStatisticMetricsAreEachMetricOnceInOrderOfName(t *testing.T) {
 	// The scraper describes these, so the order is stable from run to run, and
 	// a metric two entries share is described once.

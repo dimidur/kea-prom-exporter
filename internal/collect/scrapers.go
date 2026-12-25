@@ -19,7 +19,7 @@ import (
 // exporter stops at start.
 func newScrapers(options Options, now func() time.Time, log *slog.Logger) []scraper {
 	scrapers := []scraper{
-		newStatisticsScraper(unhandledStatistics.newCounter()),
+		newStatisticsScraper(unhandledStatistics.newCounter(), options.Statistics),
 		newStatusScraper(unhandledStatusFields.newCounter(), now),
 	}
 	if options.Subnets.Export {

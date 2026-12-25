@@ -34,6 +34,12 @@ func newStatisticMetric(name, help string, typ prometheus.ValueType, labels []st
 	return &statisticMetric{name: fullName, desc: prometheus.NewDesc(fullName, help, labels, nil), typ: typ}
 }
 
+// sharedNetworkFailureHelp ends the help of each per-subnet allocation
+// failure metric: which subnet a failure in a shared network counts
+// against.
+const sharedNetworkFailureHelp = "A failure in a shared network counts against one of its subnets, " +
+	"which can change from one failure to the next, so sum them over the network."
+
 // A statistic exported both server-wide and by subnet has two metrics, named
 // apart so the two are never summed together (docs/explanation/metrics.md,
 // "Counters Kea resets on reconfiguration").
@@ -60,6 +66,17 @@ var (
 	metricAllocFailByCause = counterStatisticMetric("_allocation_failures_by_cause_total",
 		"Server-wide address allocation failures by cause. A second true partition of the SAME failures: no-pools and attempts-exhausted also sum to the total, so do not add this to "+dhcp4Namespace+"_allocation_failures_by_scope_total.",
 		"cause")
+	metricAllocFailBySubnetAndScope = counterStatisticMetric("_allocation_failures_by_subnet_and_scope_total",
+		"The same address allocation failures as "+dhcp4Namespace+"_allocation_failures_by_scope_total, by subnet: never add the two. "+
+			"Each scope of a configured subnet Kea has counted no failure under is exported at 0 by default. "+
+			sharedNetworkFailureHelp,
+		"subnet", "scope")
+	metricAllocFailBySubnetAndCause = counterStatisticMetric("_allocation_failures_by_subnet_and_cause_total",
+		"The same address allocation failures as "+dhcp4Namespace+"_allocation_failures_by_cause_total, by subnet: never add the two, "+
+			"nor this to "+dhcp4Namespace+"_allocation_failures_by_subnet_and_scope_total, a second partition of the same failures. "+
+			"Each cause of a configured subnet Kea has counted no failure under is exported at 0 by default. "+
+			sharedNetworkFailureHelp,
+		"subnet", "cause")
 
 	metricAssignments = counterStatisticMetric("_assignments_total",
 		"Addresses assigned to clients since Kea started or the statistic was reset, server-wide: new leases and expired leases taken up again, not renewals. Kept across a configuration change.")

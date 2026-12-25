@@ -16,13 +16,16 @@ carrying both as labels would double every `sum()`.
 `v4-allocation-fail-classes` is not exported: Kea puts every packet in at least
 one class, so it counts the same failures as the by-cause metric.
 
-The server-wide failure statistics are exported, not the per-subnet ones. Kea
-reports the server-wide ones from startup and the per-subnet ones only after a
-first failure (the live capture
+Both levels are exported, each as the two metrics, the per-subnet ones named
+`_by_subnet_and_scope` and `_by_subnet_and_cause` so the two levels are never
+mistaken for one family to sum. Kea reports the server-wide ones from
+startup and a subnet's only from the first failure counted under each scope
+and cause (the live capture
 `internal/kea/keatest/testdata/statistic-get-all.json` has the server-wide ones
-and none of the per-subnet ones), so a healthy server would otherwise have no
-series at all, and an alert could not tell "no failures" from "exporter
-broken". The cost is the subnet dimension.
+and none of the per-subnet ones), so by default the exporter reports 0 for
+each of a configured subnet's until Kea does: a healthy server would
+otherwise have no per-subnet series at all, and an alert could not tell "no
+failures" from "exporter broken".
 
 ## Drop reasons and the drop total
 

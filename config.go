@@ -45,6 +45,8 @@ type options struct {
 	subnetInfo                bool
 	subnetInfoLabels          []string
 	subnetInfoRefreshInterval time.Duration
+
+	allocationFailureZeros bool
 }
 
 // defaultSubnetInfoRefreshInterval is how long after one read of Kea's
@@ -109,6 +111,9 @@ func defineFlags(name string, output io.Writer) (*flag.FlagSet, *options) {
 	opts.subnetInfoRefreshInterval = defaultSubnetInfoRefreshInterval
 	flags.Var((*duration)(&opts.subnetInfoRefreshInterval), "subnet-info-refresh-interval",
 		"How long after reading Kea's subnet identity it is read again, as a `duration`.")
+	opts.allocationFailureZeros = true
+	flags.Var((*toggle)(&opts.allocationFailureZeros), "allocation-failure-zeros",
+		"Export 0 for each scope and cause of a configured subnet's allocation failures until Kea counts a failure under it; false leaves it out until then.")
 	return flags, opts
 }
 
@@ -119,9 +124,10 @@ var (
 	errSubnetInfoRefreshInterval = errors.New("--subnet-info-refresh-interval must be more than 0")
 )
 
-// collectOptions is the collect part of the options: the lease export and
-// the subnet identity export as their flags set them. Settings the
-// exporter cannot run with are refused, with the first problem found.
+// collectOptions is the collect part of the options: the lease export, the
+// subnet identity export and the statistics' zeros as their flags set them.
+// Settings the exporter cannot run with are refused, with the first problem
+// found.
 func (o *options) collectOptions() (collect.Options, error) {
 	if o.leaseRefreshInterval <= 0 {
 		return collect.Options{}, errLeaseRefreshInterval
@@ -142,6 +148,9 @@ func (o *options) collectOptions() (collect.Options, error) {
 			Export:          o.subnetInfo,
 			RefreshInterval: o.subnetInfoRefreshInterval,
 			ContextKeys:     o.subnetInfoLabels,
+		},
+		Statistics: collect.StatisticsOptions{
+			OmitAllocationFailureZeros: !o.allocationFailureZeros,
 		},
 	}, nil
 }

@@ -36,15 +36,15 @@ particular numbers.
   corrected behaviour stays tested after the pin moves on. When the line the
   pull request does not move fails, the break is in `main`, not in the new
   Kea, so the pull request fails without an issue.
-- **What it leaves out.** The Kea an exporter round reads has no HA hook and
-  no failed allocations, so the values of the HA and allocation-failure
-  metrics stay covered by the unit tests alone.
+- **What it leaves out.** The Kea under test has no HA hook, so the HA
+  metrics' values stay covered by the unit tests alone.
 - **Failed allocations.** Kea reports a subnet's failure statistics only
   after its first failure, so one test starts a Kea of its own, fills its
   pools and sends it DHCPDISCOVER packets, to check which keys Kea counts a
-  failure under and what keeps them. It reads Kea's statistics, not an
-  exporter's metrics, and runs on a Kea of its own, since full pools would
-  change the leases the other tests read.
+  failure under and what keeps them, and that an exporter round exports
+  each configured subnet's failures as Kea counts them, or 0 before it has.
+  The test runs on a Kea of its own, since full pools would change the
+  leases the other tests read.
 - **A hook more, or none.** The subnet commands come from the `subnet_cmds`
   hook, which a site may or may not load, so one test starts the Kea with
   that hook and checks the subnet replies, and another starts it without and

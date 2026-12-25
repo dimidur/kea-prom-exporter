@@ -65,7 +65,12 @@ func TestEveryShapeOfStatisticKeyIsClassified(t *testing.T) {
 		{"alloc fail scope subnet", "v4-allocation-fail-subnet", exportedAs(metricAllocFailByScope, "subnet")},
 		{"alloc fail cause no-pools", "v4-allocation-fail-no-pools", exportedAs(metricAllocFailByCause, "no-pools")},
 		{"alloc fail cause exhausted", "v4-allocation-fail", exportedAs(metricAllocFailByCause, "attempts-exhausted")},
-		{"per-subnet alloc fail duplicates the global", "subnet[1].v4-allocation-fail", notExportedStatistic},
+		{"per-subnet alloc fail scope shared-network", "subnet[1].v4-allocation-fail-shared-network",
+			exportedAs(metricAllocFailBySubnetAndScope, "1", "shared-network")},
+		{"per-subnet alloc fail scope subnet", "subnet[1].v4-allocation-fail-subnet", exportedAs(metricAllocFailBySubnetAndScope, "1", "subnet")},
+		{"per-subnet alloc fail cause no-pools", "subnet[1].v4-allocation-fail-no-pools", exportedAs(metricAllocFailBySubnetAndCause, "1", "no-pools")},
+		{"per-subnet alloc fail cause exhausted", "subnet[1].v4-allocation-fail", exportedAs(metricAllocFailBySubnetAndCause, "1", "attempts-exhausted")},
+		{"per-subnet alloc fail classes is not exported", "subnet[1].v4-allocation-fail-classes", notExportedStatistic},
 
 		// docs/explanation/metrics.md, "Allocation failures are two metrics".
 		{"alloc fail classes is not exported", "v4-allocation-fail-classes", notExportedStatistic},
@@ -263,12 +268,14 @@ func TestTablesAndClassifierAgree(t *testing.T) {
 
 	for suffix, want := range subnetSuffixes {
 		t.Run("subnet suffix "+suffix, func(t *testing.T) {
-			// Arrange: the subnet id is the only label, or none for a suffix
-			// not exported; an exact check catches a stray one.
+			// Arrange: the subnet id is the first label, then the entry's
+			// fixed labels, or none for a suffix not exported; an exact
+			// check catches a stray one. The key is built as each zero's is
+			// (statistics_unreported.go), so the two forms of a key agree.
 			const subnetID = "7"
-			key := "subnet[" + subnetID + "]." + suffix
-			wantClassification := exportedAs(want, subnetID)
-			if want == nil {
+			key := subnetStatisticKey(subnetID, suffix)
+			wantClassification := exportedAs(want.metric, append([]string{subnetID}, want.fixedLabels...)...)
+			if want.metric == nil {
 				wantClassification = notExportedStatistic
 			}
 

@@ -18,16 +18,18 @@ import (
 const cmdStatisticGetAll = "statistic-get-all"
 
 // statisticsScraper scrapes statistic-get-all, counting what it cannot read
-// in counter. Make one with newStatisticsScraper; the zero value is not
-// usable.
+// in counter and exporting statistics as options say. Make one with
+// newStatisticsScraper; the zero value is not usable.
 type statisticsScraper struct {
 	counter unhandledCounter
+	options StatisticsOptions
 }
 
 // newStatisticsScraper returns the statistic-get-all scraper, counting each
-// statistic it cannot read in counter.
-func newStatisticsScraper(counter unhandledCounter) statisticsScraper {
-	return statisticsScraper{counter: counter}
+// statistic it cannot read in counter and exporting statistics as options
+// say.
+func newStatisticsScraper(counter unhandledCounter, options StatisticsOptions) statisticsScraper {
+	return statisticsScraper{counter: counter, options: options}
 }
 
 // Commands is statistic-get-all, the control command this scraper sends.
@@ -43,9 +45,12 @@ func (s statisticsScraper) Describe(out chan<- *prometheus.Desc) {
 }
 
 // Scrape sends statistic-get-all through recorder and a metric for each
-// statistic it reports, then the count of statistics it could not read,
-// whether the command succeeded or not. It logs to log. A reply that does
-// not decode fails the command. It has no read to stop between calls.
+// statistic it reports, then, unless options say not to, a 0 for each
+// statistic unreportedZeros finds Kea has not reported for a configured
+// subnet, then the count of statistics it could not read, whether the
+// command succeeded or not. It logs to log. A reply that does not decode
+// fails the command, and sends no zero. It has no read to stop between
+// calls.
 func (s statisticsScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, _ *roundReadings, out chan<- prometheus.Metric, log *slog.Logger) pagedRead {
 	defer s.counter.Emit(out)
 	// Kea returns: {"<stat-name>": [[value, "timestamp"], ...]}.
@@ -61,6 +66,11 @@ func (s statisticsScraper) Scrape(ctx context.Context, recorder *outcomeRecorder
 	}
 	for key, samples := range stats {
 		reply.emitStat(key, samples)
+	}
+	if !s.options.OmitAllocationFailureZeros {
+		for _, key := range unreportedZeros(stats, reply.configured) {
+			reply.emitValue(classifyStatistic(key), 0)
+		}
 	}
 	return nil
 }
@@ -101,7 +111,7 @@ func (r statisticsReply) emitSample(key string, samples json.RawMessage, classif
 	value, held := newestSample(samples)
 	switch held {
 	case sampleNumber:
-		r.out <- prometheus.MustNewConstMetric(classified.metric.desc, classified.metric.typ, value, classified.labels...)
+		r.emitValue(classified, value)
 	case sampleMissing:
 		// The mapping is complete and there is simply no value this scrape,
 		// so it is left out rather than exported as 0, and not counted as
@@ -113,4 +123,10 @@ func (r statisticsReply) emitSample(key string, samples json.RawMessage, classif
 		// exists to surface.
 		r.unhandled.Note(key)
 	}
+}
+
+// emitValue sends the metric classified describes, an exported statistic's,
+// at value.
+func (r statisticsReply) emitValue(classified statisticClassification, value float64) {
+	r.out <- prometheus.MustNewConstMetric(classified.metric.desc, classified.metric.typ, value, classified.labels...)
 }
