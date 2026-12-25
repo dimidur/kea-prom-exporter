@@ -21,10 +21,11 @@ import (
 	dto "github.com/prometheus/client_model/go"
 )
 
-// Tests for lease_scraper.go: a round that exports Kea's leases, those of
-// the active export picked by the HA list of the round's own status-get.
-// The tests of pages judged against the round's deadline run in a synctest
-// bubble, whose clock moves only when every goroutine in it is blocked.
+// Tests for lease_scraper.go and lease_page_read.go: a round that reads and
+// exports Kea's leases, those of the active export picked by the HA list of
+// the round's own status-get. The tests of pages judged against the round's
+// deadline run in a synctest bubble, whose clock moves only when every
+// goroutine in it is blocked.
 
 // leaseInterval is the refresh interval of a test's lease export.
 const leaseInterval = 3 * time.Minute
@@ -136,6 +137,35 @@ func TestTheFirstRoundReadsEveryPageAndExportsEveryLease(t *testing.T) {
 	if up, read := promtest.SumOf(families, "kea_up"), promtest.SumOf(families, "kea_exporter_lease_table_read_time_seconds"); up != 1 ||
 		leaseCommandUp(families) != 1 || read != wantRead {
 		t.Errorf("kea_up %v, lease4-get-page up %v, read time %v; want 1, 1, %v", up, leaseCommandUp(families), read, wantRead)
+	}
+}
+
+func TestARoundThatPanicsWhileReadingLeavesTheNextFreeToRead(t *testing.T) {
+	// client_golang recovers a panic in a round and the exporter goes on;
+	// the cursor the panicking round held is given up all the same, or no
+	// later round would read a page again and the leases would stay as
+	// they were, with no error.
+
+	// Arrange
+	kea := newPagingKea(t, leaseAddresses...)
+	panicked := false
+	kea.OnCall = func(command string) {
+		if command == cmdLease4GetPage && !panicked {
+			panicked = true
+			panic("reading a page failed unexpectedly")
+		}
+	}
+	runner := NewRoundRunner(kea, leaseOptions(leaseInterval), logtest.QuietLogger, clocktest.At(readerStart).Now)
+	if _, err := runner.Gather(t.Context()); err == nil {
+		t.Fatal("the first round did not fail: the panic this test needs was not raised")
+	}
+
+	// Act
+	families := gather(t, t.Context(), runner)
+
+	// Assert
+	if ips := exportedIPs(t, families); !slices.Equal(ips, leaseAddresses) {
+		t.Errorf("the round after the panic exported %v, want every lease, %v", ips, leaseAddresses)
 	}
 }
 

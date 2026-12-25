@@ -1,14 +1,14 @@
 package collect
 
-// Exporting Kea's leases: reading the pages of its lease table that are due,
-// and sending the cached leases.
+// Exporting Kea's leases: holding the cursor of reads of its lease table,
+// handing a round the read of the pages that are due, and sending the cached
+// leases.
 //
-// One reason to change: how a scrape reads and exports Kea's leases.
+// One reason to change: what a scrape of Kea's leases holds, starts and
+// exports.
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -18,9 +18,6 @@ import (
 // LeaseCommandsHook is the Kea hook library that provides lease4-get-page,
 // which the lease export needs.
 const LeaseCommandsHook = "libdhcp_lease_cmds.so"
-
-// errNoLeaseCommandsHook is why Kea does not support lease4-get-page.
-var errNoLeaseCommandsHook = errors.New("the lease export needs Kea to load " + LeaseCommandsHook)
 
 // leaseScraper scrapes lease4-get-page, a page at a time, into a cache it
 // exports the leases of its export from. Make one with newLeaseScraper; the
@@ -54,55 +51,21 @@ func (leaseScraper) Describe(out chan<- *prometheus.Desc) {
 	out <- leaseTableReadTime
 }
 
-// Scrape reads, through recorder, the pages of Kea's lease table that are
-// due and fit ctx's deadline, up to the end of one read of the whole table
-// at most, unless another scrape is reading them, then sends the cached
-// leases its export exports by readings, as exportSelection decides, and
-// when the last read of the table ended. It reads the same pages whichever
-// leases are exported. A page that fails ends the reading until the next
-// scrape; while leases read earlier are cached, they stand in for it, and
-// the failure is stale. A page Kea does not support fails with
-// errNoLeaseCommandsHook added.
-func (s leaseScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, readings *roundReadings, out chan<- prometheus.Metric, _ *slog.Logger) {
-	if s.cursor.tryHold() {
-		s.read(ctx, recorder)
-		s.cursor.release()
+// Scrape returns the round's read of the pages of Kea's lease table,
+// through recorder, holding the cursor, as leasePageRead describes; its
+// finish sends the cached leases. When another round holds the cursor it
+// sends the cached leases at once, as emitCached does, and returns nil. It
+// reads the same pages whichever leases are exported.
+func (s leaseScraper) Scrape(_ context.Context, recorder *outcomeRecorder, readings *roundReadings, out chan<- prometheus.Metric, _ *slog.Logger) pagedRead {
+	if !s.cursor.tryHold() {
+		s.emitCached(out, readings)
+		return nil
 	}
+	return leasePageRead{scraper: s, recorder: recorder, readings: readings}
+}
+
+// emitCached sends the cached leases the export exports by readings, as
+// exportSelection decides, and when the last read of the table ended.
+func (s leaseScraper) emitCached(out chan<- prometheus.Metric, readings *roundReadings) {
 	s.table.emit(out, exportSelection(s.export, readings))
-}
-
-// read reads the pages Scrape describes into the cache, the cursor's slot
-// being held.
-func (s leaseScraper) read(ctx context.Context, recorder *outcomeRecorder) {
-	var lastPageTook time.Duration
-	for nextCallFits(ctx, lastPageTook) {
-		request, ok := s.cursor.next(s.now())
-		if !ok {
-			return
-		}
-		page, took, err := timedCall(func() (leasePage, error) {
-			return call(ctx, recorder, cmdLease4GetPage, request.arguments(), request.decode)
-		})
-		lastPageTook = took
-		if err != nil {
-			s.fail(recorder, err)
-			return
-		}
-		readAt := s.now()
-		s.table.merge(page, readAt)
-		if !s.cursor.advance(page, readAt) {
-			return
-		}
-	}
-}
-
-// fail reports the page that failed with err as Scrape describes.
-func (s leaseScraper) fail(recorder *outcomeRecorder, err error) {
-	if errors.Is(err, errors.ErrUnsupported) {
-		err = fmt.Errorf("%w: %w", err, errNoLeaseCommandsHook)
-		recorder.Fail(cmdLease4GetPage, err)
-	}
-	if _, cached := s.table.load(); cached {
-		recorder.Stale(cmdLease4GetPage, err)
-	}
 }

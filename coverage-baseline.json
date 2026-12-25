@@ -101,6 +101,9 @@
     "internal/collect/lease_page_cursor.go": {
       "statements": 95
     },
+    "internal/collect/lease_page_read.go": {
+      "statements": 95
+    },
     "internal/collect/lease_scraper.go": {
       "statements": 95
     },
@@ -117,6 +120,9 @@
       "statements": 95
     },
     "internal/collect/pace.go": {
+      "statements": 95
+    },
+    "internal/collect/read_turns.go": {
       "statements": 95
     },
     "internal/collect/round.go": {

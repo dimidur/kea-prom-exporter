@@ -52,12 +52,13 @@ func (s statusScraper) Describe(out chan<- *prometheus.Desc) {
 // reply that cannot be read fails the command. A health field that cannot
 // be read costs only its own metrics, and is counted; an HA list that
 // cannot be read costs every HA metric and fails the command, but the
-// daemon's health fields are still sent.
-func (s statusScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, readings *roundReadings, out chan<- prometheus.Metric, log *slog.Logger) {
+// daemon's health fields are still sent. It has no read to stop between
+// calls.
+func (s statusScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, readings *roundReadings, out chan<- prometheus.Metric, log *slog.Logger) pagedRead {
 	defer s.counter.Emit(out)
 	arguments, err := decode[map[string]json.RawMessage](ctx, recorder, cmdStatusGet)
 	if err != nil {
-		return
+		return nil
 	}
 	// Kea's times are as of its reply, which has just arrived.
 	now := s.now()
@@ -69,7 +70,8 @@ func (s statusScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, re
 	emitThreading(out, arguments, unhandled)
 	if haErr != nil {
 		recorder.Fail(cmdStatusGet, unreadable(cmdStatusGet, haErr))
-		return
+		return nil
 	}
 	readings.haList, readings.haListRead = relationships, true
+	return nil
 }

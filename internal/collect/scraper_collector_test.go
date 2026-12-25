@@ -16,8 +16,9 @@ import (
 // One scraper run on its own as a collector, and its tests.
 
 // scraperCollector is a prometheus.Collector that runs one scraper on its
-// own: it describes the scraper's families, and each collection scrapes with
-// the scraper's commands sent through the caller it was built with, logging
+// own: it describes the scraper's families, and each collection scrapes,
+// running the read the scraper returns as a round does, with the scraper's
+// commands sent through the caller it was built with, logging
 // to log, or nowhere while log is nil, with readings as what the round's
 // replies have said so far, nothing while readings is nil, and keeps the
 // recorder of how its commands went.
@@ -62,7 +63,10 @@ func (c *scraperCollector) Collect(out chan<- prometheus.Metric) {
 		readings = &roundReadings{}
 	}
 	c.recorder = newOutcomeRecorder(c.caller, c.scraper.Commands())
-	c.scraper.Scrape(context.Background(), c.recorder, readings, out, log)
+	if read := c.scraper.Scrape(context.Background(), c.recorder, readings, out, log); read != nil {
+		defer read.release()
+		runReads(context.Background(), []pagedRead{read}, out)
+	}
 }
 
 // outcome returns how command went in the last collection.
