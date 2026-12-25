@@ -152,18 +152,48 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 	families := gatherRound(t, runner, settings)
 	pages := readLeasePages(t, kea.NewClient(settings, transport), len(changedAddresses(t, false)))
 
-	// Assert
+	// Assert: each property in a subtest of its own, which reads it from
+	// the round or the pages above.
 	t.Run("kea_up", func(t *testing.T) {
-		if got := promtest.SumOf(families, "kea_up"); got != 1 {
-			t.Errorf("kea_up = %v, want 1: a control command failed against this Kea", got)
+		// A command that fails against this Kea is one the exporter cannot
+		// rely on, and every other property is then read from a round that
+		// lacks its metrics.
+
+		// Arrange: the parent's round.
+
+		// Act
+		up := promtest.SumOf(families, "kea_up")
+
+		// Assert
+		if up != 1 {
+			t.Errorf("kea_up = %v, want 1: a control command failed against this Kea", up)
 		}
 	})
 	t.Run("metric_set", func(t *testing.T) {
-		assertExportsExactly(t, families, withoutOwnMetrics(t, withoutRelationshipMetrics(metricContract)))
+		// The families a real Kea yields are the contract's: one missing or
+		// unexpected here breaks dashboards on that Kea while the unit tests,
+		// against captures, still pass. Kea under test has no HA hook, and
+		// the round runs without --subnet-info, so without those families.
+
+		// Arrange
+		want := withoutFamilies(withoutOwnMetrics(t, withoutRelationshipMetrics(metricContract)), subnetFamilies)
+
+		// Act: the families are the parent's round.
+
+		// Assert
+		assertExportsExactly(t, families, want)
 	})
 	t.Run("drop_reasons_sum_to_the_total", func(t *testing.T) {
+		// The per-reason drop counters are a breakdown of the total; a reason
+		// Kea counts that the exporter does not would leave them short of it.
+
+		// Arrange: the parent's round, whose Kea was sent a malformed packet.
+
+		// Act
 		total := promtest.SumOf(families, "kea_dhcp4_packets_dropped_total")
 		reasons := promtest.SumOf(families, "kea_dhcp4_packets_dropped_by_reason_total")
+
+		// Assert
 		if total == 0 {
 			t.Fatal("Kea reports no dropped packets, so this property was not exercised; did the malformed packet reach it?")
 		}
@@ -172,9 +202,14 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 		}
 	})
 	t.Run("every_statistic_is_known", func(t *testing.T) {
-		if promtest.SumOf(families, "kea_up") != 1 {
-			t.Fatal("a control command failed, so Kea's statistics may not have been read; this property was not exercised")
-		}
+		// A statistic this Kea reports that the exporter neither exports nor
+		// lists as unmapped is one a Kea release added, and is missing from
+		// the export until it is mapped.
+
+		// Arrange: the parent's round and what it logged.
+
+		// Act
+		up := promtest.SumOf(families, "kea_up")
 		unhandled := collecttest.LoggedUnhandledStatistics(records)
 		var unknown []string
 		for _, key := range unhandled {
@@ -183,6 +218,11 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 			}
 		}
 		slices.Sort(unknown)
+
+		// Assert
+		if up != 1 {
+			t.Fatal("a control command failed, so Kea's statistics may not have been read; this property was not exercised")
+		}
 		if len(unknown) > 0 {
 			t.Errorf("statistics the exporter cannot export and does not list in collecttest.UnmappedStatistics: %v", unknown)
 		}
@@ -194,6 +234,15 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 		}
 	})
 	t.Run("lease_page_holds_at_most_the_limit_and_counts_it", func(t *testing.T) {
+		// The lease reader asks for a page of at most its limit and reads
+		// the count as the number of leases in it; a page over the limit or
+		// miscounted would make it stop early or read past the table.
+
+		// Arrange: the parent's pages.
+
+		// Act: each page as read.
+
+		// Assert
 		for i, page := range pages {
 			if page.Count != len(page.Leases) || page.Count > leasePageSize {
 				t.Errorf("page %d counts %d leases and holds %d, want a count of its leases, at most %d",
@@ -204,7 +253,14 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 	t.Run("lease_pages_are_full_until_the_last", func(t *testing.T) {
 		// Every page before the last with leases holds as many as were
 		// asked for, so a short page is the last with leases.
-		for i, page := range pages[:max(len(pages)-2, 0)] {
+
+		// Arrange: the parent's pages.
+
+		// Act
+		beforeTheLast := pages[:max(len(pages)-2, 0)]
+
+		// Assert
+		for i, page := range beforeTheLast {
 			if page.Count != leasePageSize {
 				t.Errorf("page %d holds %d leases before the last page with leases, want a full page of %d",
 					i, page.Count, leasePageSize)
@@ -212,6 +268,14 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 		}
 	})
 	t.Run("lease_pages_end_on_an_empty_page_after_more_than_one", func(t *testing.T) {
+		// The lease reader takes an empty page as the end of the table; a
+		// table read in one page would not show that Kea pages at all.
+
+		// Arrange: the parent's pages.
+
+		// Act: the pages as read.
+
+		// Assert
 		if len(pages) < 3 {
 			t.Errorf("read %d pages, want at least two with leases and an empty one after them", len(pages))
 		}
@@ -223,13 +287,20 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 		// Each page starts after the last address of the one before, and the
 		// leases come back in ascending address order although they were
 		// added in another.
+
+		// Arrange
+		want := changedAddresses(t, false)
+
+		// Act
 		var read []string
 		for _, page := range pages {
 			for _, lease := range page.Leases {
 				read = append(read, lease.Address)
 			}
 		}
-		if want := changedAddresses(t, false); !slices.Equal(read, want) {
+
+		// Assert
+		if !slices.Equal(read, want) {
 			t.Errorf("the pages hold %d leases, want the %d Kea holds, in address order", len(read), len(want))
 		}
 	})
@@ -239,11 +310,18 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 		// ones there, and none in another state. The export is the active
 		// one, which on this Kea, without the HA hook, is every lease: its
 		// status-get reply is read as no relationship.
+
+		// Arrange
+		want := changedAddresses(t, true)
+
+		// Act
 		exported := promtest.LabelValues(families, "kea_dhcp4_lease_expiry_time_seconds", "ip")
 		slices.SortFunc(exported, func(left, right string) int {
 			return netip.MustParseAddr(left).Compare(netip.MustParseAddr(right))
 		})
-		if want := changedAddresses(t, true); !slices.Equal(exported, want) {
+
+		// Assert
+		if !slices.Equal(exported, want) {
 			t.Errorf("exported %d leases, want the %d in use Kea holds now; first differing at %v",
 				len(exported), len(want), firstDifference(exported, want))
 		}
@@ -251,12 +329,20 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 	t.Run("every_status_field_is_known", func(t *testing.T) {
 		// Every status-get field the exporter reads has the shape it expects
 		// on this Kea, and every state it reports is one the exporter knows.
-		if promtest.SumOf(families, "kea_up") != 1 {
+
+		// Arrange: the parent's round and what it logged.
+
+		// Act
+		up := promtest.SumOf(families, "kea_up")
+		unhandled := promtest.SumOf(families, "kea_exporter_unhandled_status_fields")
+
+		// Assert
+		if up != 1 {
 			t.Fatal("a control command failed, so Kea's status may not have been read; this property was not exercised")
 		}
-		if got := promtest.SumOf(families, "kea_exporter_unhandled_status_fields"); got != 0 {
+		if unhandled != 0 {
 			fields := collecttest.LoggedUnhandledStatusFields(records)
-			t.Errorf("kea_exporter_unhandled_status_fields = %v; logged as unhandled: %v", got, fields)
+			t.Errorf("kea_exporter_unhandled_status_fields = %v; logged as unhandled: %v", unhandled, fields)
 		}
 	})
 }

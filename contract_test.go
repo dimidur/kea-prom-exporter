@@ -98,10 +98,12 @@ var metricContract = map[string]family{
 	"kea_dhcp4_sockets_errors":                     gauge(),
 	"kea_dhcp4_sockets_state":                      gauge("state"),
 	"kea_dhcp4_start_time_seconds":                 gauge(),
+	"kea_dhcp4_subnet_info":                        gauge("prefix", "shared_network", "subnet"),
 	"kea_dhcp4_thread_pool_size":                   gauge(),
 	"kea_exporter_build_info":                      gauge("goversion", "revision", "version"),
 	"kea_dhcp4_lease_expiry_time_seconds":          gauge("client_id", "hostname", "ip", "mac", "subnet"),
 	"kea_exporter_lease_table_read_time_seconds":   gauge(),
+	"kea_exporter_subnet_info_read_time_seconds":   gauge(),
 	"kea_exporter_unhandled_statistics":            gauge(),
 	"kea_exporter_unhandled_status_fields":         gauge(),
 	"kea_scrape_duration_seconds":                  gauge(),
@@ -159,14 +161,15 @@ func TestExportedMetricSetIsExactlyTheContract(t *testing.T) {
 	// renaming or dropping one, or turning a counter into a gauge, breaks
 	// dashboards and alerts downstream. The per-family tests each name the
 	// families they check, so a metric added or removed elsewhere fails none
-	// of them. This pins the whole set, so a change to it has to be a
-	// deliberate edit here rather than a side effect noticed after release.
+	// of them. This pins the whole set, with every optional export on, so a
+	// change to it has to be a deliberate edit here rather than a side
+	// effect noticed after release.
 
 	// Arrange
-	controlSocket := leaseControlSocket(t)
+	controlSocket := exportsControlSocket(t)
 
 	// Act
-	families := exportedFamilies(t, controlSocket, leaseExportOn)
+	families := exportedFamilies(t, controlSocket, leaseExportOn, subnetExportOn)
 
 	// Assert
 	assertExportsExactly(t, families, metricContract)
@@ -180,50 +183,75 @@ func TestKeaWithoutHAExportsTheContractWithoutRelationshipMetrics(t *testing.T) 
 	// families fails.
 
 	// Arrange
-	controlSocket := leaseControlSocket(t)
+	controlSocket := exportsControlSocket(t)
 	controlSocket.Replies["status-get"] = keatest.Reply(t, keatest.StatusGetNoHA)
 
 	// Act
-	families := exportedFamilies(t, controlSocket, leaseExportOn)
+	families := exportedFamilies(t, controlSocket, leaseExportOn, subnetExportOn)
 
 	// Assert
 	assertExportsExactly(t, families, withoutRelationshipMetrics(metricContract))
 }
 
-func TestTheLeaseExportOffExportsTheContractWithoutLeaseMetrics(t *testing.T) {
-	// The lease export is off unless asked for, and then exports exactly the
-	// contract without the lease families, whatever Kea would answer.
+func TestAnOptionalExportOffExportsTheContractWithoutItsFamilies(t *testing.T) {
+	// The lease and subnet exports are each off unless asked for, and an
+	// export off leaves out exactly its own families, whatever Kea would
+	// answer: a family of an export not asked for would cost Kea commands
+	// nobody wanted, and the subnet export's config-get fallback returns
+	// Kea's secrets.
+	tests := []struct {
+		name    string
+		args    []string
+		missing []string
+	}{
+		{"both off", nil, slices.Concat(leaseFamilies, subnetFamilies)},
+		{"the lease export off", []string{subnetExportOn}, leaseFamilies},
+		{"the subnet export off", []string{leaseExportOn}, subnetFamilies},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			controlSocket := exportsControlSocket(t)
 
-	// Arrange
-	controlSocket := leaseControlSocket(t)
+			// Act
+			families := exportedFamilies(t, controlSocket, testCase.args...)
 
-	// Act
-	families := exportedFamilies(t, controlSocket)
-
-	// Assert
-	assertExportsExactly(t, families, withoutLeaseMetrics(metricContract))
+			// Assert
+			assertExportsExactly(t, families, withoutFamilies(metricContract, testCase.missing))
+		})
+	}
 }
 
-// leaseExportOn is the argument that turns the lease export on.
-const leaseExportOn = "--lease-export=all"
+// The arguments that turn an optional export on.
+const (
+	leaseExportOn  = "--lease-export=all"
+	subnetExportOn = "--subnet-info"
+)
 
-// leaseControlSocket returns a healthy control socket that also answers
-// lease4-get-page, with Kea 3.2.1's captured page of the compatibility
-// check's leases: shorter than a page, so the whole table.
-func leaseControlSocket(t *testing.T) keatest.ControlSocket {
+// exportsControlSocket returns a healthy control socket that also answers
+// the commands of the optional exports with Kea 3.2.1's captures:
+// lease4-get-page with the page of the compatibility check's leases,
+// shorter than a page, so the whole table, and list-commands and
+// subnet4-list as a Kea with the subnet_cmds hook answers them.
+func exportsControlSocket(t *testing.T) keatest.ControlSocket {
 	t.Helper()
 	controlSocket := keatest.HealthyControlSocket(t)
 	controlSocket.Replies["lease4-get-page"] = keatest.Reply(t, keatest.Lease4GetPage321)
+	controlSocket.Replies["list-commands"] = keatest.Reply(t, keatest.ListCommands321)
+	controlSocket.Replies["subnet4-list"] = keatest.Reply(t, keatest.Subnet4List321)
 	return controlSocket
 }
 
 // leaseFamilies are the families of the lease export.
 var leaseFamilies = []string{"kea_dhcp4_lease_expiry_time_seconds", "kea_exporter_lease_table_read_time_seconds"}
 
-// withoutLeaseMetrics is contract without the lease families.
-func withoutLeaseMetrics(contract map[string]family) map[string]family {
+// subnetFamilies are the families of the subnet export.
+var subnetFamilies = []string{"kea_dhcp4_subnet_info", "kea_exporter_subnet_info_read_time_seconds"}
+
+// withoutFamilies is contract without the families named.
+func withoutFamilies(contract map[string]family, names []string) map[string]family {
 	kept := maps.Clone(contract)
-	for _, name := range leaseFamilies {
+	for _, name := range names {
 		delete(kept, name)
 	}
 	return kept

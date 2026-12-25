@@ -35,7 +35,7 @@ func newSubnetInfo(labels contextLabels) subnetInfo {
 		desc: prometheus.NewDesc(dhcp4Namespace+"_subnet_info",
 			"Each subnet Kea is configured with, always 1: its ID, its prefix, the shared network it is in, "+
 				"empty outside one, and the user-context values exported as labels. Read from Kea and cached, "+
-				"so it lags Kea by up to the subnet info refresh interval.",
+				"so it lags Kea by about the subnet info refresh interval.",
 			slices.Concat([]string{"subnet", "prefix", "shared_network"}, labels.names()), nil),
 		labels: labels,
 	}

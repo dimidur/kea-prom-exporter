@@ -7,6 +7,10 @@ package collect
 
 import "slices"
 
+// cmdListCommands is Kea's control command that lists the commands it
+// offers, those of its loaded hooks included.
+const cmdListCommands = "list-commands"
+
 // subnetSource is a way of reading Kea's subnet identity. The zero value is
 // none.
 type subnetSource int
@@ -52,7 +56,7 @@ func (s subnetSource) String() string {
 	case subnetSourceListAndDetail:
 		return cmdSubnet4List + " and " + cmdSubnet4Get
 	case subnetSourceConfig:
-		return "config-get"
+		return cmdConfigGet
 	default:
 		return "none"
 	}

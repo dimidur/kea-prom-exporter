@@ -32,6 +32,7 @@ type scraper interface {
 	// replies yield, logging to log. It reports to recorder each command
 	// whose reply it could not read, with Fail, and each whose metrics read
 	// last it sent in place of new ones, with Stale; recorder records the
-	// rest.
-	Scrape(ctx context.Context, recorder *outcomeRecorder, out chan<- prometheus.Metric, log *slog.Logger)
+	// rest. readings is what the round's replies have said so far, which it
+	// reads and adds to.
+	Scrape(ctx context.Context, recorder *outcomeRecorder, readings *roundReadings, out chan<- prometheus.Metric, log *slog.Logger)
 }

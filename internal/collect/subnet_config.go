@@ -11,6 +11,16 @@ import (
 	"errors"
 )
 
+// Kea's control commands that return its configuration, or tell one
+// configuration from another.
+const (
+	// cmdConfigGet returns Kea's whole configuration, secrets included, and
+	// its hash.
+	cmdConfigGet = "config-get"
+	// cmdConfigHashGet returns the hash of Kea's configuration.
+	cmdConfigHashGet = "config-hash-get"
+)
+
 // errNoConfigHash is why a reply about Kea's configuration cannot be read:
 // it holds no hash of the configuration.
 var errNoConfigHash = errors.New("the reply holds no configuration hash")

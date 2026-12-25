@@ -35,6 +35,9 @@
     "internal/collect/call.go": {
       "statements": 95
     },
+    "internal/collect/call_fit.go": {
+      "statements": 95
+    },
     "internal/collect/collecttest/hanging_kea.go": {
       "statements": 95
     },
@@ -104,9 +107,6 @@
     "internal/collect/lease_selection.go": {
       "statements": 95
     },
-    "internal/collect/lease_served_scraper.go": {
-      "statements": 95
-    },
     "internal/collect/lease_table.go": {
       "statements": 95
     },
@@ -114,6 +114,9 @@
       "statements": 95
     },
     "internal/collect/options.go": {
+      "statements": 95
+    },
+    "internal/collect/pace.go": {
       "statements": 95
     },
     "internal/collect/round.go": {
@@ -170,19 +173,43 @@
     "internal/collect/subnet_config.go": {
       "statements": 95
     },
+    "internal/collect/subnet_config_hash.go": {
+      "statements": 95
+    },
+    "internal/collect/subnet_config_reader.go": {
+      "statements": 95
+    },
+    "internal/collect/subnet_detail_reader.go": {
+      "statements": 95
+    },
     "internal/collect/subnet_identity.go": {
       "statements": 95
     },
     "internal/collect/subnet_labels.go": {
       "statements": 95
     },
+    "internal/collect/subnet_list_reader.go": {
+      "statements": 95
+    },
     "internal/collect/subnet_metrics.go": {
+      "statements": 95
+    },
+    "internal/collect/subnet_reader.go": {
+      "statements": 95
+    },
+    "internal/collect/subnet_refresher.go": {
       "statements": 95
     },
     "internal/collect/subnet_reply.go": {
       "statements": 95
     },
+    "internal/collect/subnet_scraper.go": {
+      "statements": 95
+    },
     "internal/collect/subnet_source.go": {
+      "statements": 95
+    },
+    "internal/collect/subnet_source_reader.go": {
       "statements": 95
     },
     "internal/collect/unhandled.go": {
@@ -248,6 +275,9 @@
     "internal/tbtest/recording.go": {
       "statements": 95
     },
+    "key_list.go": {
+      "statements": 95
+    },
     "listen.go": {
       "statements": 95
     },
@@ -267,6 +297,9 @@
       "statements": 95
     },
     "server.go": {
+      "statements": 95
+    },
+    "toggle.go": {
       "statements": 95
     }
   },

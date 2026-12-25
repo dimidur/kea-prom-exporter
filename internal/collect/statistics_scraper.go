@@ -46,7 +46,7 @@ func (s statisticsScraper) Describe(out chan<- *prometheus.Desc) {
 // statistic it reports, then the count of statistics it could not read,
 // whether the command succeeded or not. It logs to log. A reply that does
 // not decode fails the command.
-func (s statisticsScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, out chan<- prometheus.Metric, log *slog.Logger) {
+func (s statisticsScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, _ *roundReadings, out chan<- prometheus.Metric, log *slog.Logger) {
 	defer s.counter.Emit(out)
 	// Kea returns: {"<stat-name>": [[value, "timestamp"], ...]}.
 	stats, err := decode[map[string]json.RawMessage](ctx, recorder, cmdStatisticGetAll)

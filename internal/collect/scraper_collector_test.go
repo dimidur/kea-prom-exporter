@@ -18,11 +18,13 @@ import (
 // scraperCollector is a prometheus.Collector that runs one scraper on its
 // own: it describes the scraper's families, and each collection scrapes with
 // the scraper's commands sent through the caller it was built with, logging
-// to log, or nowhere while log is nil, and keeps the recorder of how its
-// commands went.
+// to log, or nowhere while log is nil, with readings as what the round's
+// replies have said so far, nothing while readings is nil, and keeps the
+// recorder of how its commands went.
 type scraperCollector struct {
 	scraper  scraper
 	log      *slog.Logger
+	readings *roundReadings
 	recorder *outcomeRecorder
 
 	caller Caller
@@ -48,14 +50,19 @@ func scraperCollectorOf(subject scraper, arguments json.RawMessage) *scraperColl
 // Describe sends the scraper's families.
 func (c *scraperCollector) Describe(out chan<- *prometheus.Desc) { c.scraper.Describe(out) }
 
-// Collect scrapes with the scraper, logging to log, and keeps the recorder.
+// Collect scrapes with the scraper, logging to log, with readings, and keeps
+// the recorder.
 func (c *scraperCollector) Collect(out chan<- prometheus.Metric) {
 	log := c.log
 	if log == nil {
 		log = logtest.QuietLogger
 	}
+	readings := c.readings
+	if readings == nil {
+		readings = &roundReadings{}
+	}
 	c.recorder = newOutcomeRecorder(c.caller, c.scraper.Commands())
-	c.scraper.Scrape(context.Background(), c.recorder, out, log)
+	c.scraper.Scrape(context.Background(), c.recorder, readings, out, log)
 }
 
 // outcome returns how command went in the last collection.

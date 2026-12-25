@@ -5,9 +5,9 @@ package main
 //
 // One reason to change: a knob is added, renamed or refused, or its
 // precedence changes. Where the Kea credential comes from is in
-// credentials.go, what makes a --kea-url usable is in control_url.go, what a
-// duration flag accepts is in duration.go and what a count flag accepts in
-// count.go, and the logger the options configure is in logging.go.
+// credentials.go, what makes a --kea-url usable is in control_url.go, what
+// each flag value type accepts is in that type's own file, and the logger
+// the options configure is in logging.go.
 
 import (
 	"errors"
@@ -41,7 +41,16 @@ type options struct {
 	leaseExport          collect.LeaseExport
 	leaseRefreshInterval time.Duration
 	leasePageSize        uint32
+
+	subnetInfo                bool
+	subnetInfoLabels          []string
+	subnetInfoRefreshInterval time.Duration
 }
+
+// defaultSubnetInfoRefreshInterval is how long after one read of Kea's
+// subnet identity the next is due, by default. Kea answers config-hash-get
+// in about 50 ms at 10,000 host reservations.
+const defaultSubnetInfoRefreshInterval = 5 * time.Minute
 
 // The lease export's defaults: a read of Kea's whole lease table every five
 // minutes, in pages of 1000 leases, which Kea answers in about 10 ms each at
@@ -91,18 +100,28 @@ func defineFlags(name string, output io.Writer) (*flag.FlagSet, *options) {
 	opts.leasePageSize = defaultLeasePageSize
 	flags.Var((*count)(&opts.leasePageSize), "lease-page-size",
 		fmt.Sprintf("Leases each lease4-get-page asks Kea for, at least %d.", collect.MinLeasePageSize))
+	flags.Var((*toggle)(&opts.subnetInfo), "subnet-info",
+		"Export kea_dhcp4_subnet_info, each subnet's identity, read from Kea and cached. Without Kea's "+
+			collect.SubnetCommandsHook+" hook it is read from Kea's whole configuration, secrets included.")
+	flags.Var((*keyList)(&opts.subnetInfoLabels), "subnet-info-labels",
+		"User-context `keys`, separated by commas, each exported on kea_dhcp4_subnet_info as a label "+
+			"named context_ followed by the key.")
+	opts.subnetInfoRefreshInterval = defaultSubnetInfoRefreshInterval
+	flags.Var((*duration)(&opts.subnetInfoRefreshInterval), "subnet-info-refresh-interval",
+		"How long after reading Kea's subnet identity it is read again, as a `duration`.")
 	return flags, opts
 }
 
-// Why the lease export's settings are refused, without quoting them.
+// Why the optional exports' settings are refused, without quoting them.
 var (
-	errLeaseRefreshInterval = errors.New("--lease-refresh-interval must be more than 0")
-	errLeasePageSize        = fmt.Errorf("--lease-page-size must be at least %d", collect.MinLeasePageSize)
+	errLeaseRefreshInterval      = errors.New("--lease-refresh-interval must be more than 0")
+	errLeasePageSize             = fmt.Errorf("--lease-page-size must be at least %d", collect.MinLeasePageSize)
+	errSubnetInfoRefreshInterval = errors.New("--subnet-info-refresh-interval must be more than 0")
 )
 
-// collectOptions is the collect part of the options: the lease export as the
-// lease flags set it. Settings the exporter cannot run with are refused, the
-// refresh interval's first.
+// collectOptions is the collect part of the options: the lease export and
+// the subnet identity export as their flags set them. Settings the
+// exporter cannot run with are refused, with the first problem found.
 func (o *options) collectOptions() (collect.Options, error) {
 	if o.leaseRefreshInterval <= 0 {
 		return collect.Options{}, errLeaseRefreshInterval
@@ -110,11 +129,21 @@ func (o *options) collectOptions() (collect.Options, error) {
 	if o.leasePageSize < collect.MinLeasePageSize {
 		return collect.Options{}, errLeasePageSize
 	}
-	return collect.Options{Leases: collect.LeaseOptions{
-		Export:          o.leaseExport,
-		RefreshInterval: o.leaseRefreshInterval,
-		PageSize:        o.leasePageSize,
-	}}, nil
+	if o.subnetInfoRefreshInterval <= 0 {
+		return collect.Options{}, errSubnetInfoRefreshInterval
+	}
+	return collect.Options{
+		Leases: collect.LeaseOptions{
+			Export:          o.leaseExport,
+			RefreshInterval: o.leaseRefreshInterval,
+			PageSize:        o.leasePageSize,
+		},
+		Subnets: collect.SubnetOptions{
+			Export:          o.subnetInfo,
+			RefreshInterval: o.subnetInfoRefreshInterval,
+			ContextKeys:     o.subnetInfoLabels,
+		},
+	}, nil
 }
 
 // scrapeTimeouts chooses each scrape's time limit from --kea-timeout and

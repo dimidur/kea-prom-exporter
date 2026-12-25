@@ -66,9 +66,7 @@ func (r *leaseReader) advance(page leasePage, now time.Time) {
 	}
 	r.after = netip.Addr{}
 	// The next read needs as many pages as this one, spread over the
-	// interval. A new limiter starts full, which would make the next read's
-	// pages due at once, so it is emptied as this read ends.
-	r.pace = rate.NewLimiter(rate.Every(r.interval/time.Duration(r.readPages)), r.readPages)
-	r.pace.AllowN(now, r.readPages)
+	// interval from when this read ends.
+	r.pace = limiterEmptiedAt(rate.Every(r.interval/time.Duration(r.readPages)), r.readPages, now)
 	r.readPages = 0
 }

@@ -28,7 +28,7 @@ type contextLabel struct {
 type contextLabels []contextLabel
 
 // labelRename is a user-context key exported as a label not named
-// context_ followed by the key.
+// context_ followed by the key, and the label it is exported as.
 type labelRename struct {
 	key   string
 	label string

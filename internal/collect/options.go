@@ -16,6 +16,20 @@ import (
 type Options struct {
 	// Leases is how Kea's leases are exported.
 	Leases LeaseOptions
+	// Subnets is how Kea's subnet identity is exported.
+	Subnets SubnetOptions
+}
+
+// SubnetOptions are how Kea's subnet identity is exported.
+type SubnetOptions struct {
+	// Export is whether subnet identity is exported.
+	Export bool
+	// RefreshInterval is how long after a refresh of subnet identity the
+	// next is due; 0 or less refreshes it every scrape.
+	RefreshInterval time.Duration
+	// ContextKeys are the keys of each subnet's user-context exported as
+	// labels; none exports no user-context.
+	ContextKeys []string
 }
 
 // LeaseOptions are how Kea's leases are exported.

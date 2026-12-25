@@ -63,12 +63,13 @@ func TestASubnetDetailCarriesOnlyTheSubnetsOwnUserContext(t *testing.T) {
 			arguments := keatest.Arguments(t, testCase.capture)
 
 			// Act
-			subnet, found, err := readSubnetDetail(arguments)
+			detail, err := readSubnetDetail(arguments)
 
 			// Assert
-			if err != nil || !found {
-				t.Fatalf("readSubnetDetail = found %v, %v; want found, nil", found, err)
+			if err != nil || !detail.found {
+				t.Fatalf("readSubnetDetail = found %v, %v; want found, nil", detail.found, err)
 			}
+			subnet := detail.subnet
 			if subnet.id != testCase.wantID || subnet.prefix.String() != testCase.wantPrefix || subnet.network != "" {
 				t.Errorf("read subnet %d, %s in network %q; want %d, %s in none",
 					subnet.id, subnet.prefix, subnet.network, testCase.wantID, testCase.wantPrefix)
@@ -89,11 +90,11 @@ func TestASubnetKeaDoesNotHaveIsReadAsGone(t *testing.T) {
 	arguments := keatest.Arguments(t, keatest.Subnet4GetMissing321)
 
 	// Act
-	_, found, err := readSubnetDetail(arguments)
+	detail, err := readSubnetDetail(arguments)
 
 	// Assert
-	if found || err != nil {
-		t.Errorf("readSubnetDetail = found %v, %v; want not found, nil", found, err)
+	if detail.found || err != nil {
+		t.Errorf("readSubnetDetail = found %v, %v; want not found, nil", detail.found, err)
 	}
 }
 
