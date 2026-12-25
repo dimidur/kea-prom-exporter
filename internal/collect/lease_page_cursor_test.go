@@ -6,27 +6,28 @@ import (
 	"time"
 )
 
-// Tests for lease_reader.go: when the next lease page is read, and from where.
+// Tests for lease_page_cursor.go: when the next lease page is read, and from
+// where.
 
-// readerStart is the time a test's reader starts at.
+// readerStart is the time a test's reads of the lease table start at.
 var readerStart = time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 
-// readWhole moves reader past a read of the whole table in pages pages, the
+// readWhole moves cursor past a read of the whole table in pages pages, the
 // last ending at end.
-func readWhole(t *testing.T, reader *leaseReader, pages int, end time.Time) {
+func readWhole(t *testing.T, cursor *leasePageCursor, pages int, end time.Time) {
 	t.Helper()
 	for range pages - 1 {
-		reader.advance(leasePage{leases: leasesAt(t, "192.0.2.1"), cursor: addressOf(t, "192.0.2.1")}, end)
+		cursor.advance(leasePage{leases: leasesAt(t, "192.0.2.1"), cursor: addressOf(t, "192.0.2.1")}, end)
 	}
-	reader.advance(leasePage{last: true}, end)
+	cursor.advance(leasePage{last: true}, end)
 }
 
-// dueAt counts the pages reader hands out at now, taking each one's turn, up
+// dueAt counts the pages cursor hands out at now, taking each one's turn, up
 // to limit.
-func dueAt(reader *leaseReader, now time.Time, limit int) int {
+func dueAt(cursor *leasePageCursor, now time.Time, limit int) int {
 	due := 0
 	for due < limit {
-		if _, ok := reader.next(now); !ok {
+		if _, ok := cursor.next(now); !ok {
 			break
 		}
 		due++
@@ -36,20 +37,20 @@ func dueAt(reader *leaseReader, now time.Time, limit int) int {
 
 func TestThePagesOfAReadStartAtTheStartAndFollowEachOther(t *testing.T) {
 	// A read of the table asks for the first page, then each page after the
-	// last address of the one before, each with the reader's limit, and the
+	// last address of the one before, each with the cursor's limit, and the
 	// next read starts again from the start.
 
 	// Arrange
-	reader := newLeaseReader(time.Minute, 10)
+	cursor := newLeasePageCursor(time.Minute, 10)
 	var requests []leasePageRequest
 
 	// Act
 	for _, page := range []leasePage{{cursor: addressOf(t, "192.0.2.12")}, {last: true}} {
-		request, _ := reader.next(readerStart)
+		request, _ := cursor.next(readerStart)
 		requests = append(requests, request)
-		reader.advance(page, readerStart)
+		cursor.advance(page, readerStart)
 	}
-	nextRead, _ := reader.next(readerStart.Add(time.Minute))
+	nextRead, _ := cursor.next(readerStart.Add(time.Minute))
 	requests = append(requests, nextRead)
 
 	// Assert
@@ -64,12 +65,12 @@ func TestAPageNotReadIsAskedForAgain(t *testing.T) {
 	// one the next request asks for.
 
 	// Arrange
-	reader := newLeaseReader(time.Minute, 10)
-	reader.advance(leasePage{cursor: addressOf(t, "192.0.2.12")}, readerStart)
-	failed, _ := reader.next(readerStart)
+	cursor := newLeasePageCursor(time.Minute, 10)
+	cursor.advance(leasePage{cursor: addressOf(t, "192.0.2.12")}, readerStart)
+	failed, _ := cursor.next(readerStart)
 
 	// Act
-	again, _ := reader.next(readerStart)
+	again, _ := cursor.next(readerStart)
 
 	// Assert
 	if again != failed {
@@ -77,16 +78,36 @@ func TestAPageNotReadIsAskedForAgain(t *testing.T) {
 	}
 }
 
+func TestTheCursorSaysWhetherAnotherPageOfTheReadFollows(t *testing.T) {
+	// A read of the table stops after its last page, which is the cursor's
+	// to know; a page reported as the last while more follow would end
+	// every read after its first page, and one reported as followed would
+	// start the next read in the same scrape.
+
+	// Arrange
+	cursor := newLeasePageCursor(time.Minute, 10)
+
+	// Act
+	afterFirst := cursor.advance(leasePage{cursor: addressOf(t, "192.0.2.12")}, readerStart)
+	afterLast := cursor.advance(leasePage{last: true}, readerStart)
+
+	// Assert
+	if !afterFirst || afterLast {
+		t.Errorf("advance reports another page after a page that is not the last: %v, after the last: %v; want true, false",
+			afterFirst, afterLast)
+	}
+}
+
 func TestTheFirstReadIsNotPaced(t *testing.T) {
-	// Before a read of the table has ended, the reader knows nothing of how
+	// Before a read of the table has ended, the cursor knows nothing of how
 	// many pages one takes, so every page is due: the cache fills as fast
 	// as it is read.
 
 	// Arrange
-	reader := newLeaseReader(time.Minute, 10)
+	cursor := newLeasePageCursor(time.Minute, 10)
 
 	// Act
-	due := dueAt(reader, readerStart, 1000)
+	due := dueAt(cursor, readerStart, 1000)
 
 	// Assert
 	if due != 1000 {
@@ -100,13 +121,13 @@ func TestALaterReadIsSpreadOverTheInterval(t *testing.T) {
 	// and no second until the next quarter.
 
 	// Arrange
-	reader := newLeaseReader(4*time.Minute, 10)
-	readWhole(t, reader, 4, readerStart)
+	cursor := newLeasePageCursor(4*time.Minute, 10)
+	readWhole(t, cursor, 4, readerStart)
 
 	// Act
-	atEnd := dueAt(reader, readerStart, 10)
-	justBefore := dueAt(reader, readerStart.Add(time.Minute-time.Second), 10)
-	aQuarterOn := dueAt(reader, readerStart.Add(time.Minute), 10)
+	atEnd := dueAt(cursor, readerStart, 10)
+	justBefore := dueAt(cursor, readerStart.Add(time.Minute-time.Second), 10)
+	aQuarterOn := dueAt(cursor, readerStart.Add(time.Minute), 10)
 
 	// Assert
 	if atEnd != 0 || justBefore != 0 || aQuarterOn != 1 {
@@ -121,15 +142,15 @@ func TestEachReadIsPacedByTheReadBeforeItAlone(t *testing.T) {
 	// come due one each half of the interval.
 
 	// Arrange
-	reader := newLeaseReader(4*time.Minute, 10)
-	readWhole(t, reader, 4, readerStart)
+	cursor := newLeasePageCursor(4*time.Minute, 10)
+	readWhole(t, cursor, 4, readerStart)
 	secondEnd := readerStart.Add(4 * time.Minute)
-	dueAt(reader, secondEnd, 10)
-	readWhole(t, reader, 2, secondEnd)
+	dueAt(cursor, secondEnd, 10)
+	readWhole(t, cursor, 2, secondEnd)
 
 	// Act
-	justBeforeHalf := dueAt(reader, secondEnd.Add(2*time.Minute-time.Second), 10)
-	atHalf := dueAt(reader, secondEnd.Add(2*time.Minute), 10)
+	justBeforeHalf := dueAt(cursor, secondEnd.Add(2*time.Minute-time.Second), 10)
+	atHalf := dueAt(cursor, secondEnd.Add(2*time.Minute), 10)
 
 	// Assert
 	if justBeforeHalf != 0 || atHalf != 1 {
@@ -143,11 +164,11 @@ func TestAnIntervalOfNoTimeReadsWithoutPacing(t *testing.T) {
 	for _, interval := range []time.Duration{0, -time.Minute} {
 		t.Run(interval.String(), func(t *testing.T) {
 			// Arrange
-			reader := newLeaseReader(interval, 10)
-			readWhole(t, reader, 4, readerStart)
+			cursor := newLeasePageCursor(interval, 10)
+			readWhole(t, cursor, 4, readerStart)
 
 			// Act
-			due := dueAt(reader, readerStart, 1000)
+			due := dueAt(cursor, readerStart, 1000)
 
 			// Assert
 			if due != 1000 {
@@ -162,11 +183,11 @@ func TestAtMostOneReadIsDueAtOnce(t *testing.T) {
 	// read of the table.
 
 	// Arrange
-	reader := newLeaseReader(4*time.Minute, 10)
-	readWhole(t, reader, 4, readerStart)
+	cursor := newLeasePageCursor(4*time.Minute, 10)
+	readWhole(t, cursor, 4, readerStart)
 
 	// Act
-	due := dueAt(reader, readerStart.Add(time.Hour), 10)
+	due := dueAt(cursor, readerStart.Add(time.Hour), 10)
 
 	// Assert
 	if due != 4 {

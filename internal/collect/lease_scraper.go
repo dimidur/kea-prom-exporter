@@ -28,7 +28,7 @@ var errNoLeaseCommandsHook = errors.New("the lease export needs Kea to load " + 
 type leaseScraper struct {
 	export LeaseExport
 	table  *leaseTable
-	reader *leaseReader
+	cursor *leasePageCursor
 	// now reads the time pages are paced by and reads of the table end at.
 	now func() time.Time
 }
@@ -40,7 +40,7 @@ func newLeaseScraper(options LeaseOptions, now func() time.Time) leaseScraper {
 	return leaseScraper{
 		export: options.Export,
 		table:  &leaseTable{},
-		reader: newLeaseReader(options.RefreshInterval, options.PageSize),
+		cursor: newLeasePageCursor(options.RefreshInterval, options.PageSize),
 		now:    now,
 	}
 }
@@ -64,19 +64,19 @@ func (leaseScraper) Describe(out chan<- *prometheus.Desc) {
 // the failure is stale. A page Kea does not support fails with
 // errNoLeaseCommandsHook added.
 func (s leaseScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, readings *roundReadings, out chan<- prometheus.Metric, _ *slog.Logger) {
-	if s.reader.tryHold() {
+	if s.cursor.tryHold() {
 		s.read(ctx, recorder)
-		s.reader.release()
+		s.cursor.release()
 	}
 	s.table.emit(out, exportSelection(s.export, readings))
 }
 
-// read reads the pages Scrape describes into the cache, the reader's slot
+// read reads the pages Scrape describes into the cache, the cursor's slot
 // being held.
 func (s leaseScraper) read(ctx context.Context, recorder *outcomeRecorder) {
 	var lastPageTook time.Duration
 	for nextCallFits(ctx, lastPageTook) {
-		request, ok := s.reader.next(s.now())
+		request, ok := s.cursor.next(s.now())
 		if !ok {
 			return
 		}
@@ -90,8 +90,7 @@ func (s leaseScraper) read(ctx context.Context, recorder *outcomeRecorder) {
 		}
 		readAt := s.now()
 		s.table.merge(page, readAt)
-		s.reader.advance(page, readAt)
-		if page.last {
+		if !s.cursor.advance(page, readAt) {
 			return
 		}
 	}

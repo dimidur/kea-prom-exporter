@@ -37,16 +37,12 @@ func newSubnetScraper(options SubnetOptions, now func() time.Time, log *slog.Log
 	}
 	family := newSubnetInfo(labels)
 	cache := &subnetCache{}
-	wantContext := len(labels) > 0
-	commands := []string{cmdListCommands, cmdSubnet4List, cmdConfigHashGet, cmdConfigGet}
-	if wantContext {
-		commands = append(commands, cmdSubnet4Get)
-	}
+	source := newSubnetSourceReader(len(labels) > 0)
 	return subnetScraper{
 		cache:     cache,
-		refresher: newSubnetRefresher(cache, family, newSubnetSourceReader(wantContext), options.RefreshInterval, now),
+		refresher: newSubnetRefresher(cache, family, source, options.RefreshInterval, now),
 		family:    family,
-		commands:  commands,
+		commands:  source.commands(),
 	}
 }
 

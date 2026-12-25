@@ -248,7 +248,7 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 		}
 	})
 	t.Run("lease_page_holds_at_most_the_limit_and_counts_it", func(t *testing.T) {
-		// The lease reader asks for a page of at most its limit and reads
+		// The lease export asks for a page of at most its limit and reads
 		// the count as the number of leases in it; a page over the limit or
 		// miscounted would make it stop early or read past the table.
 
@@ -282,7 +282,7 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 		}
 	})
 	t.Run("lease_pages_end_on_an_empty_page_after_more_than_one", func(t *testing.T) {
-		// The lease reader takes an empty page as the end of the table; a
+		// The lease export takes an empty page as the end of the table; a
 		// table read in one page would not show that Kea pages at all.
 
 		// Arrange: the parent's pages.

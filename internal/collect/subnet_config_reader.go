@@ -31,3 +31,7 @@ func (subnetConfigReader) read(ctx context.Context, recorder *outcomeRecorder, c
 	}
 	return subnetRead{state: subnetReadDone, subnets: config.subnets, hash: config.hash}, nil
 }
+
+// commands are config-hash-get and config-get, the commands a read may
+// send.
+func (subnetConfigReader) commands() []string { return []string{cmdConfigHashGet, cmdConfigGet} }
