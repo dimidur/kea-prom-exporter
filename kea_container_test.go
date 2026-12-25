@@ -3,10 +3,11 @@
 package main
 
 // The Kea the compatibility check runs against: the image KEA_IMAGE names,
-// started in a container the test removes, given a dropped packet to report
-// and leases to page through, or started bare, or with a hook more. Why the
-// test starts its own Kea is in docs/explanation/project.md, "Compatibility
-// is checked against a real Kea".
+// started in a container the test removes, given a dropped packet to report,
+// leases to page through and the subnet_cmds hook, or started bare, or with
+// a hook more. Why the test starts its own Kea is in
+// docs/explanation/project.md, "Compatibility is checked against a real
+// Kea".
 
 import (
 	"bytes"
@@ -29,6 +30,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
+	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
 )
 
@@ -156,13 +158,13 @@ func changedAddresses(t *testing.T, inUseOnly bool) []string {
 	return ordered
 }
 
-// startKea starts the Kea that KEA_IMAGE names with keaConfig, as runKea
-// does, and returns the settings that reach its control socket. Before it
-// returns, Kea has also counted a dropped packet and holds the leases
-// seedLeases adds.
+// startKea starts the Kea that KEA_IMAGE names with keaConfig and the
+// subnet_cmds hook, as runKea does, and returns the settings that reach its
+// control socket. Before it returns, Kea has also counted a dropped packet
+// and holds the leases seedLeases adds.
 func startKea(t *testing.T) kea.Settings {
 	t.Helper()
-	settings, container := runKea(t, keaConfig)
+	settings, container := runKea(t, keaConfigWith(t, collect.SubnetCommandsHook))
 	client := kea.NewClient(settings, nil)
 	seedDrop(t, container, client)
 	seedLeases(t, client)

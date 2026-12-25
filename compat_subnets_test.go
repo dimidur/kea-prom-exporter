@@ -3,20 +3,26 @@
 package main
 
 // The compatibility check of Kea's subnet commands and configuration
-// replies, on a Kea with the subnet_cmds hook and on one without it. Each
-// property is a subtest; the replies are saved to the test's
-// t.ArtifactDir(), formatted as fixtures, for captures to be taken from.
+// replies, on a Kea with the subnet_cmds hook and on one without it, and of
+// an exporter round on the one without it. Each property is a subtest; the
+// replies are saved to the test's t.ArtifactDir(), formatted as fixtures,
+// for captures to be taken from.
 
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
+	"github.com/dimidur/kea-prom-exporter/internal/logtest"
+	"github.com/dimidur/kea-prom-exporter/internal/promtest"
+	dto "github.com/prometheus/client_model/go"
 )
 
 // subnetMissing is an ID no subnet of keaConfig has.
@@ -43,6 +49,21 @@ var configuredSubnets = []keaSubnet{
 	{ID: 3, Subnet: "203.0.113.0/26", Network: "compat-net",
 		UserContext: map[string]any{"comment": "first in network"}},
 	{ID: 4, Subnet: "203.0.113.64/26", Network: "compat-net"},
+}
+
+// contextLabelsFlag exports the site and comment keys of each subnet's
+// user-context as labels.
+const contextLabelsFlag = "--subnet-info-labels=site,comment"
+
+// subnetInfoWithContext is the series of kea_dhcp4_subnet_info a round with
+// contextLabelsFlag exports for configuredSubnets, ordered by the subnet
+// label: each subnet's prefix, its shared network, and the site and comment
+// of its own user-context, empty for a key the subnet lacks.
+var subnetInfoWithContext = []map[string]string{
+	{"subnet": "1", "prefix": "192.0.2.0/24", "shared_network": "", "context_site": "lab", "context_comment": ""},
+	{"subnet": "2", "prefix": "198.18.0.0/20", "shared_network": "", "context_site": "", "context_comment": ""},
+	{"subnet": "3", "prefix": "203.0.113.0/26", "shared_network": "compat-net", "context_site": "", "context_comment": "first in network"},
+	{"subnet": "4", "prefix": "203.0.113.64/26", "shared_network": "compat-net", "context_site": "", "context_comment": ""},
 }
 
 // detailedSubnets are the subnets read with subnet4-get, one of each kind:
@@ -133,6 +154,27 @@ func getSubnet(t *testing.T, client *kea.Client, id int) (subnetDetail, json.Raw
 	return reply.Subnets[0], arguments
 }
 
+// assertSubnetInfo checks that families hold the series of
+// kea_dhcp4_subnet_info want lists, ordered by the subnet label's text, each
+// with its labels and the value 1.
+func assertSubnetInfo(t *testing.T, families []*dto.MetricFamily, want []map[string]string) {
+	t.Helper()
+	var got []map[string]string
+	var notOne []float64
+	for metric := range promtest.FamilyMetrics(families, "kea_dhcp4_subnet_info") {
+		got = append(got, promtest.Labels(metric))
+		if value := promtest.SampleValue(metric); value != 1 {
+			notOne = append(notOne, value)
+		}
+	}
+	slices.SortFunc(got, func(left, right map[string]string) int {
+		return strings.Compare(left["subnet"], right["subnet"])
+	})
+	if !reflect.DeepEqual(got, want) || len(notOne) > 0 {
+		t.Errorf("kea_dhcp4_subnet_info holds %v, values other than 1: %v; want %v, each 1", got, notOne, want)
+	}
+}
+
 // assertConfigHoldsTheSubnets checks that config, a config-get reply, holds
 // configuredSubnets, each with its prefix, shared network and user context,
 // and carries hash, config-hash-get's hash of the same configuration.
@@ -154,13 +196,25 @@ func TestARealKeaAnswersTheSubnetCommandsAsASubnetExportNeeds(t *testing.T) {
 	// here since a container per property would multiply the run's time;
 	// the subtests run in order, and the last, which adds a subnet, is the
 	// only one that changes the configuration.
+
+	// Arrange
 	settings, _ := runKea(t, keaConfigWith(t, collect.SubnetCommandsHook))
 	client := kea.NewClient(settings, newRecordingTransport(t.ArtifactDir(), http.DefaultTransport))
 
+	// Act: each subtest sends its own commands to the Kea above.
+
+	// Assert: each property in a subtest of its own.
+
 	t.Run("list_commands_lists_the_subnet_and_configuration_commands", func(t *testing.T) {
 		// A subnet export picks how it reads identity by what list-commands
-		// lists; a command missing there would send a Kea that has the
-		// hook down the fallback path, which carries no shared network.
+		// lists; a subnet command missing there would send a Kea that has
+		// the hook down the fallback path, which reads Kea's whole
+		// configuration, secrets included, with a warning, where the
+		// subnet commands read only its subnets. The export sends
+		// config-hash-get before each read that uses user-context or
+		// config-get, and falls back to config-get, which it takes every
+		// Kea to offer, without asking list-commands for either; a Kea that
+		// lacked one would fail the refreshes that send it.
 
 		// Arrange: the parent's Kea, with the hook.
 
@@ -175,9 +229,10 @@ func TestARealKeaAnswersTheSubnetCommandsAsASubnetExportNeeds(t *testing.T) {
 		}
 	})
 	t.Run("subnet4_list_names_every_subnet_with_its_prefix_and_shared_network", func(t *testing.T) {
-		// subnet4-list is the only reply that names each subnet's shared
-		// network beside its ID and prefix; a subnet left out, or one
-		// without its network, would be exported with a wrong identity.
+		// On a Kea with the hook the export takes each subnet's ID, prefix
+		// and shared network from subnet4-list, since subnet4-get carries
+		// no network; a subnet left out, or one without its network, would
+		// be exported with a wrong identity.
 
 		// Arrange: the parent's Kea, with the hook, and the subnets its
 		// configuration has, without their user context, which
@@ -206,10 +261,11 @@ func TestARealKeaAnswersTheSubnetCommandsAsASubnetExportNeeds(t *testing.T) {
 		}
 	})
 	t.Run("subnet4_get_returns_the_subnet_with_its_own_user_context_and_no_network", func(t *testing.T) {
-		// subnet4-get is the only command that carries a subnet's user
-		// context. The subnet asked for, with its own context only: the one
-		// in the shared network has neither the network's name nor its
-		// context, so the export must take the network from subnet4-list.
+		// subnet4-get is the only subnet command that carries a subnet's
+		// user context. The subnet asked for, with its own context only:
+		// the one in the shared network has neither the network's name nor
+		// its context, so the export must take the network from
+		// subnet4-list.
 
 		// Arrange: the parent's Kea, with the hook.
 
@@ -294,11 +350,18 @@ func TestARealKeaWithoutTheSubnetHookAnswersAsAFallbackNeeds(t *testing.T) {
 	// The same Kea without the subnet_cmds hook: list-commands says so, a
 	// subnet command is refused as unsupported, and config-get still gives
 	// every subnet and the hash a reader of the configuration would use
-	// instead. One Kea serves every subtest, started here since a container
-	// per property would multiply the run's time; no subtest changes its
-	// configuration.
+	// instead, as the exporter's subnet export does. One Kea serves every
+	// subtest, started here since a container per property would multiply
+	// the run's time; no subtest changes its configuration.
+
+	// Arrange
 	settings, _ := runKea(t, keaConfig)
 	client := kea.NewClient(settings, newRecordingTransport(t.ArtifactDir(), http.DefaultTransport))
+
+	// Act: each subtest sends its own commands to the Kea above, or runs
+	// an exporter round against it.
+
+	// Assert: each property in a subtest of its own.
 
 	t.Run("list_commands_does_not_list_the_subnet_commands", func(t *testing.T) {
 		// Without the hook the export must read identity from config-get;
@@ -350,5 +413,79 @@ func TestARealKeaWithoutTheSubnetHookAnswersAsAFallbackNeeds(t *testing.T) {
 
 		// Assert
 		assertConfigHoldsTheSubnets(t, config, hash)
+	})
+	t.Run("a_round_with_subnet_info", func(t *testing.T) {
+		// An exporter with --subnet-info against a Kea without the hook
+		// reads subnet identity from config-get. Each subtest is one
+		// property of that one round; its name is what a failure reports.
+
+		// Arrange: the parent's Kea, without the hook, and an exporter with
+		// the subnet export on and the same user-context labels as the main
+		// compatibility test's round, which reads them with the subnet
+		// commands.
+		runner, records, _ := newCompatRound(t, settings,
+			newRecordingTransport(t.ArtifactDir(), http.DefaultTransport), "--subnet-info", contextLabelsFlag)
+
+		// Act
+		families := gatherRound(t, runner, settings)
+
+		// Assert: each property in a subtest of its own, which reads it from
+		// the round above.
+
+		t.Run("every_control_command_succeeds", func(t *testing.T) {
+			// A command this Kea refused or answered in a shape the exporter
+			// cannot read would set kea_up to 0, and every site without the
+			// hook would see its Kea as down.
+
+			// Arrange: the families are the parent's round.
+
+			// Act
+			up := promtest.SumOf(families, "kea_up")
+
+			// Assert
+			if up != 1 {
+				t.Errorf("kea_up = %v, want 1: a control command failed against this Kea", up)
+			}
+		})
+		t.Run("subnet_info_is_every_subnet_with_its_identity_and_context", func(t *testing.T) {
+			// config-get must give every subnet the labels the subnet
+			// commands give it, the shared network from where Kea nests the
+			// subnet and each label's value from the subnet's own
+			// user-context; labels that differed by how Kea was set up would
+			// break dashboards joined on them when a site loads or drops the
+			// hook.
+
+			// Arrange
+			want := subnetInfoWithContext
+
+			// Act: the families are the parent's round.
+
+			// Assert
+			assertSubnetInfo(t, families, want)
+		})
+		t.Run("a_round_warns_it_reads_the_whole_configuration", func(t *testing.T) {
+			// config-get carries Kea's secrets, so the exporter must say it
+			// reads it and how to avoid that; a silent fallback would read
+			// a site's secrets unannounced.
+
+			// Arrange: the records are the parent's round's.
+
+			// Act
+			warned := records.Has(slog.LevelWarn,
+				"reading subnet identity from Kea's whole configuration, secrets included; "+
+					"load libdhcp_subnet_cmds.so in Kea to read only the subnets",
+				slog.String("source", "config-get"))
+
+			// Assert
+			if !warned {
+				var warnings []logtest.Record
+				for _, record := range records.All() {
+					if record.Level >= slog.LevelWarn {
+						warnings = append(warnings, record)
+					}
+				}
+				t.Errorf("no warning that subnet identity is read from config-get; warnings logged: %+v", warnings)
+			}
+		})
 	})
 }

@@ -107,6 +107,21 @@ func firstDifference(got, want []string) string {
 	return "nowhere"
 }
 
+// newCompatRound returns the exporter's round, built as the exporter builds
+// it from flags, against the Kea that settings reach through transport, with
+// the records of every level its logger keeps and the fixed clock it reads.
+func newCompatRound(t *testing.T, settings kea.Settings, transport http.RoundTripper, flags ...string) (*collect.RoundRunner, *logtest.Records, *clocktest.Clock) {
+	t.Helper()
+	logger, records := logtest.CapturingLogger(slog.LevelDebug)
+	clock := clocktest.At(time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC))
+	_, opts := parsedOptions(t, flags...)
+	options, err := opts.collectOptions()
+	if err != nil {
+		t.Fatalf("the flags %q are refused: %v", flags, err)
+	}
+	return newKeaRoundRunner(settings, options, transport, logger, clock.Now), records, clock
+}
+
 // gatherRound gathers one round of runner under the limit a scrape without
 // Prometheus's header gets: the exporter's --kea-timeout, which settings
 // carry.
@@ -123,27 +138,24 @@ func gatherRound(t *testing.T, runner *collect.RoundRunner, settings kea.Setting
 
 func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 	// One scrape of the Kea under test, the lease export's second read of
-	// the table included, and one read of its leases a page at a time, held
-	// to each property the exporter depends on, or a reader of lease pages
-	// would.
+	// the table and the subnet export's identity included, and one read of
+	// its leases a page at a time, held to each property the exporter
+	// depends on, or a reader of lease pages would.
 	// Each subtest is one property; its name is what a failure reports.
 	// Kea's replies to the rounds and to the lease reads are saved to
 	// t.ArtifactDir(), formatted as fixtures.
 
-	// Arrange: a first round reads every lease, then Kea's leases change and
-	// a refresh interval goes by, so the round under test reads them again.
+	// Arrange: a first round reads every lease and the subnet identity, then
+	// Kea's leases change and a lease refresh interval goes by, so the round
+	// under test reads them again; it sends the subnet identity the first
+	// round read, or finishes a read of it the first round's deadline cut
+	// short.
 	settings := startKea(t)
 	transport := newRecordingTransport(t.ArtifactDir(), http.DefaultTransport)
-	logger, records := logtest.CapturingLogger(slog.LevelDebug)
-	clock := clocktest.At(time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC))
-	_, opts := parsedOptions(t, "--lease-export=active",
+	runner, records, clock := newCompatRound(t, settings, transport, "--lease-export=active",
 		"--lease-refresh-interval="+leaseRefreshInterval.String(),
-		fmt.Sprintf("--lease-page-size=%d", leasePageSize))
-	options, err := opts.collectOptions()
-	if err != nil {
-		t.Fatalf("the lease flags are refused: %v", err)
-	}
-	runner := newKeaRoundRunner(settings, options, transport, logger, clock.Now)
+		fmt.Sprintf("--lease-page-size=%d", leasePageSize),
+		"--subnet-info", contextLabelsFlag)
 	gatherRound(t, runner, settings)
 	changeLeases(t, kea.NewClient(settings, nil))
 	clock.Advance(leaseRefreshInterval)
@@ -172,11 +184,13 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 	t.Run("metric_set", func(t *testing.T) {
 		// The families a real Kea yields are the contract's: one missing or
 		// unexpected here breaks dashboards on that Kea while the unit tests,
-		// against captures, still pass. Kea under test has no HA hook, and
-		// the round runs without --subnet-info, so without those families.
+		// against captures, still pass. Kea under test has no HA hook, so
+		// without the families of relationships; the round exports two
+		// user-context keys, so subnet identity carries a label for each.
 
 		// Arrange
-		want := withoutFamilies(withoutOwnMetrics(t, withoutRelationshipMetrics(metricContract)), subnetFamilies)
+		want := withoutOwnMetrics(t, withoutRelationshipMetrics(metricContract))
+		want["kea_dhcp4_subnet_info"] = gauge("context_comment", "context_site", "prefix", "shared_network", "subnet")
 
 		// Act: the families are the parent's round.
 
@@ -324,6 +338,39 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 		if !slices.Equal(exported, want) {
 			t.Errorf("exported %d leases, want the %d in use Kea holds now; first differing at %v",
 				len(exported), len(want), firstDifference(exported, want))
+		}
+	})
+	t.Run("subnet_info_is_every_subnet_with_its_identity_and_context", func(t *testing.T) {
+		// One series per configured subnet, its shared network, and each
+		// label's value from the subnet's own user-context, a comment
+		// included, empty for a key the subnet lacks though its shared
+		// network has it. A reply this Kea shapes otherwise would leave
+		// dashboards joined on these labels with wrong or missing subnets
+		// while the unit tests, against captures, still pass.
+
+		// Arrange
+		want := subnetInfoWithContext
+
+		// Act: the families are the parent's round.
+
+		// Assert
+		assertSubnetInfo(t, families, want)
+	})
+	t.Run("subnet_identity_is_read_with_the_subnet_commands", func(t *testing.T) {
+		// On a Kea with the hook the export must read identity with
+		// subnet4-list and subnet4-get, not with config-get, which carries
+		// Kea's secrets. Both give the same labels, so only the way logged
+		// shows which was read.
+
+		// Arrange
+		want := []string{"subnet4-list and subnet4-get"}
+
+		// Act
+		sources := records.Values("reading subnet identity", "source")
+
+		// Assert
+		if !slices.Equal(sources, want) {
+			t.Errorf("subnet identity was logged as read from %q, want only from %q", sources, want)
 		}
 	})
 	t.Run("every_status_field_is_known", func(t *testing.T) {

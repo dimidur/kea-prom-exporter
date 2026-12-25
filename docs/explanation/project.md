@@ -42,9 +42,11 @@ particular numbers.
 - **A hook more, or none.** The subnet commands come from the `subnet_cmds`
   hook, which a site may or may not load, so one test starts the Kea with
   that hook and checks the subnet replies, and another starts it without and
-  checks how Kea refuses them and what `config-get` gives instead. The
-  exporter's own test runs without it: a Kea image that lacks the hook then
-  fails the subnet test alone, under its own name.
+  checks how Kea refuses them and what `config-get` gives instead. Each way
+  is also read by a real exporter round: the exporter's own test starts Kea
+  with the hook, as both pinned images ship it, and reads identity from
+  `subnet4-list` and `subnet4-get`; the test without the hook runs a round
+  that reads it from `config-get` and must export the same labels.
 - **The tests start their own Kea.** Each runs a pinned image through
   testcontainers-go, so a run on a laptop and a run in CI start, check and
   remove Kea the same way, and a run that is killed leaves no container
