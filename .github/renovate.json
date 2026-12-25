@@ -23,6 +23,16 @@
   },
   "packageRules": [
     {
+      "description": "Every update waits three days after its release, as Renovate's own presets for npm, crates and PyPI do, so that a malicious or withdrawn release can be caught before it is proposed. Security fixes skip the wait.",
+      "matchPackageNames": ["*"],
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "Renovate reads an image's release date only from Docker Hub, so it could never tell that an image from another registry (ghcr.io, gcr.io, ISC's Cloudsmith) is old enough and would hold its updates for good; an image without a date is proposed without the wait, and one with a date still waits.",
+      "matchDatasources": ["docker"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
       "description": "gh and jq run in jobs that hold write tokens, and bats runs the tests that vouch for those jobs' scripts, so a release of any of them waits two weeks for its problems to surface.",
       "matchPackageNames": ["cli/cli", "jqlang/jq", "/^bats-core\\//"],
       "minimumReleaseAge": "14 days"
