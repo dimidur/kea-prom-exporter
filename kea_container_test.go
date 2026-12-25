@@ -271,12 +271,23 @@ func configFile(path string, content []byte) testcontainers.ContainerFile {
 	}
 }
 
-// seedDrop gives Kea a dropped packet to report. 240 zero bytes are a full
+// Kea's DHCP port takes UDP, which can lose any datagram, so a packet the
+// test needs Kea to count is sent up to sendAttempts times, sendInterval
+// apart, until Kea has counted it.
+const (
+	sendAttempts = 10
+	sendInterval = time.Second
+)
+
+// malformedPacketSize is the size of the packet seedDrop sends: a full
 // DHCPv4 header with a zero magic cookie, which Kea counts as a parse
-// failure; a datagram under 236 bytes is discarded before any counter moves.
-// UDP can lose it, so it is sent again until Kea, read through client, counts
-// it, up to 10 times.
-func seedDrop(t *testing.T, container *testcontainers.DockerContainer, client *kea.Client) {
+// failure; a datagram under 236 bytes is discarded before any counter
+// moves.
+const malformedPacketSize = 240
+
+// dialDHCP returns a connection to Kea's DHCP port in container, closed
+// when t ends.
+func dialDHCP(t *testing.T, container *testcontainers.DockerContainer) net.Conn {
 	t.Helper()
 	ctx := t.Context()
 	host, err := container.Host(ctx)
@@ -291,33 +302,48 @@ func seedDrop(t *testing.T, container *testcontainers.DockerContainer, client *k
 	if err != nil {
 		t.Fatalf("reach Kea's DHCP port: %v", err)
 	}
-	defer conn.Close()
-
-	for range 10 {
-		if _, err := conn.Write(make([]byte, 240)); err != nil {
-			t.Fatalf("send Kea a malformed packet: %v", err)
+	t.Cleanup(func() {
+		if err := conn.Close(); err != nil {
+			t.Errorf("close the connection to Kea's DHCP port: %v", err)
 		}
-		if droppedPackets(t, client) > 0 {
-			return
-		}
-		time.Sleep(time.Second)
-	}
-	t.Log("Kea reports no drop for the malformed packets")
+	})
+	return conn
 }
 
-// droppedPackets is Kea's pkt4-receive-drop statistic, read through client.
-// The value is decoded here rather than by the exporter's statistics
-// mapping, so an exporter bug cannot look like a lost datagram.
+// sendUntil sends packet through conn, then again sendInterval later, until
+// counted holds, up to sendAttempts times, and returns whether it held; a
+// packet that cannot be sent fails t.
+func sendUntil(t *testing.T, conn net.Conn, packet []byte, counted func() bool) bool {
+	t.Helper()
+	for range sendAttempts {
+		if _, err := conn.Write(packet); err != nil {
+			t.Fatalf("send Kea a packet: %v", err)
+		}
+		if counted() {
+			return true
+		}
+		time.Sleep(sendInterval)
+	}
+	return false
+}
+
+// seedDrop gives Kea a dropped packet to report: malformedPacketSize zero
+// bytes, sent until Kea, read through client, counts the drop. A drop Kea
+// never counts is only logged: the subtest that sums the drop reasons then
+// fails as not exercised.
+func seedDrop(t *testing.T, container *testcontainers.DockerContainer, client *kea.Client) {
+	t.Helper()
+	conn := dialDHCP(t, container)
+	if !sendUntil(t, conn, make([]byte, malformedPacketSize), func() bool { return droppedPackets(t, client) > 0 }) {
+		t.Log("Kea reports no drop for the malformed packets")
+	}
+}
+
+// droppedPackets is Kea's pkt4-receive-drop statistic, read through client,
+// 0 while Kea reports none.
 func droppedPackets(t *testing.T, client *kea.Client) float64 {
 	t.Helper()
-	statistics := decodeInto[struct {
-		Drops [][]any `json:"pkt4-receive-drop"`
-	}](t, "statistic-get-all", callKea(t, client, "statistic-get-all", nil))
-	if len(statistics.Drops) == 0 || len(statistics.Drops[0]) == 0 {
-		return 0
-	}
-	count, _ := statistics.Drops[0][0].(float64)
-	return count
+	return statistics(t, client)["pkt4-receive-drop"].value
 }
 
 // saveKeaLog writes Kea's log to dir as kea.log, and to t's log when t has
@@ -339,6 +365,8 @@ func saveKeaLog(t *testing.T, container *testcontainers.DockerContainer, dir str
 	if err != nil {
 		t.Logf("read Kea's log: %v", err)
 	}
+	// #nosec G306 -- readable by others: under sudo, as CONTRIBUTING runs
+	// the check, root writes the log the user who ran it reads.
 	if err := os.WriteFile(filepath.Join(dir, "kea.log"), text, 0o644); err != nil {
 		t.Errorf("save Kea's log: %v", err)
 	}
