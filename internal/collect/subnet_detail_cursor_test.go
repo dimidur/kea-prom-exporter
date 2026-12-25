@@ -42,10 +42,9 @@ func TestTheDetailCursorWalksTheListedSubnetsInOrder(t *testing.T) {
 	gone := detailCaptured(t, keatest.Subnet4GetMissing321)
 	var ids []uint32
 
-	// Act
-	id, ok := cursor.next()
-	for ; ok; id, ok = cursor.next() {
-		ids = append(ids, id)
+	// Act: one step more than the subnets listed at most.
+	for !cursor.done() && len(ids) <= len(detailedSubnets) {
+		ids = append(ids, cursor.next())
 		cursor.advance(gone)
 	}
 
@@ -86,26 +85,26 @@ func TestTheDetailCursorKeepsEachFoundSubnetsContextAndLeavesOutAGoneOne(t *test
 	}
 }
 
-func TestTheDetailCursorIsPendingUntilTheLastListedSubnetIsRead(t *testing.T) {
+func TestTheDetailCursorIsDoneOnlyOnceTheLastListedSubnetIsRead(t *testing.T) {
 	// A read cut short goes on in a later round; reported done before its
 	// last subnet, it would export the identity of only some subnets as if
-	// it were every subnet's.
+	// it were every subnet's, and never done, it would never be exported.
 
 	// Arrange
 	cursor := newSubnetDetailCursor(capturedConfigHash, listedCaptured(t))
 	gone := detailCaptured(t, keatest.Subnet4GetMissing321)
-	for range 3 {
-		cursor.advance(gone)
-	}
+	var done []bool
 
 	// Act
-	beforeLast := cursor.result()
-	cursor.advance(gone)
-	afterLast := cursor.result()
+	for range len(detailedSubnets) {
+		done = append(done, cursor.done())
+		cursor.advance(gone)
+	}
+	done = append(done, cursor.done())
 
 	// Assert
-	if beforeLast.state != subnetReadPending || afterLast.state != subnetReadDone {
-		t.Errorf("result before the last subnet is %v, after it %v; want pending, done", beforeLast.state, afterLast.state)
+	if want := []bool{false, false, false, false, true}; !slices.Equal(done, want) {
+		t.Errorf("done before each subnet and after the last = %v, want %v", done, want)
 	}
 }
 
@@ -117,12 +116,12 @@ func TestADetailCursorOfNoListedSubnetsIsDoneAtOnce(t *testing.T) {
 	cursor := newSubnetDetailCursor(capturedConfigHash, nil)
 
 	// Act
-	_, more := cursor.next()
+	done := cursor.done()
 	read := cursor.result()
 
 	// Assert
-	if more || read.state != subnetReadDone || read.hash != capturedConfigHash || len(read.subnets) != 0 {
-		t.Errorf("a cursor of no subnets gives a next subnet: %v, result state %v, hash %q, subnets %v; want false, done, %q, none",
-			more, read.state, read.hash, read.subnets, capturedConfigHash)
+	if !done || read.state != subnetReadDone || read.hash != capturedConfigHash || len(read.subnets) != 0 {
+		t.Errorf("a cursor of no subnets is done %v, result state %v, hash %q, subnets %v; want true, done, %q, none",
+			done, read.state, read.hash, read.subnets, capturedConfigHash)
 	}
 }

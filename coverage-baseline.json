@@ -206,6 +206,9 @@
     "internal/collect/subnet_reader.go": {
       "statements": 95
     },
+    "internal/collect/subnet_refresh_read.go": {
+      "statements": 95
+    },
     "internal/collect/subnet_refresher.go": {
       "statements": 95
     },

@@ -1,7 +1,6 @@
 package collect
 
-// Whether a read's next call still fits before its round's deadline, and how
-// long a call took.
+// Whether a read's next call still fits before its round's deadline.
 //
 // One reason to change: how a read judges whether its next call fits.
 
@@ -24,12 +23,4 @@ const callTimesLeft = 2
 func nextCallFits(ctx context.Context, lastCallTook time.Duration) bool {
 	deadline, ok := ctx.Deadline()
 	return !ok || time.Until(deadline) >= callTimesLeft*lastCallTook
-}
-
-// timedCall returns what call returns and how long it took, on the clock
-// nextCallFits reads the time left on.
-func timedCall[Result any](call func() (Result, error)) (Result, time.Duration, error) {
-	started := time.Now()
-	result, err := call()
-	return result, time.Since(started), err
 }

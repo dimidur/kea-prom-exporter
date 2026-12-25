@@ -286,10 +286,9 @@ have a name ending in `test`: CI refuses a binary that imports one.
   downstream, so treat it as a breaking change.
 - **A scrape reads in order of importance, the long reads last.** A command
   that says whether Kea is healthy runs before one that adds detail. A read
-  that can go on in a later scrape runs after every command that cannot, so
-  it never takes the base telemetry's time, and takes what those left: it
-  starts a command only while one still fits before the scrape's deadline,
-  as `nextCallFits` judges it. Why is in
+  that can go on in a later scrape is returned from `Scrape` as a
+  `pagedRead`, one call per `readNext`, never looped in `Scrape`, so the
+  round runs it after every command that cannot wait. Why is in
   [docs/explanation/metrics.md](docs/explanation/metrics.md#the-order-a-scrape-reads-in).
 
 ## Pull requests

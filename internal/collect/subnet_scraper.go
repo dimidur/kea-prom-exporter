@@ -56,35 +56,34 @@ func (s subnetScraper) Describe(out chan<- *prometheus.Desc) {
 	out <- subnetInfoReadTime
 }
 
-// Scrape refreshes the cached identity through recorder when the refresher
-// is free and a refresh due, logging to log, then sends the cached
-// identity, as subnetScraper describes. It has no read to stop between
-// calls.
+// Scrape starts a refresh of the cached identity through recorder when the
+// refresher is free and a refresh due, logging to log, as subnetScraper
+// describes. While the refresh has calls left it returns them as the
+// round's read, holding the refresher, as subnetRefreshRead describes.
+// Otherwise it settles the refresh it started, if any, sends the cached
+// identity, returns nil, and releases a refresher it held however it ends, a
+// panic included.
 func (s subnetScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, _ *roundReadings, out chan<- prometheus.Metric, log *slog.Logger) pagedRead {
-	if s.refresher.tryHold() {
-		err := s.refreshThenRelease(ctx, recorder, log)
-		if _, cached := s.cache.load(); err != nil && cached {
-			s.reportStale(recorder)
-		}
+	if !s.refresher.tryHold() {
+		s.cache.emit(out)
+		return nil
 	}
-	s.cache.emit(out)
+	handedOn := false
+	defer func() {
+		if !handedOn {
+			s.refresher.release()
+		}
+	}()
+	read, due, err := s.refresher.start(ctx, recorder, log)
+	if !due {
+		s.cache.emit(out)
+		return nil
+	}
+	refresh := &subnetRefreshRead{scraper: s, recorder: recorder, read: read, err: err}
+	if refresh.callsLeft() {
+		handedOn = true
+		return refresh
+	}
+	refresh.finish(out)
 	return nil
-}
-
-// refreshThenRelease refreshes the cached identity as subnetRefresher does,
-// the refresher being held, and releases it however the refresh ends, a
-// panic included, so a later round may refresh.
-func (s subnetScraper) refreshThenRelease(ctx context.Context, recorder *outcomeRecorder, log *slog.Logger) error {
-	defer s.refresher.release()
-	return s.refresher.refresh(ctx, recorder, log)
-}
-
-// reportStale reports each command that failed in the round as one whose
-// metrics read last were sent in its place.
-func (s subnetScraper) reportStale(recorder *outcomeRecorder) {
-	for _, command := range s.commands {
-		if outcome := recorder.outcome(command); outcome.kind == failed {
-			recorder.Stale(command, outcome.err)
-		}
-	}
 }

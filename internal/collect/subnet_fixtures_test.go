@@ -3,6 +3,7 @@ package collect
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -32,14 +33,23 @@ const otherConfigHash = "0000000000000000000000000000000000000000000000000000000
 // pagingKea does, list-commands, subnet4-list, config-hash-get and config-get
 // with the captures of the Kea with the subnet_cmds hook. Its Kea records
 // every call, subnet4-get's included, and an error set in its Kea's Errs
-// fails that command whatever the ID. Safe for concurrent use.
+// fails that command whatever the ID. It panics on a call past its cap,
+// subnetKeaCalls unless allowCalls set another, so a read that never stops
+// fails its test rather than run until the test's timeout. Safe for
+// concurrent use.
 type subnetKea struct {
 	*pagingKea
 
 	mu      sync.Mutex
 	details map[uint32]json.RawMessage
 	refused map[uint32]error
+	calls   int
+	callCap int
 }
+
+// subnetKeaCalls is more calls than any test of the captured subnets sends
+// to one subnetKea, over all its rounds.
+const subnetKeaCalls = 200
 
 // newSubnetKea returns the subnetKea that answers as a healthy Kea with the
 // subnet_cmds hook does, and pages through leases at addresses as
@@ -72,7 +82,15 @@ func newSubnetKea(t testing.TB, addresses ...string) *subnetKea {
 			}),
 		},
 		refused: map[uint32]error{},
+		callCap: subnetKeaCalls,
 	}
+}
+
+// allowCalls makes limit the calls the Kea answers before it panics.
+func (k *subnetKea) allowCalls(limit int) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.callCap = limit
 }
 
 // answer makes reply the answer to subnet4-get of the subnet id.
@@ -92,8 +110,15 @@ func (k *subnetKea) refuse(id uint32, err error) {
 
 // Call answers subnet4-get with the subnet its arguments name, once its
 // pagingKea has recorded the call and not failed it, and any other command
-// as its pagingKea does.
+// as its pagingKea does. It panics on a call past the Kea's cap.
 func (k *subnetKea) Call(ctx context.Context, command string, arguments json.RawMessage) (json.RawMessage, error) {
+	k.mu.Lock()
+	k.calls++
+	over := k.calls > k.callCap
+	k.mu.Unlock()
+	if over {
+		panic(fmt.Sprintf("the fake Kea was sent %s past its cap of %d calls: a read did not stop", command, k.callCap))
+	}
 	reply, err := k.pagingKea.Call(ctx, command, arguments)
 	if err != nil || command != cmdSubnet4Get {
 		return reply, err
@@ -110,20 +135,6 @@ func (k *subnetKea) Call(ctx context.Context, command string, arguments json.Raw
 		return nil, err
 	}
 	return k.details[query.ID], nil
-}
-
-// detailCallTime is how long each subnet4-get takes once slowDetails slows
-// it.
-const detailCallTime = 250 * time.Millisecond
-
-// slowDetails makes each subnet4-get kea answers take detailCallTime on the
-// clock of the synctest bubble the test runs in.
-func slowDetails(kea *subnetKea) {
-	kea.OnCall = func(command string) {
-		if command == cmdSubnet4Get {
-			time.Sleep(detailCallTime)
-		}
-	}
 }
 
 // deadlineAfter returns a context of t's whose deadline is after from now,
@@ -162,6 +173,20 @@ func detailIDs(t testing.TB, kea *subnetKea) []uint32 {
 		ids = append(ids, query.ID)
 	}
 	return ids
+}
+
+// sendCalls sends through recorder under ctx, one at a time with their
+// sendNext, up to calls of the calls read has left, while one is left, and
+// returns the read as it then stands, with the error of a call that failed.
+func sendCalls(ctx context.Context, recorder *outcomeRecorder, read subnetRead, calls int) (subnetRead, error) {
+	for sent := 0; sent < calls && read.calls != nil; sent++ {
+		next, err := read.calls.sendNext(ctx, recorder)
+		if err != nil {
+			return next, err
+		}
+		read = next
+	}
+	return read, nil
 }
 
 // subnetView is a subnet's identity as plain values: its ID, its prefix as
