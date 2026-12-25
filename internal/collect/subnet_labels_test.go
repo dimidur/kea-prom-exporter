@@ -72,11 +72,12 @@ func TestAUserContextKeyIsExportedAsAValidLabelOfItsOwn(t *testing.T) {
 	}
 }
 
-func TestAUserContextValueIsALabelValueOnlyWhenItIsAStringOrANumber(t *testing.T) {
-	// A label value is one string: a string or a number has one way to be
-	// written, and Kea's own text of a number is kept; an object, a list, a
-	// boolean or null has none the user chose, so it is left empty rather
-	// than exported in a form a join could not match, as is a key the
+func TestAUserContextValueIsALabelValueOnlyWhenItIsAStringANumberOrABoolean(t *testing.T) {
+	// A label value is one string: a string, a number or a boolean has one
+	// way to be written, so a flag such as "dmz": true labels its subnets,
+	// and Kea's own text of a number is kept; an object or a list has none
+	// the user chose, so it is left empty rather than exported in a form a
+	// join could not match, as is null, which holds no value, and a key the
 	// subnet lacks.
 	tests := []struct {
 		name  string
@@ -90,7 +91,8 @@ func TestAUserContextValueIsALabelValueOnlyWhenItIsAStringOrANumber(t *testing.T
 		{"a negative fraction", "offset", json.RawMessage(`-0.25`), "-0.25"},
 		{"an object", "owner", json.RawMessage(`{"team": "compat"}`), ""},
 		{"a list", "tags", json.RawMessage(`["a"]`), ""},
-		{"a boolean", "active", json.RawMessage(`true`), ""},
+		{"true", "dmz", json.RawMessage(`true`), "true"},
+		{"false", "dmz", json.RawMessage(`false`), "false"},
 		{"null", "note", json.RawMessage(`null`), ""},
 		{"a string, deliberately not valid JSON", "site", json.RawMessage(`"lab`), ""},
 		{"a key the subnet lacks", "site", nil, ""},

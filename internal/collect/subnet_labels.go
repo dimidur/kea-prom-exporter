@@ -111,8 +111,9 @@ func (l contextLabels) names() []string {
 }
 
 // values returns the value of each label, in order, read from context, a
-// subnet's user-context: a string as it is, a number as Kea wrote it, and
-// empty for a key context lacks or whose value is neither.
+// subnet's user-context: a string as it is, a number or a boolean as Kea
+// wrote it, and empty for a key context lacks or whose value is none of
+// these.
 func (l contextLabels) values(context map[string]json.RawMessage) []string {
 	values := make([]string, 0, len(l))
 	for _, label := range l {
@@ -122,7 +123,7 @@ func (l contextLabels) values(context map[string]json.RawMessage) []string {
 }
 
 // contextValue returns raw, a JSON value, as a label value: a string as it
-// is, a number as written, and empty for anything else.
+// is, a number or a boolean as written, and empty for anything else.
 func contextValue(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
@@ -135,6 +136,8 @@ func contextValue(raw json.RawMessage) string {
 		}
 		return text
 	case first == '-' || first >= '0' && first <= '9':
+		return string(raw)
+	case string(raw) == "true" || string(raw) == "false":
 		return string(raw)
 	default:
 		return ""
