@@ -16,16 +16,13 @@ Include:
   ([configuration](docs/reference/configuration.md)); that is usually the
   explanation for a metric you expected but didn't get
 
-`kea_up 0` means a control command failed with nothing to stand in for its
-metrics; `kea_command_up{command="..."}` says which command's last attempt
-failed, a failed lease page included, while the leases read earlier keep
-`kea_up` at 1, and `kea_scrape_errors_total{command="..."}` counts the
-failures. If the exporter is up but a *specific* metric is absent, either Kea
-left the value out, which the
-[metrics reference](docs/reference/metrics.md) marks as **absent**, or the
-exporter could not read it: `kea_exporter_unhandled_statistics` or
-`kea_exporter_unhandled_status_fields` always counts that, and the debug log
-says which.
+Which control command failed shows in `kea_command_up` and
+`kea_scrape_errors_total`, and when a failure sets `kea_up` to 0 is in the
+[metrics reference](docs/reference/metrics.md). If the exporter is up but a
+*specific* metric is absent, either Kea left the value out, which the
+metrics reference marks as **absent**, or the exporter could not read it:
+`kea_exporter_unhandled_statistics` or `kea_exporter_unhandled_status_fields`
+always counts that, and the debug log says which.
 
 ## Development
 

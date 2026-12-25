@@ -86,6 +86,41 @@ response of about 8.5 MB. Set the scrape job's `sample_limit` and
 `body_size_limit` above what your lease table needs, or Prometheus fails the
 scrape.
 
+## Export subnet identity
+
+The exporter can export each subnet's prefix, shared network and chosen
+user-context values as `kea_dhcp4_subnet_info`, for queries to join onto the
+per-subnet series by subnet ID. It is off by default.
+
+1. Load Kea's subnet commands hook in the `Dhcp4` configuration:
+
+   ```json
+   "hooks-libraries": [
+     { "library": "libdhcp_subnet_cmds.so" }
+   ]
+   ```
+
+   Without it the exporter reads identity from `config-get`, Kea's whole
+   configuration, secrets included, and logs a warning saying so
+   ([why the hook is preferred](../explanation/metrics.md#without-the-subnet-hook-keas-whole-configuration-is-read)).
+2. Start the exporter with `--subnet-info` (`SUBNET_INFO=true`).
+   `--subnet-info-refresh-interval` (default `5m`) is how long after one
+   read of identity the next is due. Kea logs every command it receives at
+   INFO, and `subnet4-list` and `subnet4-get` each log a second line, so a
+   short interval fills Kea's log.
+3. To export user-context values, name their keys in `--subnet-info-labels`,
+   separated by commas, such as `--subnet-info-labels=site,vlan`. Each
+   becomes a label named `context_` followed by the key. Choose keys whose
+   values are few and rarely change: each value is kept for Prometheus's
+   whole retention, and a changed one starts a new series. A key with a
+   character a label name cannot hold is renamed
+   ([how](../reference/configuration.md)), and the renaming logged at start.
+4. Check `kea_exporter_subnet_info_read_time_seconds`: it appears once
+   identity is first read. The log line `reading subnet identity`, or the
+   warning when it is read from `config-get`, names the commands it is read
+   with. A failed read sets that command's `kea_command_up` to 0 and is
+   logged at `ERROR`, while the identity read earlier is still exported.
+
 ## Docker
 
 The released images, their tags and the command to run one are in the

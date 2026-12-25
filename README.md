@@ -18,16 +18,25 @@ identifier and hostname, read from Kea a page at a time. That export is off
 by default: when on, `/metrics` carries those identifiers for every lease
 it exports ([how](docs/how-to/run.md#export-leases)).
 
+Each subnet's prefix, shared network and chosen user-context values can be
+exported too, also off by default. Without Kea's `subnet_cmds` hook they are
+read from `config-get`, Kea's whole configuration, secrets included
+([how](docs/how-to/run.md#export-subnet-identity)).
+
 ## Status
 
 **Early, but working.** Verified end-to-end against **both nodes** of a live
 **Kea 3.2.1** hot-standby HA pair: every metric in the
 [metric reference](docs/reference/metrics.md) returns real data, apart from
-the lease export. Two paths are not exercised against real hardware:
+the lease and subnet identity exports. These paths are not exercised against
+real hardware:
 
 - **The lease export** runs in CI against the compatibility check's Kea,
   which has no HA, so the `active` export's choice by HA scope is covered by
   constructed `status-get` payloads only.
+- **The subnet identity export:** CI checks the compatibility check's Kea
+  answers its commands as it needs, with the `subnet_cmds` hook and without
+  it, and runs an exporter round against the Kea without it.
 - **Multiple HA relationships** (hub-and-spoke) need a topology this project
   has no lab for; they are covered by constructed `status-get` payloads only,
   shaped to the example in the Kea Administrator Reference Manual (ARM).
@@ -91,11 +100,12 @@ docker run --rm -p 9547:9547 \
 How-to:
 
 - [Running the exporter](docs/how-to/run.md): building and running from
-  source, shutdown, Kubernetes, your own image.
+  source, exporting leases and subnet identity, shutdown, Kubernetes, your
+  own image.
 - [Scraping it](docs/how-to/scrape.md): Prometheus and Grafana Alloy.
 - [Querying the metrics](docs/how-to/query.md): PromQL that does not
-  double-count, configured subnets only, and alerts on a server's health, HA
-  state and restarts.
+  double-count, configured subnets only, naming subnets by prefix, alerts on
+  a server's health, HA state and restarts, and finding leases.
 
 Reference:
 
@@ -149,9 +159,10 @@ Grouped by milestone rather than date.
 - [ ] Per-pool subnet metrics (`subnet[N].pool[M].*`), the Kea 3.x dimension,
   under names of their own: the per-subnet metrics already count every pool,
   so the per-pool keys are not exported today rather than added to them.
-- [ ] Subnet identity: a `kea_dhcp4_subnet_info` metric giving each subnet ID
-  its prefix, shared network and chosen `user-context` keys, read from
-  `config-get` only when the configuration hash changes.
+- [x] Subnet identity (`--subnet-info`): a `kea_dhcp4_subnet_info` metric
+  giving each subnet ID its prefix, shared network and chosen `user-context`
+  keys, read from Kea's `subnet_cmds` hook, or from `config-get` when the
+  configuration hash changes.
 - [ ] DHCPv6 support, mirroring the dhcp4 collector.
 - [ ] Multi-target scraping: one process, several Kea peers, selected by
   `?target=<peer>` (the blackbox-exporter pattern).

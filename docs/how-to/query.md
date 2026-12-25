@@ -1,9 +1,10 @@
 # Querying the metrics
 
 How to read the exporter's metrics in PromQL: counting without
-double-counting, keeping to configured subnets, and alerting on whether a
-server is serving, its HA state and when it restarted. What each metric is, is
-in the [metric reference](../reference/metrics.md).
+double-counting, keeping to configured subnets, naming subnets by prefix,
+alerting on whether a server is serving, its HA state and when it restarted,
+and finding leases. What each metric is, is in the
+[metric reference](../reference/metrics.md).
 
 ## Counting events without double-counting them
 
@@ -80,6 +81,40 @@ subnets:
 ```promql
 kea_dhcp4_lease_reuses_total and on (instance, subnet) kea_dhcp4_addresses_capacity
 ```
+
+With the subnet identity export on, `kea_dhcp4_subnet_info` lists the
+configured subnets too, but it lags Kea by about its refresh interval, and
+longer after a failed read, so the join on capacity follows a removed subnet
+sooner.
+
+## Naming subnets by prefix
+
+Every per-subnet series is labelled with the subnet's ID only. With the
+subnet identity export on
+([how](run.md#export-subnet-identity)), join in its prefix, shared network
+or any exported user-context label from `kea_dhcp4_subnet_info`:
+
+```promql
+# Addresses in use per subnet, named by prefix and shared network.
+kea_dhcp4_addresses_assigned
+  * on (instance, subnet) group_left (prefix, shared_network)
+    kea_dhcp4_subnet_info
+
+# Addresses in use per site and server, from a user-context key exported as
+# context_site.
+sum by (instance, context_site) (
+  kea_dhcp4_addresses_assigned
+    * on (instance, subnet) group_left (context_site)
+      kea_dhcp4_subnet_info
+)
+```
+
+Keep the `instance` in such a sum. Each peer of an HA pair applies the
+leases its partner sends it to its own statistics, so both peers count every
+address in use, and a sum over both counts each twice.
+
+A subnet not yet in the cached identity drops out of such a join until the
+next refresh reads it.
 
 ## Whether a server is serving
 
