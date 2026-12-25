@@ -38,6 +38,37 @@ func callKeaErr(t *testing.T, client *kea.Client, command string, arguments any)
 	return client.Call(t.Context(), command, encoded)
 }
 
+// sample is the newest value of one of Kea's statistics and when Kea set
+// it.
+type sample struct {
+	value float64
+	at    string
+}
+
+// statistics returns the newest sample of each of Kea's statistics whose
+// newest sample is a number and a time, read through client with
+// statistic-get-all. The values are decoded here rather than by the
+// exporter's statistics mapping, so an exporter bug cannot look like Kea's.
+// A statistic of any other shape is left out, not failed: the exporter
+// tolerates one, and the check that every statistic is known reports a new
+// one.
+func statistics(t *testing.T, client *kea.Client) map[string]sample {
+	t.Helper()
+	reply := decodeInto[map[string][][]any](t, "statistic-get-all", callKea(t, client, "statistic-get-all", nil))
+	samples := make(map[string]sample, len(reply))
+	for name, history := range reply {
+		if len(history) == 0 || len(history[0]) < 2 {
+			continue
+		}
+		value, isNumber := history[0][0].(float64)
+		at, isTime := history[0][1].(string)
+		if isNumber && isTime {
+			samples[name] = sample{value: value, at: at}
+		}
+	}
+	return samples
+}
+
 // decodeInto decodes arguments, the arguments of command's reply, into a
 // value of T; arguments that do not decode fail t.
 func decodeInto[T any](t *testing.T, command string, arguments json.RawMessage) T {
