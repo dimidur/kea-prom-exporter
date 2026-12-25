@@ -310,6 +310,81 @@ a partner whose own configuration names its peers differently: a
 configuration matter, not something a later Kea changed, so it is exported
 like any other scope and not counted as unhandled.
 
+## Subnet identity is an info metric
+
+Kea's statistics name a subnet by its ID only, so every per-subnet series
+carries just the `subnet` label. A subnet's prefix, shared network and
+user-context are configuration, not statistics. Put on every per-subnet
+series, they would repeat on each one and start new series whenever they
+changed. `kea_dhcp4_subnet_info` carries them once per subnet instead, always
+1, to be joined in with `group_left` where a query wants them, as
+node_exporter's `node_network_info` carries what names an interface. It is
+off by default, since reading it costs Kea commands and log lines: without
+`--subnet-info` the exporter sends no subnet command.
+
+## How subnet identity is read
+
+How identity is read depends on what Kea offers, which the exporter asks
+with `list-commands` on each refresh, so loading or unloading the hook needs
+no exporter restart:
+
+| Kea | Each refresh |
+| --- | --- |
+| `subnet_cmds` hook loaded, no user-context labels | `subnet4-list` |
+| `subnet_cmds` hook loaded, user-context labels | `config-hash-get`; when the hash changed, `subnet4-list`, then one `subnet4-get` per subnet |
+| no `subnet_cmds` hook | `config-hash-get`; when the hash changed, `config-get` |
+
+`subnet4-list` walks only the subnets, but has no user-context. `subnet4-get`
+has a subnet's user-context and no reservations, but takes one call per
+subnet. Kea logs every command it receives at INFO, and `subnet4-list` and
+`subnet4-get` each log a second line, so a read of user-context logs about
+two lines per subnet. `config-hash-get` spares Kea no work: Kea serialises
+its whole configuration to hash it on every call, which in one run on Kea
+3.2.1 with 10,000 host reservations took 53 to 61 ms against about 62 ms for
+`config-get`. It spares the transfer and the exporter's decode only, so it
+is sent only where it saves a `subnet4-get` per subnet or a `config-get`.
+Kea's last reload time could not stand in for the hash: it is when a
+configuration was last committed, and the hook changes subnets without a
+commit.
+
+## Without the subnet hook, Kea's whole configuration is read
+
+Without the hook, identity comes from `config-get`, Kea's whole
+configuration with every secret in it: hook parameters such as an HA
+password, and a control socket's password. Kea hides them only in its own
+logs. The exporter decodes only each subnet's ID, prefix, shared network and
+user-context of the reply, and logs a warning whenever it starts reading
+this way. The hook is preferred for that reason, not for speed.
+
+## Subnet identity is cached
+
+Identity is read in scrapes, about once per
+`--subnet-info-refresh-interval`, and the scrapes between export the cached
+identity, which the metric's help says, as
+[Writing exporters](https://prometheus.io/docs/instrumenting/writing_exporters/#scheduling)
+asks of a cached metric. A read of user-context that does not fit one scrape
+goes on in the next, its `subnet4-get` calls taking turns with the lease
+pages, as [the order a scrape reads in](#the-order-a-scrape-reads-in)
+explains, and the cache changes only once it has ended.
+`kea_exporter_subnet_info_read_time_seconds` says when identity was last
+read or found unchanged.
+
+A subnet command that fails while identity is cached leaves `kea_up` at 1,
+and the cached identity is exported in its place: dropping it would show
+every subnet gone from Kea's configuration when it is the subnet commands
+that failed. `kea_command_up` and `kea_scrape_errors_total` report the
+failure. Only with nothing read yet does a failure set `kea_up` to 0.
+
+## User-context keys become labels
+
+User-context is free-form JSON, so only the keys `--subnet-info-labels`
+names become labels, each `context_` followed by the key. A key whose
+characters a label name cannot hold is renamed, never refused, as
+kube-state-metrics does with Kubernetes labels; how is in the
+[configuration reference](../reference/configuration.md), and what a label
+holds in the [metric reference](../reference/metrics.md). Labels come from
+a subnet's own user-context, not its shared network's.
+
 ## The order a scrape reads in
 
 A Kea answers its control commands one at a time, so the commands of one
@@ -319,8 +394,9 @@ running last that is cut, so a scrape reads in order of importance, the long
 reads last. `statistic-get-all` and `status-get` run first: they say whether
 Kea is up and serving, and each is one command that cannot be left for
 later. Subnet identity's commands run next: it labels the per-subnet series,
-and is usually short, one `config-hash-get` while the configuration is
-unchanged. The reads that can go on in a later scrape run last, after every
+and its commands are few, none between refreshes, and on a refresh while
+the configuration is unchanged `list-commands` and one `config-hash-get` or
+`subnet4-list`. The reads that can go on in a later scrape run last, after every
 command that cannot: the `subnet4-get` of each subnet, when user-context is
 exported, and the lease pages.
 
@@ -381,7 +457,7 @@ when it is the lease commands that failed.
 `kea_command_up{command="lease4-get-page"}` reports the failure.
 
 A page is merged by copying the cached leases, so one read of n leases in
-pages of p copies about n²/p of them, which is why a page holds 1,000
+pages of p copies about n^2/p of them, which is why a page holds 1,000
 leases at least. A larger page costs Kea more instead: its memfile backend
 walks a page in time that grows with the square of the page's size, and in
 one run on Kea 3.2.1 with 50,000 leases a page of 1,000 took about 10 ms
@@ -545,10 +621,11 @@ and is the limit itself without the header, as from `curl`. One deadline, a
 little short of the limit, bounds every command of the round, so a round that
 runs out of time still reports the commands it could not finish as failed
 rather than nothing, with `kea_up` 0 when any of them has nothing to stand
-in for it (leases read earlier stand in for a lease page). Nobody has to
-work out a budget per command. A scrape whose
-client goes away takes its round with it, and its cancelled commands are
-neither logged nor counted in `kea_scrape_errors_total`: they say nothing
+in for it (leases read earlier stand in for a lease page, and subnet
+identity read earlier for a subnet command). Nobody has to work out a
+budget per command. A scrape whose client goes away takes its round with
+it, and its cancelled commands are neither logged nor counted in
+`kea_scrape_errors_total`: they say nothing
 about Kea, and an alert on that counter would fire for every interrupted
 scrape. A command that ran out of time does count. The Kea client also gives
 each command `--kea-timeout` at most, whatever deadline it is sent under, as
