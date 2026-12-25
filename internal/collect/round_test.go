@@ -30,12 +30,13 @@ import (
 // Describe sends families. Scrape logs "scraped" at debug level, with each
 // command under "command", to the logger it is given, hands the round's
 // readings to readings while it is not nil, then runs script, or while
-// script is nil sends each command.
+// script is nil sends each command, and returns read.
 type fakeScraper struct {
 	commands []string
 	families []*prometheus.Desc
 	readings func(readings *roundReadings)
 	script   func(ctx context.Context, recorder *outcomeRecorder)
+	read     pagedRead
 }
 
 // sendOnly returns the fakeScraper of name alone that sends it.
@@ -52,8 +53,8 @@ func (s fakeScraper) Describe(out chan<- *prometheus.Desc) {
 }
 
 // Scrape logs each command to log, hands readings to s.readings, then runs
-// script or sends each command through recorder.
-func (s fakeScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, readings *roundReadings, _ chan<- prometheus.Metric, log *slog.Logger) {
+// script or sends each command through recorder, and returns read.
+func (s fakeScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, readings *roundReadings, _ chan<- prometheus.Metric, log *slog.Logger) pagedRead {
 	for _, name := range s.commands {
 		log.Debug("scraped", "command", name)
 	}
@@ -62,11 +63,12 @@ func (s fakeScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, read
 	}
 	if s.script != nil {
 		s.script(ctx, recorder)
-		return
+		return s.read
 	}
 	for _, name := range s.commands {
 		_, _ = recorder.Call(ctx, name, nil)
 	}
+	return s.read
 }
 
 // sendBoth is a script that sends first and second.
@@ -619,5 +621,98 @@ func TestConcurrentScrapesCountEveryFailure(t *testing.T) {
 	// Assert
 	if got := promtest.SumGathered(t, runner.collectorFor(t.Context()), "kea_scrape_errors_total"); got != scrapes+1 {
 		t.Errorf("kea_scrape_errors_total = %v after %d failing scrapes and the one that read it, want %d", got, scrapes, scrapes+1)
+	}
+}
+
+// sendingRead is a pagedRead that sends command through kea on each of the
+// calls it has left, or panics on its first call while panics is set, and
+// counts its finishes and releases.
+type sendingRead struct {
+	kea      *collecttest.Kea
+	command  string
+	left     int
+	panics   bool
+	finished int
+	released int
+}
+
+// readNext sends a call as sendingRead describes.
+func (r *sendingRead) readNext(ctx context.Context) bool {
+	if r.panics {
+		panic("a read failed unexpectedly")
+	}
+	_, _ = r.kea.Call(ctx, r.command, nil)
+	r.left--
+	return r.left > 0
+}
+
+// finish counts a finish.
+func (r *sendingRead) finish(chan<- prometheus.Metric) { r.finished++ }
+
+// release counts a release.
+func (r *sendingRead) release() { r.released++ }
+
+func TestARoundRunsItsReadsAfterEveryScraperHasSentItsCommands(t *testing.T) {
+	// The reads that can stop between calls take what time is left after
+	// every scraper's commands, whatever the scraper's place in the round:
+	// the base telemetry is sent first and never waits on a long read. Each
+	// read then finishes once and gives up its slot.
+
+	// Arrange
+	kea := &collecttest.Kea{Replies: map[string]json.RawMessage{
+		"first": json.RawMessage(`{}`), "second": json.RawMessage(`{}`), "page": json.RawMessage(`{}`),
+	}}
+	read := &sendingRead{kea: kea, command: "page", left: 2}
+	runner := newRoundRunner(kea, []scraper{
+		fakeScraper{commands: []string{"first"}, read: read},
+		sendOnly("second"),
+	}, logtest.QuietLogger, clocktest.Stopped)
+
+	// Act
+	gather(t, t.Context(), runner)
+
+	// Assert
+	if sent := kea.Commands(); !slices.Equal(sent, []string{"first", "second", "page", "page"}) {
+		t.Errorf("the round sent %q, want first and second before the read's pages", sent)
+	}
+	if read.finished != 1 || read.released != 1 {
+		t.Errorf("the read finished %d times and was released %d; want once each", read.finished, read.released)
+	}
+}
+
+func TestEveryReadIsReleasedHoweverTheRoundEnds(t *testing.T) {
+	// client_golang recovers a panic in a round, so the exporter goes on; a
+	// read whose slot the panic left held would be held for good, and no
+	// later round would read again, with no error.
+	tests := []struct {
+		name        string
+		readPanics  bool
+		laterPanics bool
+	}{
+		{"a read that panics", true, false},
+		{"a scraper after the read's that panics", false, true},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			kea := &collecttest.Kea{Replies: map[string]json.RawMessage{"first": json.RawMessage(`{}`)}}
+			read := &sendingRead{kea: kea, command: "page", left: 1, panics: testCase.readPanics}
+			later := fakeScraper{commands: []string{"second"}, script: func(context.Context, *outcomeRecorder) {
+				if testCase.laterPanics {
+					panic("a scraper failed unexpectedly")
+				}
+			}}
+			runner := newRoundRunner(kea, []scraper{fakeScraper{commands: []string{"first"}, read: read}, later},
+				logtest.QuietLogger, clocktest.Stopped)
+
+			// Act
+			_, err := runner.Gather(t.Context())
+
+			// Assert
+			if err == nil || read.released != 1 {
+				t.Errorf("the round failed with %v and released the read %d times; want a recovered panic, released once",
+					err, read.released)
+			}
+		})
 	}
 }

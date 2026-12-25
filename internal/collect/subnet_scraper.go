@@ -58,16 +58,25 @@ func (s subnetScraper) Describe(out chan<- *prometheus.Desc) {
 
 // Scrape refreshes the cached identity through recorder when the refresher
 // is free and a refresh due, logging to log, then sends the cached
-// identity, as subnetScraper describes.
-func (s subnetScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, _ *roundReadings, out chan<- prometheus.Metric, log *slog.Logger) {
+// identity, as subnetScraper describes. It has no read to stop between
+// calls.
+func (s subnetScraper) Scrape(ctx context.Context, recorder *outcomeRecorder, _ *roundReadings, out chan<- prometheus.Metric, log *slog.Logger) pagedRead {
 	if s.refresher.tryHold() {
-		err := s.refresher.refresh(ctx, recorder, log)
-		s.refresher.release()
+		err := s.refreshThenRelease(ctx, recorder, log)
 		if _, cached := s.cache.load(); err != nil && cached {
 			s.reportStale(recorder)
 		}
 	}
 	s.cache.emit(out)
+	return nil
+}
+
+// refreshThenRelease refreshes the cached identity as subnetRefresher does,
+// the refresher being held, and releases it however the refresh ends, a
+// panic included, so a later round may refresh.
+func (s subnetScraper) refreshThenRelease(ctx context.Context, recorder *outcomeRecorder, log *slog.Logger) error {
+	defer s.refresher.release()
+	return s.refresher.refresh(ctx, recorder, log)
 }
 
 // reportStale reports each command that failed in the round as one whose

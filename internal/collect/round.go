@@ -34,6 +34,13 @@ func (s scraperCommands) declared() []string {
 	return names
 }
 
+// scraperRound is a scraper and how its commands went in one round, as its
+// recorder recorded them.
+type scraperRound struct {
+	scraperCommands
+	recorder *outcomeRecorder
+}
+
 // commandRound is a command's health and how the command went in one round.
 type commandRound struct {
 	health  *commandHealth
@@ -50,7 +57,8 @@ type RoundRunner struct {
 	now    func() time.Time
 	caller Caller
 
-	// In the order they run, one after the other.
+	// In the order they run, one after the other; the reads they return
+	// take their turns in the same order.
 	scrapers []scraperCommands
 }
 
@@ -117,19 +125,36 @@ func (r *RoundRunner) describe(out chan<- *prometheus.Desc) {
 }
 
 // collect runs one round of its scrapers under ctx, each command sent through
-// the caller and each scraper reading what the replies of those before it
-// said, and sends what the replies yield, followed by the round's own
-// health metrics.
+// the caller, and sends what the replies yield, followed by the round's own
+// health metrics. The scrapers run in order, each reading what the replies
+// of those before it said; then the reads they returned, which can stop
+// between calls, take the time left in turns, as runInTurns does, and each
+// finishes. Each read's slot is released however the round ends, a panic
+// included, so a later round may read.
 func (r *RoundRunner) collect(ctx context.Context, out chan<- prometheus.Metric) {
 	start := r.now()
 
-	var commands []commandRound
 	readings := &roundReadings{}
+	scraped := make([]scraperRound, 0, len(r.scrapers))
+	var reads []pagedRead
+	defer func() {
+		for _, read := range reads {
+			read.release()
+		}
+	}()
 	for _, member := range r.scrapers {
 		recorder := newOutcomeRecorder(r.caller, member.declared())
-		member.scraper.Scrape(ctx, recorder, readings, out, r.log)
+		scraped = append(scraped, scraperRound{scraperCommands: member, recorder: recorder})
+		if read := member.scraper.Scrape(ctx, recorder, readings, out, r.log); read != nil {
+			reads = append(reads, read)
+		}
+	}
+	runReads(ctx, reads, out)
+
+	var commands []commandRound
+	for _, member := range scraped {
 		for _, health := range member.commands {
-			commands = append(commands, commandRound{health: health, outcome: recorder.outcome(health.name)})
+			commands = append(commands, commandRound{health: health, outcome: member.recorder.outcome(health.name)})
 		}
 	}
 

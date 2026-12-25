@@ -77,6 +77,35 @@ kea_exporter_subnet_info_read_time_seconds 1.7981136e+09
 	}
 }
 
+func TestARoundThatPanicsWhileRefreshingLeavesTheNextFreeToRefresh(t *testing.T) {
+	// client_golang recovers a panic in a round and the exporter goes on;
+	// the refresher the panicking round held is given up all the same, or
+	// no later round would refresh and no identity would ever be exported,
+	// with no error.
+
+	// Arrange
+	kea := newSubnetKea(t)
+	panicked := false
+	kea.OnCall = func(command string) {
+		if command == cmdSubnet4List && !panicked {
+			panicked = true
+			panic("reading the subnets failed unexpectedly")
+		}
+	}
+	runner := NewRoundRunner(kea, subnetOptions(), logtest.QuietLogger, clocktest.At(subnetTime).Now)
+	if _, err := runner.Gather(t.Context()); err == nil {
+		t.Fatal("the first round did not fail: the panic this test needs was not raised")
+	}
+
+	// Act
+	families := gather(t, t.Context(), runner)
+
+	// Assert
+	if subnets := promtest.FamilySize(families, "kea_dhcp4_subnet_info"); subnets != 4 {
+		t.Errorf("the round after the panic exported %d subnets, want all 4", subnets)
+	}
+}
+
 // loggedRename is a record of a user-context key exported under another
 // label's name, as plain values.
 type loggedRename struct {
