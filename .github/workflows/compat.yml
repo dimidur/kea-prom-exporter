@@ -16,7 +16,7 @@ name: compat
       - fake_process_test.go
       - kea_*_test.go
       - recording_transport_test.go
-      - testdata/kea-dhcp4.json
+      - testdata/**
       - go.sum
       - internal/clocktest/**
       - internal/collect/collecttest/**

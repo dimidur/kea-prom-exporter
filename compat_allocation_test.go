@@ -11,7 +11,6 @@ package main
 // for captures to be taken from.
 
 import (
-	"encoding/json"
 	"fmt"
 	"maps"
 	"net"
@@ -99,6 +98,18 @@ func (p addressPool) contains(address netip.Addr) bool {
 	return p.first.IsValid() && p.first.Compare(address) <= 0 && address.Compare(p.last) <= 0
 }
 
+// parsePool returns the pool text writes as "first - last", the form Kea's
+// configuration writes a range in, and whether text is that form.
+func parsePool(text string) (addressPool, bool) {
+	first, last, found := strings.Cut(text, "-")
+	firstAddress, firstErr := netip.ParseAddr(strings.TrimSpace(first))
+	lastAddress, lastErr := netip.ParseAddr(strings.TrimSpace(last))
+	if !found || firstErr != nil || lastErr != nil {
+		return addressPool{}, false
+	}
+	return addressPool{firstAddress, lastAddress}, true
+}
+
 // pooledSubnet is a subnet as the test fills it and relays to it: its ID,
 // its prefix, its shared network ("" for none) and its one pool.
 type pooledSubnet struct {
@@ -114,53 +125,18 @@ type pooledSubnet struct {
 // written as "first - last" fails t.
 func pooledSubnets(t *testing.T) []pooledSubnet {
 	t.Helper()
-	type subnet struct {
-		ID     int    `json:"id"`
-		Subnet string `json:"subnet"`
-		Pools  []struct {
-			Pool string `json:"pool"`
-		} `json:"pools"`
-	}
-	var config struct {
-		Dhcp4 struct {
-			Subnets  []subnet `json:"subnet4"`
-			Networks []struct {
-				Name    string   `json:"name"`
-				Subnets []subnet `json:"subnet4"`
-			} `json:"shared-networks"`
-		} `json:"Dhcp4"`
-	}
-	if err := json.Unmarshal(keaConfig, &config); err != nil {
-		t.Fatalf("decode the compatibility Kea's configuration: %v", err)
-	}
-	type withNetwork struct {
-		subnet
-		network string
-	}
-	var subnets []withNetwork
-	for _, own := range config.Dhcp4.Subnets {
-		subnets = append(subnets, withNetwork{subnet: own})
-	}
-	for _, network := range config.Dhcp4.Networks {
-		for _, member := range network.Subnets {
-			subnets = append(subnets, withNetwork{subnet: member, network: network.Name})
-		}
-	}
+	subnets := configuredDhcp4(t, keaConfig).subnets()
 	pooled := make([]pooledSubnet, 0, len(subnets))
 	for _, configured := range subnets {
 		prefix, err := netip.ParsePrefix(configured.Subnet)
 		if err != nil || len(configured.Pools) != 1 {
 			t.Fatalf("subnet %d of keaConfig, %s with pools %v, is not one prefix with one pool", configured.ID, configured.Subnet, configured.Pools)
 		}
-		first, last, found := strings.Cut(configured.Pools[0].Pool, "-")
-		firstAddress, firstErr := netip.ParseAddr(strings.TrimSpace(first))
-		lastAddress, lastErr := netip.ParseAddr(strings.TrimSpace(last))
-		if !found || firstErr != nil || lastErr != nil {
+		pool, ok := parsePool(configured.Pools[0].Pool)
+		if !ok {
 			t.Fatalf("subnet %d of keaConfig has the pool %q, want first - last", configured.ID, configured.Pools[0].Pool)
 		}
-		pooled = append(pooled, pooledSubnet{
-			id: configured.ID, prefix: prefix, network: configured.network, pool: addressPool{firstAddress, lastAddress},
-		})
+		pooled = append(pooled, pooledSubnet{id: configured.ID, prefix: prefix, network: configured.network, pool: pool})
 	}
 	return pooled
 }
@@ -214,12 +190,6 @@ func relayOf(t *testing.T, subnet pooledSubnet) net.IP {
 		t.Fatalf("the relay address %s of subnet %d is in its pool %s - %s", relay, subnet.id, subnet.pool.first, subnet.pool.last)
 	}
 	return net.IP(relay.AsSlice())
-}
-
-// subnetKey is Kea's name for the statistic key of the subnet with the
-// given ID.
-func subnetKey(id int, key string) string {
-	return fmt.Sprintf("subnet[%d].%s", id, key)
 }
 
 // subnetFailures returns the allocation-failure keys of the subnet with the
@@ -343,7 +313,7 @@ func TestARealKeaCountsAllocationFailuresAsAPerSubnetExportNeeds(t *testing.T) {
 	// both failures and a drop (keatest.StatisticGetAllWithFailures321).
 
 	// Arrange
-	settings, container := runKea(t, keaConfigWith(t, collect.SubnetCommandsHook))
+	settings, container := runKea(t, keaConfigWith(t, keaConfig, collect.SubnetCommandsHook))
 	client := kea.NewClient(settings, newRecordingTransport(t.ArtifactDir(), http.DefaultTransport))
 	seedDrop(t, container, client)
 	conn := dialDHCP(t, container)
@@ -374,7 +344,7 @@ func TestARealKeaCountsAllocationFailuresAsAPerSubnetExportNeeds(t *testing.T) {
 
 		// Assert
 		for _, id := range subnetIDs(subnets) {
-			if _, ok := stats[subnetKey(id, "total-addresses")]; !ok {
+			if _, ok := stats[subnetKey(id, totalAddresses)]; !ok {
 				t.Errorf("Kea reports no total-addresses for subnet %d, a configured subnet's mark", id)
 			}
 			if failures := subnetFailures(stats, id); len(failures) > 0 {
@@ -442,9 +412,7 @@ func TestARealKeaCountsAllocationFailuresAsAPerSubnetExportNeeds(t *testing.T) {
 		// export's two causes partition the failures.
 
 		// Arrange
-		callKea(t, client, "subnet4-add", map[string]any{
-			"subnet4": []map[string]any{{"id": poolLess.id, "subnet": poolLess.prefix.String()}},
-		})
+		addSubnet(t, client, subnetDefinition{ID: poolLess.id, Subnet: poolLess.prefix.String()})
 
 		// Act
 		stats := sendDiscoverUntil(t, conn, client, poolLessClient, relayOf(t, poolLess), poolLess.id)
@@ -545,11 +513,10 @@ func TestARealKeaCountsAllocationFailuresAsAPerSubnetExportNeeds(t *testing.T) {
 
 		// Arrange
 		before := settledStatistics(t, client)
-		config := decodeInto[map[string]any](t, "config-get", callKea(t, client, "config-get", nil))
-		recreated := subnetKey(standalone.id, "cumulative-assigned-addresses")
+		recreated := subnetKey(standalone.id, cumulativeAssigned)
 
 		// Act
-		callKea(t, client, "config-set", map[string]any{"Dhcp4": config["Dhcp4"]})
+		reconfigure(t, client)
 		after := settledStatistics(t, client)
 
 		// Assert
@@ -587,7 +554,7 @@ func TestARealKeaCountsAllocationFailuresAsAPerSubnetExportNeeds(t *testing.T) {
 		after := settledStatistics(t, client)
 
 		// Assert
-		if _, ok := after[subnetKey(standalone.id, "total-addresses")]; ok {
+		if _, ok := after[subnetKey(standalone.id, totalAddresses)]; ok {
 			t.Fatalf("Kea still reports subnet %d's total-addresses after subnet4-del", standalone.id)
 		}
 		if got, want := subnetFailures(after, standalone.id), subnetFailures(before, standalone.id); len(want) == 0 || !maps.Equal(got, want) {

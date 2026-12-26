@@ -70,40 +70,23 @@ var subnetInfoWithContext = []map[string]string{
 // with a user context, without, and in the shared network.
 var detailedSubnets = configuredSubnets[:3]
 
+// subnetAddedForHash is the subnet added to see the configuration's hash
+// change: an ID and a prefix no subnet of keaConfig has.
+var subnetAddedForHash = subnetDefinition{ID: 5, Subnet: "203.0.113.128/26"}
+
 // configReply is a config-get reply's arguments, decoded for the hash beside
 // the configuration and the subnets, those of the shared networks included.
 type configReply struct {
-	Hash  string `json:"hash"`
-	Dhcp4 struct {
-		Subnets        []configSubnet `json:"subnet4"`
-		SharedNetworks []struct {
-			Name    string         `json:"name"`
-			Subnets []configSubnet `json:"subnet4"`
-		} `json:"shared-networks"`
-	} `json:"Dhcp4"`
-}
-
-// configSubnet is a subnet as config-get returns it.
-type configSubnet struct {
-	ID          int            `json:"id"`
-	Subnet      string         `json:"subnet"`
-	UserContext map[string]any `json:"user-context"`
+	Hash  string      `json:"hash"`
+	Dhcp4 dhcp4Config `json:"Dhcp4"`
 }
 
 // subnets returns the subnets reply holds: its own, then those of each
 // shared network, in their order.
 func (reply configReply) subnets() []keaSubnet {
 	var subnets []keaSubnet
-	add := func(network string, subnet configSubnet) {
-		subnets = append(subnets, keaSubnet{ID: subnet.ID, Subnet: subnet.Subnet, Network: network, UserContext: subnet.UserContext})
-	}
-	for _, subnet := range reply.Dhcp4.Subnets {
-		add("", subnet)
-	}
-	for _, network := range reply.Dhcp4.SharedNetworks {
-		for _, subnet := range network.Subnets {
-			add(network.Name, subnet)
-		}
+	for _, subnet := range reply.Dhcp4.subnets() {
+		subnets = append(subnets, keaSubnet{ID: subnet.ID, Subnet: subnet.Subnet, Network: subnet.network, UserContext: subnet.UserContext})
 	}
 	return subnets
 }
@@ -198,7 +181,7 @@ func TestARealKeaAnswersTheSubnetCommandsAsASubnetExportNeeds(t *testing.T) {
 	// only one that changes the configuration.
 
 	// Arrange
-	settings, _ := runKea(t, keaConfigWith(t, collect.SubnetCommandsHook))
+	settings, _ := runKea(t, keaConfigWith(t, keaConfig, collect.SubnetCommandsHook))
 	client := kea.NewClient(settings, newRecordingTransport(t.ArtifactDir(), http.DefaultTransport))
 
 	// Act: each subtest sends its own commands to the Kea above.
@@ -334,9 +317,7 @@ func TestARealKeaAnswersTheSubnetCommandsAsASubnetExportNeeds(t *testing.T) {
 		hashBefore := configHash(t, client)
 
 		// Act
-		callKea(t, client, "subnet4-add", map[string]any{
-			"subnet4": []map[string]any{{"id": 5, "subnet": "203.0.113.128/26"}},
-		})
+		addSubnet(t, client, subnetAddedForHash)
 		hashAfter := configHash(t, client)
 
 		// Assert

@@ -45,6 +45,15 @@ particular numbers.
   each configured subnet's failures as Kea counts them, or 0 before it has.
   The test runs on a Kea of its own, since full pools would change the
   leases the other tests read.
+- **Per-pool statistics.** Kea keys a pool's statistics by its pool-id,
+  counts existing pools again on top when `subnet4-add` or `network4-add`
+  adds a subnet or a shared network, and whenever it recounts leases counts
+  each against the pool-id it stores rather than the pool its address is in.
+  So one test starts a Kea of its own, with pools with and without a
+  pool-id, and checks how adding, updating and deleting a subnet, adding a
+  shared network, and a full reconfiguration leave them. Its Kea persists
+  its leases, since a full reconfiguration of one that does not starts it
+  with none.
 - **A hook more, or none.** The subnet commands come from the `subnet_cmds`
   hook, which a site may or may not load, so one test starts the Kea with
   that hook and checks the subnet replies, and another starts it without and
