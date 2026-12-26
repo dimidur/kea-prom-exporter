@@ -18,14 +18,53 @@ one class, so it counts the same failures as the by-cause metric.
 
 Both levels are exported, each as the two metrics, the per-subnet ones named
 `_by_subnet_and_scope` and `_by_subnet_and_cause` so the two levels are never
-mistaken for one family to sum. Kea reports the server-wide ones from
-startup and a subnet's only from the first failure counted under each scope
-and cause (the live capture
+mistaken for one family to sum.
+
+## Per-subnet allocation failures start at 0
+
+Kea reports the server-wide failures from startup, but a subnet's only from
+the first failure counted under each scope and cause: the live capture
 `internal/kea/keatest/testdata/statistic-get-all.json` has the server-wide ones
-and none of the per-subnet ones), so by default the exporter reports 0 for
-each of a configured subnet's until Kea does: a healthy server would
-otherwise have no per-subnet series at all, and an alert could not tell "no
-failures" from "exporter broken".
+and none of the per-subnet ones, and the compatibility check holds Kea 3.0
+and 3.2 to it, though Kea's manual says every statistic is set up when Kea
+starts ("Statistics Lifecycle" in the ARM). A healthy server would then have
+no per-subnet series at all, and an alert could not tell "no failures" from
+"exporter broken". So by default the exporter reports 0 for each scope and
+cause of a configured subnet until Kea counts a failure under it. The zeros
+add a series for each scope and cause of every configured subnet, so on a
+server with many subnets `--allocation-failure-zeros=false` leaves them out.
+
+The exporter reports a 0 only for a failure key Kea leaves out of its reply,
+so Kea's own count always wins, and a key Kea reports with no value is left
+out, as any statistic with none is. A subnet is configured when Kea reports
+its capacity, `total-addresses`, as for the assigned gauge.
+
+Unlike the counters in
+[Counters Kea resets on reconfiguration](#counters-kea-resets-on-reconfiguration),
+Kea keeps a subnet's failure keys across a configuration change; only a
+restart, `statistic-reset` or `statistic-remove` resets them. So, short of
+those, the per-subnet failures add up to the server-wide ones, and a 0 never
+stands in for a count Kea once had. For their siblings, lease reuses and
+reservation conflicts, Kea itself sets an absent key to 0 when it applies a
+configuration; the exporter's 0 is the same rule for the failure keys,
+applied at every scrape.
+
+A failure in a shared network counts against the last of its subnets the
+client tried. The client starts from the subnet selected for it, or from a
+subnet of the network Kea picked an address in more recently, so which
+subnet carries a failure can change from one failure to the next.
+Per-subnet failures inside a shared network mean something only summed over
+the network, which `kea_dhcp4_subnet_info` names
+([Querying the metrics](../how-to/query.md#allocation-failures-by-subnet)).
+
+What follows from Kea's own rules:
+
+- After `statistic-remove-all`, or a `statistic-remove` of a subnet's
+  `total-addresses`, the subnet no longer counts as configured, and its
+  zeros stop until a configuration change brings its capacity back, as its
+  assigned gauge does.
+- A subnet ID given to a new subnet carries on the old subnet's failure
+  counts, since Kea keeps them by ID.
 
 ## Drop reasons and the drop total
 
@@ -100,8 +139,10 @@ reports the rest as Kea does.
   subnet. If the change that removes the subnet leaves no IPv4 subnet at
   all, Kea deletes this gauge without recounting it, and a later reclaim of
   a declined lease recreates it below 0.
-- `kea_dhcp4_lease_reuses_total` and `kea_dhcp4_reservation_conflicts_total`
-  stay at their last values until Kea restarts, for every removed subnet.
+- `kea_dhcp4_lease_reuses_total`, `kea_dhcp4_reservation_conflicts_total`
+  and the per-subnet allocation failures stay at their last values until Kea
+  restarts or the statistic is removed, for every removed subnet, which gets
+  no zeros.
 - The reclaimed-lease counters count real reclaims of the removed subnet's
   leases as they expire.
 

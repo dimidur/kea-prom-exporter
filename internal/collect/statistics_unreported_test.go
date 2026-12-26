@@ -13,7 +13,8 @@ func TestTheFailureKeysKeaLeavesOutForAConfiguredSubnetAreZeroed(t *testing.T) {
 	// Kea reports a subnet's allocation failures only from its first
 	// failure, so a healthy server would have no series for them and an
 	// alert could not tell "no failures" from "exporter broken"
-	// (docs/explanation/metrics.md, "Allocation failures are two metrics").
+	// (docs/explanation/metrics.md, "Per-subnet allocation failures start at
+	// 0").
 	// Only a key Kea leaves out is zeroed, so Kea's own value, or its
 	// having no value, always wins; and only for a configured subnet, so a
 	// removed subnet gets no new series.

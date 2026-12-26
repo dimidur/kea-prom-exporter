@@ -2,9 +2,9 @@
 
 How to read the exporter's metrics in PromQL: counting without
 double-counting, keeping to configured subnets, naming subnets by prefix,
-alerting on whether a server is serving, its HA state and when it restarted,
-and finding leases. What each metric is, is in the
-[metric reference](../reference/metrics.md).
+allocation failures by subnet, alerting on whether a server is serving, its
+HA state and when it restarted, and finding leases. What each metric is, is
+in the [metric reference](../reference/metrics.md).
 
 ## Counting events without double-counting them
 
@@ -28,6 +28,10 @@ sum(rate(kea_dhcp4_allocation_failures_by_cause_total[5m]))
 # Why did allocation fail?
 sum by (cause) (rate(kea_dhcp4_allocation_failures_by_cause_total[5m]))
 ```
+
+The `_by_subnet_and_scope` and `_by_subnet_and_cause` metrics are the same
+failures again, by subnet: use them or the server-wide ones, never both
+([by subnet](#allocation-failures-by-subnet)).
 
 `attempts-exhausted` is this exporter's label for Kea's `v4-allocation-fail`.
 Despite what Kea's ARM says, that statistic is not the total: it is a peer of
@@ -115,6 +119,38 @@ address in use, and a sum over both counts each twice.
 
 A subnet not yet in the cached identity drops out of such a join until the
 next refresh reads it.
+
+## Allocation failures by subnet
+
+By default (`--allocation-failure-zeros`, in the
+[configuration reference](../reference/configuration.md)) each configured
+subnet has a series for each scope and cause, at 0 until Kea counts a
+failure under it, so an alert on a subnet fires on a change and not on a
+series appearing. Each partition counts every failure once, so sum one of
+them. Each HA peer counts only the failures of the allocations it makes, so
+unlike the addresses in use, a sum over both peers counts a failure once:
+
+```promql
+# Subnets that failed to hand out an address in the last 15 minutes.
+sum by (instance, subnet) (
+  increase(kea_dhcp4_allocation_failures_by_subnet_and_cause_total[15m])
+) > 0
+```
+
+A failure in a shared network counts against one of its subnets, and which
+one can change from one failure to the next
+([why](../explanation/metrics.md#per-subnet-allocation-failures-start-at-0)),
+so sum a network's failures over its subnets, named by joining in
+`kea_dhcp4_subnet_info` ([how](run.md#export-subnet-identity)):
+
+```promql
+# Failures in each shared network in the last 15 minutes.
+sum by (instance, shared_network) (
+  increase(kea_dhcp4_allocation_failures_by_subnet_and_scope_total{scope="shared-network"}[15m])
+    * on (instance, subnet) group_left (shared_network)
+      kea_dhcp4_subnet_info{shared_network!=""}
+)
+```
 
 ## Whether a server is serving
 

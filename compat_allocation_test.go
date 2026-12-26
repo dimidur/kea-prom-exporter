@@ -358,8 +358,8 @@ func TestARealKeaCountsAllocationFailuresAsAPerSubnetExportNeeds(t *testing.T) {
 	t.Run("a_healthy_kea_reports_no_per_subnet_allocation_failure", func(t *testing.T) {
 		// Kea reports a subnet's failure keys only from its first failure,
 		// and the server-wide ones from startup, as
-		// docs/explanation/metrics.md, "Allocation failures are two
-		// metrics", says. An export with 0 for a configured subnet needs
+		// docs/explanation/metrics.md, "Per-subnet allocation failures start
+		// at 0", says. An export with 0 for a configured subnet needs
 		// both: a Kea that started a subnet's keys at 0 would need no
 		// zeros, and one that left out the server-wide ones would need them
 		// there too.
