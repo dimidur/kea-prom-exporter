@@ -2,6 +2,7 @@ package keatest
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -80,7 +81,10 @@ func TestDropReasonsPartitionTheDropTotalOnEveryCapture(t *testing.T) {
 	// and the typed counters, the only relation asserted is that the typed
 	// counters never exceed packets received (docs/explanation/metrics.md,
 	// "Drop reasons and the drop total").
-	for _, name := range []string{StatisticGetAll, StatisticGetAllWithFailures321, StatisticGetAllStandby} {
+	for _, name := range []string{
+		StatisticGetAll, StatisticGetAllWithFailures321, StatisticGetAllStandby,
+		StatisticGetAllPoolsReconfigured321, StatisticGetAllPoolsAfterSubnet4Add321,
+	} {
 		t.Run(name, func(t *testing.T) {
 			// Arrange
 			reasons := []string{
@@ -124,27 +128,103 @@ func TestTheFailuresCaptureCarriesAFailureUnderEveryKey(t *testing.T) {
 	// rather than far away in what the exporter makes of it.
 
 	// Arrange
-	statistics := Statistics[json.RawMessage](t, StatisticGetAllWithFailures321)
-	suffixes := []string{
-		".v4-allocation-fail-subnet", ".v4-allocation-fail-shared-network",
-		".v4-allocation-fail", ".v4-allocation-fail-no-pools", ".v4-allocation-fail-classes",
-	}
+	newest := NewestValues(t, StatisticGetAllWithFailures321)
 
 	// Act
 	counted := map[string]float64{}
-	for key := range statistics {
-		for _, suffix := range suffixes {
-			if strings.HasPrefix(key, "subnet[") && strings.HasSuffix(key, suffix) {
-				counted[suffix] += newestValue(t, statistics, StatisticGetAllWithFailures321, key)
-			}
+	for _, failure := range AllocationFailures() {
+		for _, value := range SubnetValues(newest, failure) {
+			counted[failure] += value
 		}
 	}
 
 	// Assert
-	for _, suffix := range suffixes {
-		if counted[suffix] <= 0 {
-			t.Errorf("capture counts no failure under subnet[N]%s; without one it covers nothing the real capture does not", suffix)
+	for _, failure := range AllocationFailures() {
+		if counted[failure] <= 0 {
+			t.Errorf("capture counts no failure under subnet[N].%s; without one it covers nothing the real capture does not", failure)
 		}
+	}
+}
+
+// poolLayout is what a statistic-get-all capture says of its subnets' pools:
+// by subnet ID, how many times over its pools' total-addresses count its
+// own, the pool-ids that have a total-addresses, and the pool-ids that have
+// assigned-addresses and no total-addresses.
+type poolLayout struct {
+	multiples  map[int]float64
+	poolIDs    map[int][]int
+	noCapacity map[int][]int
+}
+
+// readPoolLayout reads the poolLayout of the statistic-get-all capture
+// called name, from the pools of every subnet it holds pool statistics of.
+func readPoolLayout(t *testing.T, name string) poolLayout {
+	t.Helper()
+	newest := NewestValues(t, name)
+	layout := poolLayout{multiples: CapacityMultiples(t, newest), poolIDs: map[int][]int{}, noCapacity: map[int][]int{}}
+	for pool, statistics := range PoolStatistics(newest) {
+		_, hasCapacity := statistics[TotalAddresses]
+		_, hasAssigned := statistics[AssignedAddresses]
+		switch {
+		case hasCapacity:
+			layout.poolIDs[pool.SubnetID] = append(layout.poolIDs[pool.SubnetID], pool.PoolID)
+		case hasAssigned:
+			layout.noCapacity[pool.SubnetID] = append(layout.noCapacity[pool.SubnetID], pool.PoolID)
+		}
+	}
+	for _, poolIDs := range layout.poolIDs {
+		slices.Sort(poolIDs)
+	}
+	for _, poolIDs := range layout.noCapacity {
+		slices.Sort(poolIDs)
+	}
+	return layout
+}
+
+func TestThePoolCapturesHoldThePoolsTheirNamesSay(t *testing.T) {
+	// The per-pool captures exist for what Kea does to pool statistics that a
+	// production capture does not show (docs/explanation/project.md,
+	// "Compatibility is checked against a real Kea"): pool-ids apart from
+	// 0, a pool-id with assigned addresses and no capacity, and capacities
+	// counted again by subnet4-add. This package guarantees the content of
+	// its captures, so a test that relies on it fails here, naming the
+	// capture, rather than far away in what the exporter makes of it.
+	tests := []struct {
+		name    string
+		capture string
+		want    poolLayout
+	}{
+		{
+			name:    "after a full reconfiguration, every subnet's pools add up to its own",
+			capture: StatisticGetAllPoolsReconfigured321,
+			want: poolLayout{
+				multiples:  map[int]float64{1: 1, 2: 1, 3: 1, 4: 1, 6: 1},
+				poolIDs:    map[int][]int{1: {0}, 2: {7, 9}, 3: {0}, 4: {0}, 6: {0}},
+				noCapacity: map[int][]int{2: {0}},
+			},
+		},
+		{
+			name:    "after a subnet4-add, the subnets it found count their pools twice",
+			capture: StatisticGetAllPoolsAfterSubnet4Add321,
+			want: poolLayout{
+				multiples:  map[int]float64{1: 2, 2: 2, 3: 1},
+				poolIDs:    map[int][]int{1: {0}, 2: {7, 9}, 3: {0}},
+				noCapacity: map[int][]int{2: {0}},
+			},
+		},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange: the capture testCase names.
+
+			// Act
+			got := readPoolLayout(t, testCase.capture)
+
+			// Assert
+			if !reflect.DeepEqual(got, testCase.want) {
+				t.Errorf("%s holds the pools %+v, want %+v", testCase.capture, got, testCase.want)
+			}
+		})
 	}
 }
 

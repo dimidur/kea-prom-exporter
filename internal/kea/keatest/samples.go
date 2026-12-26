@@ -1,6 +1,7 @@
 package keatest
 
-// Reading the value a statistic-get-all capture reports for one statistic.
+// Reading the values a statistic-get-all capture reports, for one statistic
+// or for all of them.
 //
 // One reason to change: how a test reads a statistic's value from Kea's
 // sample encoding.
@@ -17,6 +18,19 @@ import (
 func NewestValue(t testing.TB, capture, key string) float64 {
 	t.Helper()
 	return newestValue(t, Statistics[json.RawMessage](t, capture), capture, key)
+}
+
+// NewestValues is the newest sample's value of every statistic in the
+// statistic-get-all capture called capture, by key. Anything that is not a
+// number there fails the test.
+func NewestValues(t testing.TB, capture string) map[string]float64 {
+	t.Helper()
+	statistics := Statistics[json.RawMessage](t, capture)
+	values := make(map[string]float64, len(statistics))
+	for key := range statistics {
+		values[key] = newestValue(t, statistics, capture, key)
+	}
+	return values
 }
 
 // newestValue is the newest sample's value of the statistic key in

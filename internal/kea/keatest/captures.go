@@ -6,8 +6,10 @@ package keatest
 // Replies captured from a live Kea 3.2.0 control socket, with hostnames
 // replaced by neutral peer names, and from the Kea the compatibility check
 // runs: a status-get from 3.2.1, which has no HA hook, lease4-get-page
-// replies from 3.2.1, holding only the leases the check seeds, and 3.2.1's
-// replies about the check's subnets and configuration. Testing against
+// replies from 3.2.1, holding only the leases the check seeds, 3.2.1's
+// replies about the check's subnets and configuration, and its
+// statistic-get-all after allocation failures and around subnet commands on
+// pools with and without a pool-id. Testing against
 // captured output rather than hand-written JSON is the point: it pins the
 // exporter to the shape Kea actually emits, including the per-pool statistic
 // dimension that only appears on 3.x.
@@ -32,10 +34,21 @@ const (
 	// subnet 5's by subnet and no pools, a shared network's in each of its
 	// subnets 3 and 4, and one dropped packet.
 	StatisticGetAllWithFailures321 = "statistic-get-all-with-failures-3.2.1.json"
-	StatusGet                      = "status-get.json"
-	StatusGetNoHA                  = "status-get-no-ha.json"
-	StatusGetPartnerDown           = "status-get-partner-down.json"
-	StatusGetStandby               = "status-get-standby.json"
+	// Kea 3.2.1's statistic-get-all from the compatibility check's Kea of
+	// TestARealKeaCountsPerPoolStatisticsAsAPerPoolExportNeeds, after a full
+	// reconfiguration: every subnet's pool capacities add up to its own;
+	// subnet 1's pools are under pool-id 0, subnet 2's under pool-ids 9 and
+	// 7, and subnet 2 has a pool-id 0 with assigned addresses and no
+	// capacity.
+	StatisticGetAllPoolsReconfigured321 = "statistic-get-all-pools-reconfigured-3.2.1.json"
+	// The same Kea's statistic-get-all right after a subnet4-add: subnets 1
+	// and 2 count their pools' capacities twice, the added subnet 3 once,
+	// and subnet 2 has a pool-id 0 with assigned addresses and no capacity.
+	StatisticGetAllPoolsAfterSubnet4Add321 = "statistic-get-all-pools-after-subnet4-add-3.2.1.json"
+	StatusGet                              = "status-get.json"
+	StatusGetNoHA                          = "status-get-no-ha.json"
+	StatusGetPartnerDown                   = "status-get-partner-down.json"
+	StatusGetStandby                       = "status-get-standby.json"
 	// Kea 3.2.1's replies to lease4-get-page over the compatibility check's
 	// leases, three a page: the first page, which is full; the last, which
 	// is short; and the empty page after it.
