@@ -164,6 +164,10 @@ Grouped by milestone rather than date.
 - [ ] Per-pool subnet metrics (`subnet[N].pool[M].*`), the Kea 3.x dimension,
   under names of their own: the per-subnet metrics already count every pool,
   so the per-pool keys are not exported today rather than added to them.
+  Kea 3.2 counts a pool's `total-addresses` and `assigned-addresses` again on
+  every `subnet4-add`, adding to the values already there, so they stay wrong
+  until the next full reconfiguration. Read in Kea's source, 3.0 does the
+  same, and both do on every `network4-add`.
 - [x] Subnet identity (`--subnet-info`): a `kea_dhcp4_subnet_info` metric
   giving each subnet ID its prefix, shared network and chosen `user-context`
   keys, read from Kea's `subnet_cmds` hook, or from `config-get` when the
