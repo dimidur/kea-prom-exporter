@@ -13,8 +13,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	_ "embed"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -34,16 +32,18 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
 )
 
-// keaConfig is the configuration the Kea under test runs: two subnets of
-// their own, one with a user context, a shared network of two more, the
-// lease_cmds hook, and a control socket on 8001 that takes basic auth from
-// files in /kea/config.
-//
-//go:embed testdata/kea-dhcp4.json
-var keaConfig []byte
-
 // keaUser is the control socket's user.
 const keaUser = "exporter"
+
+// keaStartupTimeout is how long Kea has to answer version-get once its
+// container starts; keaCallTimeout is the --kea-timeout of the exporter's
+// settings for it, which bounds each command; keaLogReadTimeout is how long
+// reading its log at the end may take.
+const (
+	keaStartupTimeout = 30 * time.Second
+	keaCallTimeout    = 5 * time.Second
+	keaLogReadTimeout = 10 * time.Second
+)
 
 // seededLease is the arguments of the lease4-add that adds one lease.
 type seededLease struct {
@@ -52,6 +52,7 @@ type seededLease struct {
 	ClientID    string         `json:"client-id,omitempty"`
 	Hostname    string         `json:"hostname,omitempty"`
 	State       int            `json:"state,omitempty"`
+	PoolID      int            `json:"pool-id,omitempty"`
 	UserContext map[string]any `json:"user-context,omitempty"`
 }
 
@@ -74,11 +75,18 @@ var seededLeases = []seededLease{
 // to two full pages and a short one.
 const bulkLeaseCount = 2500
 
+// Each bulk lease's third octet holds bulkLeasesPerOctet of them, from host
+// bulkLeaseFirstHost up, which keeps them inside the second subnet's pool.
+const (
+	bulkLeasesPerOctet = 240
+	bulkLeaseFirstHost = 10
+)
+
 // bulkLease returns the bulk lease of the given number, in use, in the
 // second subnet, 198.18.0.0/20, from RFC 2544's range for benchmarks.
 func bulkLease(number int) seededLease {
 	return seededLease{
-		Address: fmt.Sprintf("198.18.%d.%d", number/240, 10+number%240),
+		Address: fmt.Sprintf("198.18.%d.%d", number/bulkLeasesPerOctet, bulkLeaseFirstHost+number%bulkLeasesPerOctet),
 		MAC:     fmt.Sprintf("02:00:00:01:%02x:%02x", number/256, number%256),
 	}
 }
@@ -164,36 +172,11 @@ func changedAddresses(t *testing.T, inUseOnly bool) []string {
 // and holds the leases seedLeases adds.
 func startKea(t *testing.T) kea.Settings {
 	t.Helper()
-	settings, container := runKea(t, keaConfigWith(t, collect.SubnetCommandsHook))
+	settings, container := runKea(t, keaConfigWith(t, keaConfig, collect.SubnetCommandsHook))
 	client := kea.NewClient(settings, nil)
 	seedDrop(t, container, client)
 	seedLeases(t, client)
 	return settings
-}
-
-// keaConfigWith returns keaConfig with the hook library called library added
-// to its hooks-libraries, every other part kept as it is.
-func keaConfigWith(t *testing.T, library string) []byte {
-	t.Helper()
-	var config map[string]json.RawMessage
-	if err := json.Unmarshal(keaConfig, &config); err != nil {
-		t.Fatalf("decode the compatibility Kea's configuration: %v", err)
-	}
-	var dhcp4 map[string]any
-	if err := json.Unmarshal(config["Dhcp4"], &dhcp4); err != nil {
-		t.Fatalf("decode the compatibility Kea's Dhcp4: %v", err)
-	}
-	hooks, _ := dhcp4["hooks-libraries"].([]any)
-	dhcp4["hooks-libraries"] = append(hooks, map[string]any{"library": library})
-	var err error
-	if config["Dhcp4"], err = json.Marshal(dhcp4); err != nil {
-		t.Fatalf("encode the Dhcp4 with %s: %v", library, err)
-	}
-	with, err := json.Marshal(config)
-	if err != nil {
-		t.Fatalf("encode the configuration with %s: %v", library, err)
-	}
-	return with
 }
 
 // runKea starts the Kea that KEA_IMAGE names, running config, in a container
@@ -220,7 +203,7 @@ func runKea(t *testing.T, config []byte) (kea.Settings, *testcontainers.DockerCo
 		WithHeaders(map[string]string{"Content-Type": "application/json"}).
 		WithBody(strings.NewReader(`{"command":"version-get","service":["dhcp4"]}`)).
 		WithBasicAuth(keaUser, password).
-		WithStartupTimeout(30 * time.Second)
+		WithStartupTimeout(keaStartupTimeout)
 	container, err := testcontainers.Run(ctx, image,
 		// Kea reads the control credentials from files: it refuses inline
 		// ones.
@@ -253,7 +236,7 @@ func runKea(t *testing.T, config []byte) (kea.Settings, *testcontainers.DockerCo
 		"--kea-url="+endpoint+"/",
 		"--kea-user="+keaUser,
 		"--kea-password="+password,
-		"--kea-timeout=5s")
+		"--kea-timeout="+keaCallTimeout.String())
 	settings, err := opts.keaSettings(os.ReadFile)
 	if err != nil {
 		t.Fatalf("the settings for Kea are refused: %v", err)
@@ -353,7 +336,7 @@ func saveKeaLog(t *testing.T, container *testcontainers.DockerContainer, dir str
 	if container == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), keaLogReadTimeout)
 	defer cancel()
 	logs, err := container.Logs(ctx)
 	if err != nil {
