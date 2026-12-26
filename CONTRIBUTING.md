@@ -118,9 +118,14 @@ added and counters raised to values that keep the exporter's invariants: both
 allocation-failure partitions sum to the same total, and the drop reasons sum
 to the drop total. It does not satisfy every constraint Kea has: it counts
 failures in both scopes for its one subnet, which one Kea configuration would
-not. If you need to extend it, derive it the same way; do not hand-write a
-fresh document, because the failure mode is exactly the one this section warns
-about: a fixture that encodes what you believe instead of what the daemon does.
+not, so the tests that read it expect one subnet with failures in both
+scopes. Do not extend it: the compatibility check now causes allocation
+failures on a Kea of its own and saves its replies, so take a capture with
+failures from its artifacts, as
+[Tests against a real Kea](#tests-against-a-real-kea) describes. Do not
+hand-write a fresh document either, because the failure mode is exactly the
+one this section warns about: a fixture that encodes what you believe
+instead of what the daemon does.
 
 The same carve-out covers
 `internal/kea/keatest/testdata/status-get-partner-down.json`, derived from the

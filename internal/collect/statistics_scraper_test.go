@@ -464,7 +464,8 @@ kea_dhcp4_addresses_declined{subnet="1"} 2
 func TestAllocationFailureSeriesExistOnAHealthyServer(t *testing.T) {
 	// A healthy server must still export the allocation-failure series, or an
 	// alert cannot tell "no failures" from "exporter broken"
-	// (docs/explanation/metrics.md, "Allocation failures are two metrics").
+	// (docs/explanation/metrics.md, "Per-subnet allocation failures start at
+	// 0").
 	//
 	// The real capture is a healthy server, so it is the right evidence.
 
@@ -521,7 +522,8 @@ func TestAHealthyServerExportsEachConfiguredSubnetsAllocationFailuresAtZero(t *t
 	// Kea reports a subnet's allocation failures only from its first, so
 	// without a 0 a healthy server has no per-subnet series and an alert
 	// cannot tell "no failures" from "exporter broken"
-	// (docs/explanation/metrics.md, "Allocation failures are two metrics").
+	// (docs/explanation/metrics.md, "Per-subnet allocation failures start at
+	// 0").
 	// A zero is the exporter's, not drift, so it is not noted as unhandled.
 
 	// Arrange: the real capture, a healthy server with subnet 1 configured.

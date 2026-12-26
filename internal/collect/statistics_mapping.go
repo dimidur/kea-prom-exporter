@@ -134,7 +134,8 @@ var subnetSuffixes = map[string]subnetMapping{
 
 	// Breakdowns of the server-wide allocation failures, as the same two
 	// metrics (docs/explanation/metrics.md, "Allocation failures are two
-	// metrics"), which Kea reports for a subnet only from its first.
+	// metrics"), which Kea reports for a subnet only from its first
+	// ("Per-subnet allocation failures start at 0").
 	"v4-allocation-fail-shared-network": bySubnetFromFirstCount(metricAllocFailBySubnetAndScope, "shared-network"),
 	"v4-allocation-fail-subnet":         bySubnetFromFirstCount(metricAllocFailBySubnetAndScope, "subnet"),
 	"v4-allocation-fail-no-pools":       bySubnetFromFirstCount(metricAllocFailBySubnetAndCause, "no-pools"),

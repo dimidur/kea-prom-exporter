@@ -104,8 +104,9 @@ How-to:
   own image.
 - [Scraping it](docs/how-to/scrape.md): Prometheus and Grafana Alloy.
 - [Querying the metrics](docs/how-to/query.md): PromQL that does not
-  double-count, configured subnets only, naming subnets by prefix, alerts on
-  a server's health, HA state and restarts, and finding leases.
+  double-count, configured subnets only, naming subnets by prefix,
+  allocation failures by subnet, alerts on a server's health, HA state and
+  restarts, and finding leases.
 
 Reference:
 
@@ -156,6 +157,9 @@ Grouped by milestone rather than date.
 - [x] Each lease in use as a series of its own (`--lease-export`), read from
   Kea a page at a time over a refresh interval, with an `active` mode in
   which each HA peer exports only the leases it serves.
+- [x] Allocation failures per subnet, at 0 for each configured subnet until
+  Kea counts one (`--allocation-failure-zeros`), so a healthy server has the
+  series an alert needs.
 - [ ] Per-pool subnet metrics (`subnet[N].pool[M].*`), the Kea 3.x dimension,
   under names of their own: the per-subnet metrics already count every pool,
   so the per-pool keys are not exported today rather than added to them.
