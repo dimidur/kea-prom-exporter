@@ -103,35 +103,20 @@ Lease pages (`lease4-get-page` replies) are captured from the compatibility
 check's Kea only, which holds just the leases the check seeds: a page from a
 real network lists its clients' MAC addresses and hostnames. So are replies
 about subnets and the configuration: `config-get` returns a whole
-configuration, with any secret it holds. The check saves its replies to its
-artifacts, as
+configuration, with any secret it holds. So are statistics after allocation
+failures, which appear only once a lease request fails: the check causes
+them on a Kea of its own, rather than on a production DHCP server. The check
+saves its replies to its artifacts, as
 [Tests against a real Kea](#tests-against-a-real-kea) describes.
 
-There is one carve-out, and it is narrow. Some statistics only appear once
-something has gone wrong (the per-subnet allocation failures appear only after
-a lease request fails), and inducing that on a production DHCP server to take
-a capture is not reasonable.
-`internal/kea/keatest/testdata/statistic-get-all-with-failures.json` covers
-those. It is *derived from* the real capture rather than written from
-scratch: the same sample shape, with the per-subnet allocation-failure keys
-added and counters raised to values that keep the exporter's invariants: both
-allocation-failure partitions sum to the same total, and the drop reasons sum
-to the drop total. It does not satisfy every constraint Kea has: it counts
-failures in both scopes for its one subnet, which one Kea configuration would
-not, so the tests that read it expect one subnet with failures in both
-scopes. Do not extend it: the compatibility check now causes allocation
-failures on a Kea of its own and saves its replies, so take a capture with
-failures from its artifacts, as
-[Tests against a real Kea](#tests-against-a-real-kea) describes. Do not
-hand-write a fresh document either, because the failure mode is exactly the
-one this section warns about: a fixture that encodes what you believe
-instead of what the daemon does.
-
-The same carve-out covers
+There is one carve-out, and it is narrow:
 `internal/kea/keatest/testdata/status-get-partner-down.json`, derived from the
 standby capture, and the inline `status-get` payloads in the HA tests of
-`internal/collect/`, for HA topologies that cannot be captured either: a downed
-partner, a backup server, and a hub with several relationships. **Check them
+`internal/collect/`, for HA topologies that cannot be captured: a downed
+partner, a backup server, and a hub with several relationships. Each is
+derived from a real capture, never written from scratch, because the failure
+mode is exactly the one this section warns about: a fixture that encodes what
+you believe instead of what the daemon does. **Check them
 against what Kea accepts before trusting them**: a payload the daemon would
 reject makes a test that passes while proving nothing. These constraints are
 enforced at config time, not in the `status-get` response:

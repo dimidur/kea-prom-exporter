@@ -47,9 +47,10 @@ exported; what comes next is on the roadmap.
 Unit tests run mostly against **response fixtures captured from that same live
 Kea**, so the parser is pinned to the shape Kea actually emits, including the
 per-pool statistic dimension introduced in 3.x. Where a state cannot be
-captured without breaking a production DHCP server (allocation failures, a
-downed partner, a hub), the payload is constructed instead, and CONTRIBUTING
-says how those are derived.
+captured without breaking a production DHCP server, it is captured from the
+compatibility check's own Kea (allocation failures), or, for an HA topology
+that Kea does not run (a downed partner, a hub), the payload is constructed,
+and CONTRIBUTING says how those are derived.
 
 ### Supported Kea versions
 

@@ -338,11 +338,14 @@ func TestARealKeaCountsAllocationFailuresAsAPerSubnetExportNeeds(t *testing.T) {
 	// apart from the other tests' Kea, whose leases this one's full pools
 	// would change. The subtests run in order: some add failures, add or
 	// remove a subnet, or set the configuration again, so each runs on the
-	// state the ones before it left.
+	// state the ones before it left. The Kea is given a dropped packet too,
+	// so the statistic-get-all its exporter round records is a capture with
+	// both failures and a drop (keatest.StatisticGetAllWithFailures321).
 
 	// Arrange
 	settings, container := runKea(t, keaConfigWith(t, collect.SubnetCommandsHook))
 	client := kea.NewClient(settings, newRecordingTransport(t.ArtifactDir(), http.DefaultTransport))
+	seedDrop(t, container, client)
 	conn := dialDHCP(t, container)
 	subnets := pooledSubnets(t)
 	standalone := standaloneSubnet(t, subnets)

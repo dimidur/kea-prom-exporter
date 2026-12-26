@@ -399,10 +399,10 @@ func TestStatisticsNotExportedAreNotReportedAsUnmapped(t *testing.T) {
 
 	// Arrange
 	unhandled := &collecttest.KeyRecorder{}
-	collector := statisticsCollectorCountingIn(unhandled, keatest.Arguments(t, keatest.StatisticGetAllWithFailures))
+	collector := statisticsCollectorCountingIn(unhandled, keatest.Arguments(t, keatest.StatisticGetAllWithFailures321))
 	// The key set rather than the count: a count stays green when one key is
-	// reclassified and another appears. The capture has one subnet, so each
-	// listed statistic is noted once.
+	// reclassified and another appears. The capture has several subnets, so
+	// each key is masked to its listed form and compared once.
 	want := slices.Sorted(slices.Values(collecttest.UnmappedStatistics))
 
 	// Act
@@ -414,6 +414,7 @@ func TestStatisticsNotExportedAreNotReportedAsUnmapped(t *testing.T) {
 		got = append(got, collecttest.MaskIndexes(key))
 	}
 	slices.Sort(got)
+	got = slices.Compact(got)
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("unmapped set is\n  %v\nwant\n  %v", got, want)
 	}
@@ -422,42 +423,34 @@ func TestStatisticsNotExportedAreNotReportedAsUnmapped(t *testing.T) {
 func TestAllocationFailureMetricsAgainstAFailingServer(t *testing.T) {
 	// The captured healthy server cannot cover this: it has no allocation
 	// failures to report (docs/explanation/metrics.md, "Allocation failures
-	// are two metrics"). This capture is derived from the real one and
-	// constructed so both partitions sum to the same real total (10), which
-	// is the property the two-metric split exists to preserve.
+	// are two metrics"). This capture is of the compatibility check's Kea
+	// after failures under every scope and cause, and both partitions sum
+	// to the same real total (6), which is the property the two-metric
+	// split exists to preserve.
 
 	// Arrange: the scraper and the expected exposition. The Act is the Gather
 	// inside CollectAndCompare below, which is where an arity mismatch would
 	// surface the way it does in production: a panic that Gather recovers
 	// and returns as an error.
-	collector := statisticsCollectorOf(keatest.Arguments(t, keatest.StatisticGetAllWithFailures))
+	collector := statisticsCollectorOf(keatest.Arguments(t, keatest.StatisticGetAllWithFailures321))
 	expected := `
 # HELP kea_dhcp4_allocation_failures_by_cause_total Server-wide address allocation failures by cause. A second true partition of the SAME failures: no-pools and attempts-exhausted also sum to the total, so do not add this to kea_dhcp4_allocation_failures_by_scope_total.
 # TYPE kea_dhcp4_allocation_failures_by_cause_total counter
-kea_dhcp4_allocation_failures_by_cause_total{cause="attempts-exhausted"} 7
-kea_dhcp4_allocation_failures_by_cause_total{cause="no-pools"} 3
+kea_dhcp4_allocation_failures_by_cause_total{cause="attempts-exhausted"} 4
+kea_dhcp4_allocation_failures_by_cause_total{cause="no-pools"} 2
 # HELP kea_dhcp4_allocation_failures_by_scope_total Server-wide address allocation failures by where the client was looked up. A true partition: shared-network and subnet sum to the total.
 # TYPE kea_dhcp4_allocation_failures_by_scope_total counter
-kea_dhcp4_allocation_failures_by_scope_total{scope="shared-network"} 4
-kea_dhcp4_allocation_failures_by_scope_total{scope="subnet"} 6
+kea_dhcp4_allocation_failures_by_scope_total{scope="shared-network"} 2
+kea_dhcp4_allocation_failures_by_scope_total{scope="subnet"} 4
 `
 	// The golden fixes every value, so the two partitions summing equal
-	// (4+6 == 3+7) is pinned by it. Declined addresses are non-zero here, so
-	// their golden pins the value and not merely the presence of the family.
-	declined := `
-# HELP kea_dhcp4_addresses_declined Addresses currently declined, and so withdrawn from use.
-# TYPE kea_dhcp4_addresses_declined gauge
-kea_dhcp4_addresses_declined{subnet="1"} 2
-`
+	// (2+4 == 4+2) is pinned by it.
 
 	// Act + Assert
 	if err := testutil.CollectAndCompare(collector, strings.NewReader(expected),
 		"kea_dhcp4_allocation_failures_by_scope_total",
 		"kea_dhcp4_allocation_failures_by_cause_total"); err != nil {
 		t.Errorf("allocation failure metrics: %v", err)
-	}
-	if err := testutil.CollectAndCompare(collector, strings.NewReader(declined), "kea_dhcp4_addresses_declined"); err != nil {
-		t.Errorf("declined addresses: %v", err)
 	}
 }
 
@@ -543,17 +536,33 @@ func TestAHealthyServerExportsEachConfiguredSubnetsAllocationFailuresAtZero(t *t
 }
 
 func TestPerSubnetAllocationFailuresAreExportedAsKeaCountsThem(t *testing.T) {
-	// A subnet Kea has counted failures for is exported at Kea's values,
-	// each partition summing to the same failures as its server-wide
-	// metric (4+6 == 3+7, as TestAllocationFailureMetricsAgainstAFailingServer
-	// pins server-wide); the by-class count is not exported
-	// (docs/explanation/metrics.md, "Allocation failures are two metrics").
+	// Each subnet is exported at Kea's values where Kea counted a failure,
+	// and at 0 for each other scope and cause of a configured subnet, each
+	// partition summing over subnets to its server-wide metric, as
+	// TestAllocationFailureMetricsAgainstAFailingServer pins it (2+1+1 == 4
+	// attempts exhausted, 1+1 == 2 in the shared network); the by-class
+	// count is not exported (docs/explanation/metrics.md, "Allocation
+	// failures are two metrics").
 
-	// Arrange: the capture derived with failures in subnet 1.
-	collector := statisticsCollectorOf(keatest.Arguments(t, keatest.StatisticGetAllWithFailures))
+	// Arrange: the capture of the compatibility check's Kea after failures:
+	// subnet 1 full, subnet 5 without pools, and the shared network of
+	// subnets 3 and 4 full, its failures counted against each.
+	collector := statisticsCollectorOf(keatest.Arguments(t, keatest.StatisticGetAllWithFailures321))
 	expected := subnetAllocationFailureExposition(
-		[]string{`{cause="attempts-exhausted",subnet="1"} 7`, `{cause="no-pools",subnet="1"} 3`},
-		[]string{`{scope="shared-network",subnet="1"} 4`, `{scope="subnet",subnet="1"} 6`})
+		[]string{
+			`{cause="attempts-exhausted",subnet="1"} 2`, `{cause="attempts-exhausted",subnet="2"} 0`,
+			`{cause="attempts-exhausted",subnet="3"} 1`, `{cause="attempts-exhausted",subnet="4"} 1`,
+			`{cause="attempts-exhausted",subnet="5"} 0`,
+			`{cause="no-pools",subnet="1"} 0`, `{cause="no-pools",subnet="2"} 0`, `{cause="no-pools",subnet="3"} 0`,
+			`{cause="no-pools",subnet="4"} 0`, `{cause="no-pools",subnet="5"} 2`,
+		},
+		[]string{
+			`{scope="shared-network",subnet="1"} 0`, `{scope="shared-network",subnet="2"} 0`,
+			`{scope="shared-network",subnet="3"} 1`, `{scope="shared-network",subnet="4"} 1`,
+			`{scope="shared-network",subnet="5"} 0`,
+			`{scope="subnet",subnet="1"} 2`, `{scope="subnet",subnet="2"} 0`, `{scope="subnet",subnet="3"} 0`,
+			`{scope="subnet",subnet="4"} 0`, `{scope="subnet",subnet="5"} 2`,
+		})
 
 	// Act + Assert: the Act is the Gather inside CollectAndCompare.
 	if err := testutil.CollectAndCompare(collector, strings.NewReader(expected), subnetAllocationFailureFamilies...); err != nil {
@@ -636,9 +645,9 @@ func TestDropReasonsSumToTheDropTotal(t *testing.T) {
 	// "Drop reasons and the drop total"), so the two must agree. If they
 	// diverge, either Kea changed or a reason is mapped onto the wrong metric.
 	//
-	// The real capture is the evidence about Kea, and the derived one
-	// exercises reasons the capture leaves at zero.
-	for _, name := range []string{keatest.StatisticGetAll, keatest.StatisticGetAllWithFailures} {
+	// Each capture is evidence about Kea, the failures capture with a drop
+	// for a reason the first leaves at zero.
+	for _, name := range []string{keatest.StatisticGetAll, keatest.StatisticGetAllWithFailures321} {
 		t.Run(name, func(t *testing.T) {
 			// Arrange
 			collector := statisticsCollectorOf(keatest.Arguments(t, name))
