@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -24,26 +25,10 @@ import (
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
+	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	dto "github.com/prometheus/client_model/go"
 )
-
-// The keys Kea counts a failed allocation under, after subnet[N]., each also
-// counted server-wide under the same name: by scope, as a subnet outside any
-// shared network or as a shared network; by cause, as attempts exhausted or
-// as no pools; and by client class.
-const (
-	failedInSubnet        = "v4-allocation-fail-subnet"
-	failedInSharedNetwork = "v4-allocation-fail-shared-network"
-	failedAfterAttempts   = "v4-allocation-fail"
-	failedWithNoPools     = "v4-allocation-fail-no-pools"
-	failedByClass         = "v4-allocation-fail-classes"
-)
-
-// allocationFailureKeys are every key Kea counts a failed allocation under.
-var allocationFailureKeys = []string{
-	failedInSubnet, failedInSharedNetwork, failedAfterAttempts, failedWithNoPools, failedByClass,
-}
 
 // exportedFailureFamilies are the exporter's per-subnet allocation-failure
 // families, each with the label it partitions the failures by, and
@@ -56,10 +41,10 @@ var (
 		"kea_dhcp4_allocation_failures_by_subnet_and_cause_total": "cause",
 	}
 	exportedFailureKeys = map[string]string{
-		"subnet":             failedInSubnet,
-		"shared-network":     failedInSharedNetwork,
-		"attempts-exhausted": failedAfterAttempts,
-		"no-pools":           failedWithNoPools,
+		"subnet":             keatest.FailedInSubnet,
+		"shared-network":     keatest.FailedInSharedNetwork,
+		"attempts-exhausted": keatest.FailedAfterAttempts,
+		"no-pools":           keatest.FailedWithNoPools,
 	}
 )
 
@@ -196,8 +181,8 @@ func relayOf(t *testing.T, subnet pooledSubnet) net.IP {
 // given ID in stats, by key.
 func subnetFailures(stats map[string]sample, id int) map[string]sample {
 	failures := map[string]sample{}
-	for _, key := range allocationFailureKeys {
-		if value, ok := stats[subnetKey(id, key)]; ok {
+	for _, key := range keatest.AllocationFailures() {
+		if value, ok := stats[keatest.SubnetKey(id, key)]; ok {
 			failures[key] = value
 		}
 	}
@@ -218,7 +203,11 @@ func exportedFailures(t *testing.T, families []*dto.MetricFamily) map[string]flo
 			if !known {
 				t.Fatalf("%s has the %s %q, which stands for no Kea key", family, label, labels[label])
 			}
-			exported[fmt.Sprintf("subnet[%s].%s", labels["subnet"], key)] = promtest.SampleValue(metric)
+			subnetID, err := strconv.Atoi(labels["subnet"])
+			if err != nil {
+				t.Fatalf("%s has the subnet %q, which is not a subnet ID", family, labels["subnet"])
+			}
+			exported[keatest.SubnetKey(subnetID, key)] = promtest.SampleValue(metric)
 		}
 	}
 	return exported
@@ -232,7 +221,7 @@ func wantedFailures(stats map[string]sample, ids []int) map[string]float64 {
 	wanted := map[string]float64{}
 	for _, id := range ids {
 		for _, key := range exportedFailureKeys {
-			wanted[subnetKey(id, key)] = stats[subnetKey(id, key)].value
+			wanted[keatest.SubnetKey(id, key)] = stats[keatest.SubnetKey(id, key)].value
 		}
 	}
 	return wanted
@@ -289,7 +278,7 @@ func sendDiscoverUntil(t *testing.T, conn net.Conn, client *kea.Client, mac stri
 		stats := statistics(t, client)
 		var failures float64
 		for _, id := range ids {
-			failures += stats[subnetKey(id, failedByClass)].value
+			failures += stats[keatest.SubnetKey(id, keatest.FailedByClass)].value
 		}
 		return failures > 0
 	}
@@ -344,14 +333,14 @@ func TestARealKeaCountsAllocationFailuresAsAPerSubnetExportNeeds(t *testing.T) {
 
 		// Assert
 		for _, id := range subnetIDs(subnets) {
-			if _, ok := stats[subnetKey(id, totalAddresses)]; !ok {
+			if _, ok := stats[keatest.SubnetKey(id, keatest.TotalAddresses)]; !ok {
 				t.Errorf("Kea reports no total-addresses for subnet %d, a configured subnet's mark", id)
 			}
 			if failures := subnetFailures(stats, id); len(failures) > 0 {
 				t.Errorf("Kea reports allocation failures for subnet %d before any traffic: %v", id, failures)
 			}
 		}
-		for _, key := range allocationFailureKeys {
+		for _, key := range keatest.AllocationFailures() {
 			if got, ok := stats[key]; !ok || got.value != 0 {
 				t.Errorf("Kea reports the server-wide %s as %v (present %v), want 0 from startup", key, got.value, ok)
 			}
@@ -391,16 +380,16 @@ func TestARealKeaCountsAllocationFailuresAsAPerSubnetExportNeeds(t *testing.T) {
 		failures := subnetFailures(stats, standalone.id)
 
 		// Assert
-		counted := failures[failedInSubnet].value
+		counted := failures[keatest.FailedInSubnet].value
 		if counted <= 0 {
-			t.Fatalf("subnet %d's failures are %v, want %s above 0", standalone.id, failures, failedInSubnet)
+			t.Fatalf("subnet %d's failures are %v, want %s above 0", standalone.id, failures, keatest.FailedInSubnet)
 		}
-		for _, key := range []string{failedAfterAttempts, failedByClass} {
+		for _, key := range []string{keatest.FailedAfterAttempts, keatest.FailedByClass} {
 			if failures[key].value != counted {
 				t.Errorf("subnet %d's %s is %v, want %v, its failures by scope", standalone.id, key, failures[key].value, counted)
 			}
 		}
-		for _, key := range []string{failedInSharedNetwork, failedWithNoPools} {
+		for _, key := range []string{keatest.FailedInSharedNetwork, keatest.FailedWithNoPools} {
 			if got, ok := failures[key]; ok {
 				t.Errorf("subnet %d has %s %v, want none: it is in no shared network and has a pool", standalone.id, key, got.value)
 			}
@@ -419,15 +408,15 @@ func TestARealKeaCountsAllocationFailuresAsAPerSubnetExportNeeds(t *testing.T) {
 		failures := subnetFailures(stats, poolLess.id)
 
 		// Assert
-		counted := failures[failedWithNoPools].value
+		counted := failures[keatest.FailedWithNoPools].value
 		if counted <= 0 {
-			t.Fatalf("the added subnet's failures are %v, want %s above 0", failures, failedWithNoPools)
+			t.Fatalf("the added subnet's failures are %v, want %s above 0", failures, keatest.FailedWithNoPools)
 		}
-		if failures[failedInSubnet].value != counted {
-			t.Errorf("the added subnet's %s is %v, want %v, its failures with no pool", failedInSubnet, failures[failedInSubnet].value, counted)
+		if failures[keatest.FailedInSubnet].value != counted {
+			t.Errorf("the added subnet's %s is %v, want %v, its failures with no pool", keatest.FailedInSubnet, failures[keatest.FailedInSubnet].value, counted)
 		}
-		if got, ok := failures[failedAfterAttempts]; ok {
-			t.Errorf("the added subnet has %s %v, want none: no attempt was made", failedAfterAttempts, got.value)
+		if got, ok := failures[keatest.FailedAfterAttempts]; ok {
+			t.Errorf("the added subnet has %s %v, want none: no attempt was made", keatest.FailedAfterAttempts, got.value)
 		}
 	})
 	t.Run("a_failure_in_a_full_shared_network_counts_against_one_of_its_subnets", func(t *testing.T) {
@@ -451,13 +440,13 @@ func TestARealKeaCountsAllocationFailuresAsAPerSubnetExportNeeds(t *testing.T) {
 		// Assert
 		var inNetwork float64
 		for _, id := range subnetIDs(network) {
-			inNetwork += stats[subnetKey(id, failedInSharedNetwork)].value
-			if got, ok := stats[subnetKey(id, failedInSubnet)]; ok {
-				t.Errorf("subnet %d has %s %v, want none: it is in a shared network", id, failedInSubnet, got.value)
+			inNetwork += stats[keatest.SubnetKey(id, keatest.FailedInSharedNetwork)].value
+			if got, ok := stats[keatest.SubnetKey(id, keatest.FailedInSubnet)]; ok {
+				t.Errorf("subnet %d has %s %v, want none: it is in a shared network", id, keatest.FailedInSubnet, got.value)
 			}
 		}
-		if want := stats[failedInSharedNetwork].value; inNetwork != want || want <= 0 {
-			t.Errorf("the network's subnets have %v %s, want the server-wide %v, above 0", inNetwork, failedInSharedNetwork, want)
+		if want := stats[keatest.FailedInSharedNetwork].value; inNetwork != want || want <= 0 {
+			t.Errorf("the network's subnets have %v %s, want the server-wide %v, above 0", inNetwork, keatest.FailedInSharedNetwork, want)
 		}
 	})
 	t.Run("an_exporter_round_exports_keas_per_subnet_failures", func(t *testing.T) {
@@ -490,13 +479,13 @@ func TestARealKeaCountsAllocationFailuresAsAPerSubnetExportNeeds(t *testing.T) {
 		stats := settledStatistics(t, client)
 
 		// Assert
-		for _, key := range allocationFailureKeys {
+		for _, key := range keatest.AllocationFailures() {
 			if stats[key].value <= 0 {
 				t.Errorf("Kea's server-wide %s is %v, want above 0: the subtests above count every key", key, stats[key].value)
 			}
 			var sum float64
 			for _, id := range everyID {
-				sum += stats[subnetKey(id, key)].value
+				sum += stats[keatest.SubnetKey(id, key)].value
 			}
 			if sum != stats[key].value {
 				t.Errorf("the per-subnet %s add up to %v, want the server-wide %v", key, sum, stats[key].value)
@@ -513,7 +502,7 @@ func TestARealKeaCountsAllocationFailuresAsAPerSubnetExportNeeds(t *testing.T) {
 
 		// Arrange
 		before := settledStatistics(t, client)
-		recreated := subnetKey(standalone.id, cumulativeAssigned)
+		recreated := keatest.SubnetKey(standalone.id, keatest.CumulativeAssigned)
 
 		// Act
 		reconfigure(t, client)
@@ -554,7 +543,7 @@ func TestARealKeaCountsAllocationFailuresAsAPerSubnetExportNeeds(t *testing.T) {
 		after := settledStatistics(t, client)
 
 		// Assert
-		if _, ok := after[subnetKey(standalone.id, totalAddresses)]; ok {
+		if _, ok := after[keatest.SubnetKey(standalone.id, keatest.TotalAddresses)]; ok {
 			t.Fatalf("Kea still reports subnet %d's total-addresses after subnet4-del", standalone.id)
 		}
 		if got, want := subnetFailures(after, standalone.id), subnetFailures(before, standalone.id); len(want) == 0 || !maps.Equal(got, want) {

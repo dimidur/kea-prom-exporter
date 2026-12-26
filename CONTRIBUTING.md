@@ -105,7 +105,10 @@ real network lists its clients' MAC addresses and hostnames. So are replies
 about subnets and the configuration: `config-get` returns a whole
 configuration, with any secret it holds. So are statistics after allocation
 failures, which appear only once a lease request fails: the check causes
-them on a Kea of its own, rather than on a production DHCP server. The check
+them on a Kea of its own, rather than on a production DHCP server. So are
+per-pool statistics after a `subnet4-add` and after a full reconfiguration:
+the check configures pools with and without a pool-id and sends those
+commands on a Kea of its own. The check
 saves its replies to its artifacts, as
 [Tests against a real Kea](#tests-against-a-real-kea) describes.
 

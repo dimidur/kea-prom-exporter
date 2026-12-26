@@ -161,24 +161,12 @@ func TestPerPoolStatisticsAreNotDoubleCounted(t *testing.T) {
 	// of other series are not exported").
 
 	// Arrange
-	statistics := keatest.Statistics[json.RawMessage](t, keatest.StatisticGetAll)
-	var perPool int
-	for key := range statistics {
-		if strings.Contains(key, ".pool[") {
-			perPool++
-		}
-	}
-	if perPool == 0 {
+	newest := keatest.NewestValues(t, keatest.StatisticGetAll)
+	if len(keatest.PoolStatistics(newest)) == 0 {
 		t.Fatal("capture lost its per-pool statistics; this guard is now vacuous")
 	}
 	// One assigned-addresses series per configured subnet, never per pool.
-	subnets := map[string]struct{}{}
-	for key := range statistics {
-		if strings.HasPrefix(key, "subnet[") && strings.HasSuffix(key, "].assigned-addresses") {
-			subnets[key[:strings.Index(key, "]")]] = struct{}{}
-		}
-	}
-	wantSeries := len(subnets)
+	wantSeries := len(keatest.SubnetValues(newest, keatest.AssignedAddresses))
 	collector := statisticsCollectorOf(keatest.Arguments(t, keatest.StatisticGetAll))
 
 	// Act

@@ -3,66 +3,14 @@
 package main
 
 // Sending the Kea under test a command and reading its reply, for the
-// compatibility check's own calls beside the exporter's, and Kea's names for
-// the statistics those calls read.
+// compatibility check's own calls beside the exporter's.
 
 import (
 	"encoding/json"
-	"fmt"
 	"testing"
 
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
 )
-
-// Kea's names for statistics it keeps for each subnet, server-wide and for
-// each pool of a subnet: the addresses its pools hold, those assigned, and
-// the counters of addresses assigned, leases reclaimed and declined
-// addresses reclaimed.
-const (
-	totalAddresses     = "total-addresses"
-	assignedAddresses  = "assigned-addresses"
-	cumulativeAssigned = "cumulative-assigned-addresses"
-	reclaimedLeases    = "reclaimed-leases"
-	reclaimedDeclined  = "reclaimed-declined-addresses"
-)
-
-// subnetKeyFormat is how Kea names a statistic of a subnet, subnet[N].<key>,
-// and poolKeyFormat how it names, inside that key, a statistic of the pools
-// of one pool-id, pool[P].<key>. Both write keys and read them back.
-const (
-	subnetKeyFormat = "subnet[%d].%s"
-	poolKeyFormat   = "pool[%d].%s"
-)
-
-// subnetKey is Kea's name for the statistic key of the subnet with the
-// given ID.
-func subnetKey(id int, key string) string {
-	return fmt.Sprintf(subnetKeyFormat, id, key)
-}
-
-// poolKey is Kea's name for the statistic key of the pools with the given
-// pool-id in the subnet with the given ID.
-func poolKey(subnetID, poolID int, key string) string {
-	return subnetKey(subnetID, fmt.Sprintf(poolKeyFormat, poolID, key))
-}
-
-// readSubnetKey returns the subnet ID and the key of name, a statistic of a
-// subnet as subnetKey writes it, and whether name is one.
-func readSubnetKey(name string) (int, string, bool) {
-	var id int
-	var key string
-	read, err := fmt.Sscanf(name, subnetKeyFormat, &id, &key)
-	return id, key, read == 2 && err == nil
-}
-
-// readPoolKey returns the pool-id and the key of name, a subnet statistic's
-// key as poolKey writes it inside subnetKey's, and whether name is one.
-func readPoolKey(name string) (int, string, bool) {
-	var poolID int
-	var key string
-	read, err := fmt.Sscanf(name, poolKeyFormat, &poolID, &key)
-	return poolID, key, read == 2 && err == nil
-}
 
 // addSubnet adds subnet to Kea through client with subnet4-add.
 func addSubnet(t *testing.T, client *kea.Client, subnet subnetDefinition) {
@@ -134,6 +82,15 @@ func statistics(t *testing.T, client *kea.Client) map[string]sample {
 		}
 	}
 	return samples
+}
+
+// sampleValues returns the value of each of stats, by key.
+func sampleValues(stats map[string]sample) map[string]float64 {
+	values := make(map[string]float64, len(stats))
+	for key, newest := range stats {
+		values[key] = newest.value
+	}
+	return values
 }
 
 // decodeInto decodes arguments, the arguments of command's reply, into a

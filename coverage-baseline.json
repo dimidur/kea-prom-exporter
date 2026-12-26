@@ -266,6 +266,12 @@
     "internal/kea/keatest/samples.go": {
       "statements": 95
     },
+    "internal/kea/keatest/statistic_keys.go": {
+      "statements": 95
+    },
+    "internal/kea/keatest/subnet_statistics.go": {
+      "statements": 95
+    },
     "internal/kea/keatest/transport.go": {
       "statements": 95
     },

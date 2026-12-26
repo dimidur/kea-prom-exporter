@@ -17,6 +17,7 @@ import (
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
+	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 )
 
 // The pool-ids of the per-pool check's pools: noPoolID, under which Kea
@@ -104,7 +105,7 @@ const leasesUnderNoPoolID = 2
 
 // poolCounters are the per-pool statistics Kea counts up from 0, as it does
 // the subnet's statistics of the same names.
-var poolCounters = []string{cumulativeAssigned, reclaimedLeases, reclaimedDeclined}
+var poolCounters = []string{keatest.CumulativeAssigned, keatest.ReclaimedLeases, keatest.ReclaimedDeclined}
 
 // poolsKeaConfig returns keaConfig with the subnet_cmds hook, poolsSubnets in
 // place of its subnets and shared networks, and its leases persisted, for the
@@ -119,50 +120,11 @@ func poolsKeaConfig(t *testing.T) []byte {
 	})
 }
 
-// poolValues returns, by pool-id, the value stats holds for key of each pool
-// of the subnet with the given ID.
-func poolValues(stats map[string]sample, subnetID int, key string) map[int]float64 {
-	values := map[int]float64{}
-	for name, value := range stats {
-		id, subnetStatistic, isSubnet := readSubnetKey(name)
-		poolID, poolStatistic, isPool := readPoolKey(subnetStatistic)
-		if isSubnet && id == subnetID && isPool && poolStatistic == key {
-			values[poolID] = value.value
-		}
-	}
-	return values
-}
-
-// capacityMultiples returns, by subnet ID, for each subnet stats holds a
-// total-addresses for, how many times over its pools' total-addresses count
-// it: 1 when they add up to the subnet's own. A subnet whose total-addresses
-// is 0 cannot be compared with its pools, so it fails t and is left out.
-func capacityMultiples(t *testing.T, stats map[string]sample) map[int]float64 {
-	t.Helper()
-	multiples := map[int]float64{}
-	for name, total := range stats {
-		id, key, isSubnet := readSubnetKey(name)
-		if !isSubnet || key != totalAddresses {
-			continue
-		}
-		if total.value == 0 {
-			t.Errorf("subnet %d has %s 0, so its pools' capacity cannot be compared with it", id, totalAddresses)
-			continue
-		}
-		var pools float64
-		for _, capacity := range poolValues(stats, id, totalAddresses) {
-			pools += capacity
-		}
-		multiples[id] = pools / total.value
-	}
-	return multiples
-}
-
 // assertCapacityMultiples checks that the pools of each subnet in stats count
 // the subnet's own capacity as many times over as want says, by subnet ID.
 func assertCapacityMultiples(t *testing.T, stats map[string]sample, want map[int]float64) {
 	t.Helper()
-	if got := capacityMultiples(t, stats); !maps.Equal(got, want) {
+	if got := keatest.CapacityMultiples(t, sampleValues(stats)); !maps.Equal(got, want) {
 		t.Errorf("the subnets' pool capacities count their own %v times over, by subnet ID; want %v", got, want)
 	}
 }
@@ -172,13 +134,14 @@ func assertCapacityMultiples(t *testing.T, stats map[string]sample, want map[int
 // assigned addresses it lists.
 func assertAssigned(t *testing.T, stats map[string]sample, wantPools map[int]map[int]float64, wantSubnets map[int]float64) {
 	t.Helper()
+	values := sampleValues(stats)
 	for id, want := range wantPools {
-		if got := poolValues(stats, id, assignedAddresses); !maps.Equal(got, want) {
+		if got := keatest.PoolValues(values, id, keatest.AssignedAddresses); !maps.Equal(got, want) {
 			t.Errorf("subnet %d's pools have %v assigned by pool-id, want %v", id, got, want)
 		}
 	}
 	for id, want := range wantSubnets {
-		if got := stats[subnetKey(id, assignedAddresses)].value; got != want {
+		if got := stats[keatest.SubnetKey(id, keatest.AssignedAddresses)].value; got != want {
 			t.Errorf("subnet %d has %v assigned, want %v", id, got, want)
 		}
 	}
@@ -189,7 +152,7 @@ func assertAssigned(t *testing.T, stats map[string]sample, wantPools map[int]map
 // stats holds for other pool-ids.
 func assertConfiguredPools(t *testing.T, stats map[string]sample, subnetID int, want map[int]float64) {
 	t.Helper()
-	assigned := poolValues(stats, subnetID, assignedAddresses)
+	assigned := keatest.PoolValues(sampleValues(stats), subnetID, keatest.AssignedAddresses)
 	got := map[int]float64{}
 	for poolID := range want {
 		got[poolID] = assigned[poolID]
@@ -204,7 +167,7 @@ func assertConfiguredPools(t *testing.T, stats map[string]sample, subnetID int, 
 // once.
 func requireCountedAgain(t *testing.T, client *kea.Client, subnetID int) {
 	t.Helper()
-	if multiples := capacityMultiples(t, statistics(t, client)); multiples[subnetID] <= 1 {
+	if multiples := keatest.CapacityMultiples(t, sampleValues(statistics(t, client))); multiples[subnetID] <= 1 {
 		t.Fatalf("Kea does not count subnet %d's pools again (%v), so this property was not exercised", subnetID, multiples)
 	}
 }
@@ -249,7 +212,7 @@ func TestARealKeaCountsPerPoolStatisticsAsAPerPoolExportNeeds(t *testing.T) {
 
 		// Assert
 		for id, wantPools := range want {
-			if got := poolValues(stats, id, totalAddresses); !maps.Equal(got, wantPools) {
+			if got := keatest.PoolValues(sampleValues(stats), id, keatest.TotalAddresses); !maps.Equal(got, wantPools) {
 				t.Errorf("subnet %d's pool capacities are %v by pool-id, want %v", id, got, wantPools)
 			}
 		}
@@ -353,7 +316,7 @@ func TestARealKeaCountsPerPoolStatisticsAsAPerPoolExportNeeds(t *testing.T) {
 			unnumberedPoolsSubnetID: 1, numberedPoolsSubnetID: 1, addedSubnet.ID: 1, networkSubnet.ID: 1,
 		}
 		requireCountedAgain(t, client, unnumberedPoolsSubnetID)
-		orphan := poolKey(numberedPoolsSubnetID, noPoolID, assignedAddresses)
+		orphan := keatest.PoolKey(numberedPoolsSubnetID, noPoolID, keatest.AssignedAddresses)
 		before := statistics(t, client)
 		if _, ok := before[orphan]; !ok {
 			t.Fatalf("Kea reports no %s, so this property was not exercised", orphan)
@@ -417,11 +380,11 @@ func TestARealKeaCountsPerPoolStatisticsAsAPerPoolExportNeeds(t *testing.T) {
 		assertCapacityMultiples(t, stats, wantMultiples)
 		assertAssigned(t, stats, wantUnnumbered, wantSubnets)
 		assertConfiguredPools(t, stats, numberedPoolsSubnetID, recountedNumberedPools)
-		if _, ok := stats[poolKey(numberedPoolsSubnetID, noPoolID, assignedAddresses)]; !ok {
-			t.Errorf("subnet %d has no %s for pool-id 0, want the leases that hold no pool-id of it counted there", numberedPoolsSubnetID, assignedAddresses)
+		if _, ok := stats[keatest.PoolKey(numberedPoolsSubnetID, noPoolID, keatest.AssignedAddresses)]; !ok {
+			t.Errorf("subnet %d has no %s for pool-id 0, want the leases that hold no pool-id of it counted there", numberedPoolsSubnetID, keatest.AssignedAddresses)
 		}
-		if capacity, ok := stats[poolKey(numberedPoolsSubnetID, noPoolID, totalAddresses)]; ok {
-			t.Errorf("subnet %d has %s %v for pool-id 0, which no pool of it has", numberedPoolsSubnetID, totalAddresses, capacity.value)
+		if capacity, ok := stats[keatest.PoolKey(numberedPoolsSubnetID, noPoolID, keatest.TotalAddresses)]; ok {
+			t.Errorf("subnet %d has %s %v for pool-id 0, which no pool of it has", numberedPoolsSubnetID, keatest.TotalAddresses, capacity.value)
 		}
 	})
 	t.Run("a_pool_id_without_pools_counts_its_leases_again_on_every_full_reconfiguration", func(t *testing.T) {
@@ -434,7 +397,7 @@ func TestARealKeaCountsPerPoolStatisticsAsAPerPoolExportNeeds(t *testing.T) {
 
 		// Arrange
 		before := statistics(t, client)
-		orphan := poolKey(numberedPoolsSubnetID, noPoolID, assignedAddresses)
+		orphan := keatest.PoolKey(numberedPoolsSubnetID, noPoolID, keatest.AssignedAddresses)
 		if _, ok := before[orphan]; !ok {
 			t.Fatalf("Kea reports no %s, so this property was not exercised", orphan)
 		}
@@ -475,7 +438,7 @@ func TestARealKeaCountsPerPoolStatisticsAsAPerPoolExportNeeds(t *testing.T) {
 		for subnetID, poolIDs := range pools {
 			for _, poolID := range poolIDs {
 				for _, counter := range poolCounters {
-					key := poolKey(subnetID, poolID, counter)
+					key := keatest.PoolKey(subnetID, poolID, counter)
 					was, wasThere := before[key]
 					now, isThere := after[key]
 					if !wasThere || !isThere || now.at == was.at || now.value != 0 {
