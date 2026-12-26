@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/dimidur/kea-prom-exporter/internal/tbtest"
 )
@@ -75,75 +74,13 @@ func TestFirstArgumentsRefusesAReplyWithNoneToGive(t *testing.T) {
 	}
 }
 
-func TestCapturesKeepKeasSampleShape(t *testing.T) {
-	// Kea records one sample per increment, capped at 20, newest first. The
-	// derived capture was hand-checked against that rule once; this keeps it
-	// true through the next edit, which is the point at which a capture
-	// quietly stops resembling the daemon.
-	for _, name := range []string{StatisticGetAll, StatisticGetAllWithFailures} {
-		t.Run(name, func(t *testing.T) {
-			// Arrange: the exceptions are gauges, inherited unmodified from
-			// the real capture, where they also break the rule; then the
-			// capture's samples.
-			gauges := map[string]bool{
-				"subnet[1].pool[0].assigned-addresses": true,
-				"subnet[1].pool[0].total-addresses":    true,
-				"subnet[1].total-addresses":            true,
-				"declined-addresses":                   true,
-			}
-			samplesFor := func(value int) int { return min(value+1, 20) }
-			statistics := Statistics[[][]json.RawMessage](t, name)
-
-			// Act + Assert
-			for key, samples := range statistics {
-				if len(samples) == 0 {
-					t.Errorf("%s: no samples", key)
-					continue
-				}
-				var previous time.Time
-				for i, sample := range samples {
-					var stamp string
-					if err := json.Unmarshal(sample[1], &stamp); err != nil {
-						t.Errorf("%s sample %d: timestamp is not a string: %v", key, i, err)
-						continue
-					}
-					at, err := time.Parse("2006-01-02 15:04:05.999999", stamp)
-					if err != nil {
-						t.Errorf("%s sample %d: unparseable timestamp %q", key, i, stamp)
-						continue
-					}
-					if i > 0 && !at.Before(previous) {
-						t.Errorf("%s sample %d: %v is not older than the previous sample %v; Kea reports newest first",
-							key, i, at, previous)
-					}
-					previous = at
-				}
-
-				if gauges[key] {
-					continue
-				}
-				var value int
-				// A string (including a duration), a float, or a negative
-				// value has no sample count to check.
-				if err := json.Unmarshal(samples[0][0], &value); err != nil || value < 0 {
-					continue
-				}
-				if len(samples) != samplesFor(value) {
-					t.Errorf("%s has %d samples for value %d, want %d; Kea records one sample per increment capped at 20",
-						key, len(samples), value, samplesFor(value))
-				}
-			}
-		})
-	}
-}
-
 func TestDropReasonsPartitionTheDropTotalOnEveryCapture(t *testing.T) {
-	// The drop reasons sum to the total on every capture, real and derived,
-	// including a hot-standby standby that drops every packet. Between
-	// packets received and the typed counters, the only relation asserted is
-	// that the typed counters never exceed packets received
-	// (docs/explanation/metrics.md, "Drop reasons and the drop total").
-	for _, name := range []string{StatisticGetAll, StatisticGetAllWithFailures, StatisticGetAllStandby} {
+	// The drop reasons sum to the total on every capture, including a
+	// hot-standby standby that drops every packet. Between packets received
+	// and the typed counters, the only relation asserted is that the typed
+	// counters never exceed packets received (docs/explanation/metrics.md,
+	// "Drop reasons and the drop total").
+	for _, name := range []string{StatisticGetAll, StatisticGetAllWithFailures321, StatisticGetAllStandby} {
 		t.Run(name, func(t *testing.T) {
 			// Arrange
 			reasons := []string{
@@ -178,28 +115,36 @@ func TestDropReasonsPartitionTheDropTotalOnEveryCapture(t *testing.T) {
 	}
 }
 
-func TestTheFailuresCaptureCarriesThePerSubnetAllocationFailKeys(t *testing.T) {
-	// The derived capture exists for the subnet[N].v4-allocation-fail* keys,
-	// which a healthy capture lacks (docs/explanation/metrics.md, "Allocation
-	// failures are two metrics"). This package guarantees the content of
-	// its captures, so a test that relies on these keys fails here, naming
-	// the capture, rather than far away in what the exporter makes of it.
+func TestTheFailuresCaptureCarriesAFailureUnderEveryKey(t *testing.T) {
+	// The failures capture exists for the subnet[N].v4-allocation-fail* keys,
+	// which a healthy capture lacks (docs/explanation/metrics.md,
+	// "Per-subnet allocation failures start at 0"), each scope and cause
+	// in some subnet. This package guarantees the content of its captures,
+	// so a test that relies on these keys fails here, naming the capture,
+	// rather than far away in what the exporter makes of it.
 
 	// Arrange
-	statistics := Statistics[json.RawMessage](t, StatisticGetAllWithFailures)
+	statistics := Statistics[json.RawMessage](t, StatisticGetAllWithFailures321)
+	suffixes := []string{
+		".v4-allocation-fail-subnet", ".v4-allocation-fail-shared-network",
+		".v4-allocation-fail", ".v4-allocation-fail-no-pools", ".v4-allocation-fail-classes",
+	}
 
 	// Act
-	var perSubnetFailures int
+	counted := map[string]float64{}
 	for key := range statistics {
-		if strings.HasPrefix(key, "subnet[") && strings.Contains(key, "v4-allocation-fail") {
-			perSubnetFailures++
+		for _, suffix := range suffixes {
+			if strings.HasPrefix(key, "subnet[") && strings.HasSuffix(key, suffix) {
+				counted[suffix] += newestValue(t, statistics, StatisticGetAllWithFailures321, key)
+			}
 		}
 	}
 
 	// Assert
-	if perSubnetFailures != 5 {
-		t.Errorf("capture has %d subnet[N].v4-allocation-fail* keys, want 5; without them it covers nothing the real capture does not",
-			perSubnetFailures)
+	for _, suffix := range suffixes {
+		if counted[suffix] <= 0 {
+			t.Errorf("capture counts no failure under subnet[N]%s; without one it covers nothing the real capture does not", suffix)
+		}
 	}
 }
 

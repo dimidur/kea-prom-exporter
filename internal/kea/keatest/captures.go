@@ -24,13 +24,18 @@ import (
 
 // The captures, by file name under testdata/.
 const (
-	StatisticGetAll             = "statistic-get-all.json"
-	StatisticGetAllWithFailures = "statistic-get-all-with-failures.json"
-	StatisticGetAllStandby      = "statistic-get-all-standby.json"
-	StatusGet                   = "status-get.json"
-	StatusGetNoHA               = "status-get-no-ha.json"
-	StatusGetPartnerDown        = "status-get-partner-down.json"
-	StatusGetStandby            = "status-get-standby.json"
+	StatisticGetAll        = "statistic-get-all.json"
+	StatisticGetAllStandby = "statistic-get-all-standby.json"
+	// Kea 3.2.1's statistic-get-all from the compatibility check's Kea of
+	// TestARealKeaCountsAllocationFailuresAsAPerSubnetExportNeeds, after its
+	// failures: subnet 1's by subnet and attempts exhausted, the pool-less
+	// subnet 5's by subnet and no pools, a shared network's in each of its
+	// subnets 3 and 4, and one dropped packet.
+	StatisticGetAllWithFailures321 = "statistic-get-all-with-failures-3.2.1.json"
+	StatusGet                      = "status-get.json"
+	StatusGetNoHA                  = "status-get-no-ha.json"
+	StatusGetPartnerDown           = "status-get-partner-down.json"
+	StatusGetStandby               = "status-get-standby.json"
 	// Kea 3.2.1's replies to lease4-get-page over the compatibility check's
 	// leases, three a page: the first page, which is full; the last, which
 	// is short; and the empty page after it.
