@@ -12,7 +12,9 @@ import (
 
 // FutureStatistics stand in for statistics a later Kea release adds: no Kea
 // reports them, so the exporter has no mapping for them.
-var FutureStatistics = []string{"some-future-statistic", "subnet[1].some-future-thing"}
+var FutureStatistics = []string{
+	"some-future-statistic", "subnet[1].some-future-thing", "subnet[1].pool[0].some-future-thing",
+}
 
 // DriftedStatistics is the arguments of the healthy statistic-get-all capture
 // with FutureStatistics added: what a Kea newer than the one supported

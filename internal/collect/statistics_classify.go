@@ -4,15 +4,11 @@ package collect
 // classification, from the table that form is looked up in.
 //
 // One reason to change: the forms Kea writes statistic names in (`name`,
-// `subnet[N].<suffix>`, `subnet[N].pool[M].<suffix>`,
+// `subnet[N].<suffix>`, `subnet[N].pool[P].<suffix>`,
 // `pkt4-<op><suffix>`). What each name is exported as lives in
-// statistics_mapping.go, except the per-pool form, which this file drops
-// whole.
+// statistics_mapping.go.
 
-import (
-	"slices"
-	"strings"
-)
+import "strings"
 
 // statisticTreatment is what this exporter does with a statistic.
 type statisticTreatment int
@@ -48,9 +44,7 @@ var (
 // never returns an error: an unrecognised key is classified unmapped.
 func classifyStatistic(key string) statisticClassification {
 	if entry, ok := exactStatisticNames[key]; ok {
-		// Cloned: the table's slice is shared, and an in-place write to the
-		// labels, such as an index assignment, would corrupt it process-wide.
-		return statisticClassificationOf(entry.metric, slices.Clone(entry.fixedLabels))
+		return entry.classifiedWith()
 	}
 	if strings.HasPrefix(key, "subnet[") {
 		return classifySubnetStatistic(key)
@@ -71,34 +65,55 @@ func statisticClassificationOf(target *statisticMetric, labels []string) statist
 	return statisticClassification{treatment: statisticTreatmentExported, metric: target, labels: labels}
 }
 
-// classifySubnetStatistic handles `subnet[N].<suffix>`, and recognises then
-// drops the `subnet[N].pool[M].<suffix>` form Kea 3.x reports alongside it.
+// classifiedWith is the classification of a statistic mapping maps, labelled
+// with leading and then the mapping's fixed labels. The labels are a new
+// slice, never the table's: the table is shared, and an in-place write to
+// them, such as an index assignment, would corrupt it process-wide.
+func (mapping statisticMapping) classifiedWith(leading ...string) statisticClassification {
+	return statisticClassificationOf(mapping.metric, append(leading, mapping.fixedLabels...))
+}
+
+// classifySubnetStatistic handles `subnet[N].<suffix>`, and the
+// `subnet[N].pool[P].<suffix>` form Kea 3.x reports alongside it.
 func classifySubnetStatistic(key string) statisticClassification {
-	// A malformed key is unmapped rather than silently skipped: it means Kea
-	// emitted a shape this parser does not understand, which is exactly the
-	// drift the unmapped path exists to surface (docs/explanation/metrics.md,
-	// "Defensive choices"). The ID ends at the first "]", and a "." must follow
-	// it.
-	subnetID, afterID, closed := strings.Cut(strings.TrimPrefix(key, "subnet["), "]")
-	rest, dotted := strings.CutPrefix(afterID, ".")
-	if !closed || !dotted {
+	// A malformed key is unmapped rather than skipped: it is a shape Kea did
+	// not write before, so it is counted (docs/explanation/metrics.md,
+	// "Statistics the exporter cannot export"), and a malformed subnet key
+	// read as the statistic it resembles would duplicate that statistic's
+	// series ("Defensive choices").
+	subnetID, rest, ok := cutIndexed(key, "subnet[")
+	if !ok {
 		return unmappedStatistic
 	}
-
-	// Per-pool keys are dropped (docs/explanation/metrics.md, "Totals of other
-	// series are not exported"). This also swallows unrecognised per-pool
-	// suffixes, the one place notExportedStatistic is broader than a
-	// considered omission.
-	if strings.HasPrefix(rest, "pool[") {
-		return notExportedStatistic
+	if poolID, suffix, isPool := cutIndexed(rest, "pool["); isPool {
+		return classifyPoolStatistic(subnetID, poolID, suffix)
 	}
 	if entry, ok := subnetSuffixes[rest]; ok {
 		// subnetID may be empty for a malformed `subnet[]` key. The label is
-		// still emitted, because the metric has one either way. A new slice,
-		// so the labels never share the table's.
-		return statisticClassificationOf(entry.metric, append([]string{subnetID}, entry.fixedLabels...))
+		// still emitted, because the metric has one either way.
+		return entry.classifiedWith(subnetID)
 	}
 	return unmappedStatistic
+}
+
+// classifyPoolStatistic handles the statistic suffix of the pools of
+// pool-id poolID in the subnet with the ID subnetID; one poolSuffixes does
+// not cover is unmapped.
+func classifyPoolStatistic(subnetID, poolID, suffix string) statisticClassification {
+	if entry, ok := poolSuffixes[suffix]; ok {
+		return entry.classifiedWith(subnetID, poolID)
+	}
+	return unmappedStatistic
+}
+
+// cutIndexed returns the index and the rest of key, a statistic name made of
+// prefix, such as "subnet[", an index closed by "]", a "." and the rest, and
+// whether key is one. The index ends at the first "]", and may be empty.
+func cutIndexed(key, prefix string) (index, rest string, ok bool) {
+	afterPrefix, prefixed := strings.CutPrefix(key, prefix)
+	index, afterIndex, closed := strings.Cut(afterPrefix, "]")
+	rest, dotted := strings.CutPrefix(afterIndex, ".")
+	return index, rest, prefixed && closed && dotted
 }
 
 // subnetStatisticKey is the `subnet[N].<suffix>` key Kea reports the

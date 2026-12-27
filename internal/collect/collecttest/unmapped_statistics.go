@@ -8,7 +8,7 @@ package collecttest
 import "regexp"
 
 // UnmappedStatistics are the statistics a stock Kea reports that the exporter
-// does not map yet, with the subnet index written as [N]: none, on the
+// does not map yet, with each index written as [N]: none, on the
 // supported Kea with no hook that reports statistics of its own. A statistic
 // in neither this list nor the mapping tables is one a Kea release added.
 var UnmappedStatistics = []string{}

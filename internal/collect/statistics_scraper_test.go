@@ -157,8 +157,8 @@ func TestUndecodableStatisticsFailTheScrape(t *testing.T) {
 }
 
 func TestPerPoolStatisticsAreNotDoubleCounted(t *testing.T) {
-	// The per-pool keys must be skipped (docs/explanation/metrics.md, "Totals
-	// of other series are not exported").
+	// The per-pool keys must not be exported (docs/explanation/metrics.md,
+	// "Totals of other series are not exported").
 
 	// Arrange
 	newest := keatest.NewestValues(t, keatest.StatisticGetAll)
