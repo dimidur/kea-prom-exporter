@@ -47,6 +47,7 @@ type options struct {
 	subnetInfoRefreshInterval time.Duration
 
 	allocationFailureZeros bool
+	poolStatistics         bool
 }
 
 // defaultSubnetInfoRefreshInterval is how long after one read of Kea's
@@ -114,6 +115,8 @@ func defineFlags(name string, output io.Writer) (*flag.FlagSet, *options) {
 	opts.allocationFailureZeros = true
 	flags.Var((*toggle)(&opts.allocationFailureZeros), "allocation-failure-zeros",
 		"Export 0 for each scope and cause of a configured subnet's allocation failures until Kea counts a failure under it; false leaves it out until then.")
+	flags.Var((*toggle)(&opts.poolStatistics), "pool-statistics",
+		"Export the statistics of each subnet's pools, by pool-id, as families of their own beside the subnet's.")
 	return flags, opts
 }
 
@@ -151,6 +154,7 @@ func (o *options) collectOptions() (collect.Options, error) {
 		},
 		Statistics: collect.StatisticsOptions{
 			OmitAllocationFailureZeros: !o.allocationFailureZeros,
+			ExportPools:                o.poolStatistics,
 		},
 	}, nil
 }

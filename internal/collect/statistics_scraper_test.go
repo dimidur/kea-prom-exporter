@@ -15,6 +15,7 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 	"github.com/dimidur/kea-prom-exporter/internal/promtest"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	dto "github.com/prometheus/client_model/go"
 )
 
 // Tests for statistics_scraper.go: what each statistic in Kea's reply
@@ -157,8 +158,9 @@ func TestUndecodableStatisticsFailTheScrape(t *testing.T) {
 }
 
 func TestPerPoolStatisticsAreNotDoubleCounted(t *testing.T) {
-	// The per-pool keys must not be exported (docs/explanation/metrics.md,
-	// "Totals of other series are not exported").
+	// The per-pool keys never feed kea_dhcp4_addresses_assigned
+	// (docs/explanation/metrics.md, "Totals of other series are not
+	// exported").
 
 	// Arrange
 	newest := keatest.NewestValues(t, keatest.StatisticGetAll)
@@ -176,6 +178,98 @@ func TestPerPoolStatisticsAreNotDoubleCounted(t *testing.T) {
 	if series := promtest.FamilySize(families, "kea_dhcp4_addresses_assigned"); series != wantSeries {
 		t.Errorf("kea_dhcp4_addresses_assigned has %d series, want %d, one per subnet with per-pool keys excluded",
 			series, wantSeries)
+	}
+}
+
+// reconfiguredPoolSeries are the series of each family of the statistics of
+// a subnet's pools that the reconfigured pools capture yields, by family and
+// then subnet/pool: Kea's value for each configured pool, and none for
+// subnet 2's pool-id 0, which none of its pools has.
+var reconfiguredPoolSeries = map[string]map[string]float64{
+	"kea_dhcp4_addresses_capacity_by_pool":       {"1/0": 15, "2/7": 5, "2/9": 10, "3/0": 10, "4/0": 10, "6/0": 10},
+	"kea_dhcp4_addresses_assigned_by_pool":       {"1/0": 3, "2/7": 1, "2/9": 2, "3/0": 0, "4/0": 0, "6/0": 0},
+	"kea_dhcp4_addresses_declined_by_pool":       {"1/0": 0, "2/7": 0, "2/9": 0, "3/0": 0, "4/0": 0, "6/0": 0},
+	"kea_dhcp4_assignments_by_pool_total":        {"1/0": 0, "2/7": 0, "2/9": 0, "3/0": 0, "4/0": 0, "6/0": 0},
+	"kea_dhcp4_leases_reclaimed_by_pool_total":   {"1/0": 0, "2/7": 0, "2/9": 0, "3/0": 0, "4/0": 0, "6/0": 0},
+	"kea_dhcp4_declined_reclaimed_by_pool_total": {"1/0": 0, "2/7": 0, "2/9": 0, "3/0": 0, "4/0": 0, "6/0": 0},
+}
+
+// poolSeries returns the value of each series of the family called name in
+// families, by its subnet and pool labels, written as subnet/pool.
+func poolSeries(families []*dto.MetricFamily, name string) map[string]float64 {
+	series := map[string]float64{}
+	for metric := range promtest.FamilyMetrics(families, name) {
+		labels := promtest.Labels(metric)
+		series[labels["subnet"]+"/"+labels["pool"]] = promtest.SampleValue(metric)
+	}
+	return series
+}
+
+func TestPoolStatisticsAreExportedUnderNamesOfTheirOwnWhenAskedFor(t *testing.T) {
+	// With the per-pool export on, each statistic of a subnet's pools is a
+	// series of its own family, labelled with the subnet and the pool-id, at
+	// Kea's value; subnet 2's pool-id 0, which none of its pools has and
+	// which Kea counts leases under at every recount, has no assigned
+	// series.
+
+	// Arrange
+	want := reconfiguredPoolSeries
+	collector := statisticsCollectorWith(StatisticsOptions{ExportPools: true}, &collecttest.KeyRecorder{},
+		keatest.Arguments(t, keatest.StatisticGetAllPoolsReconfigured321))
+
+	// Act
+	families := promtest.Gather(t, collector)
+
+	// Assert
+	for name, wantSeries := range want {
+		if got := poolSeries(families, name); !maps.Equal(got, wantSeries) {
+			t.Errorf("%s holds %v by subnet/pool, want %v", name, got, wantSeries)
+		}
+	}
+}
+
+func TestPoolStatisticsAreNeitherDescribedNorExportedUnlessAskedFor(t *testing.T) {
+	// The per-pool export is off by default, so a round exports no family
+	// of a subnet's pools and describes none, while the subnet's own
+	// families are exported from the same reply.
+
+	// Arrange
+	collector := statisticsCollectorOf(keatest.Arguments(t, keatest.StatisticGetAllPoolsReconfigured321))
+
+	// Act
+	described := promtest.DescribedNames(t, collector)
+	families := promtest.Gather(t, collector)
+
+	// Assert
+	for name := range reconfiguredPoolSeries {
+		if size := promtest.FamilySize(families, name); size != 0 || slices.Contains(described, name) {
+			t.Errorf("%s is exported with %d series (described %v), want neither", name, size, slices.Contains(described, name))
+		}
+	}
+	if size := promtest.FamilySize(families, "kea_dhcp4_addresses_capacity"); size == 0 {
+		t.Error("kea_dhcp4_addresses_capacity is not exported either, so the reply was not read")
+	}
+}
+
+func TestTheSubnetsOwnStatisticsAreTheSameWithOrWithoutThePools(t *testing.T) {
+	// The per-pool export adds families of its own and changes no other: a
+	// subnet's series, and every server-wide one, are the same with it on
+	// as off.
+
+	// Arrange
+	arguments := keatest.Arguments(t, keatest.StatisticGetAllPoolsReconfigured321)
+
+	// Act
+	without := promtest.Gather(t, statisticsCollectorOf(arguments))
+	with := promtest.Gather(t, statisticsCollectorWith(StatisticsOptions{ExportPools: true}, &collecttest.KeyRecorder{}, arguments))
+
+	// Assert
+	var names []string
+	for _, family := range without {
+		names = append(names, family.GetName())
+	}
+	if got, want := promtest.Series(t, with, names...), promtest.Series(t, without, names...); got != want {
+		t.Errorf("with the per-pool export the other families are\n%s\nwant as without it\n%s", got, want)
 	}
 }
 

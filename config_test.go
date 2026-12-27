@@ -269,6 +269,7 @@ func TestFlagDefaultsAreTheDocumentedOnes(t *testing.T) {
 		{"subnet-info-labels", ""},
 		{"subnet-info-refresh-interval", "5m0s"},
 		{"allocation-failure-zeros", "true"},
+		{"pool-statistics", "false"},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.flag, func(t *testing.T) {
@@ -306,6 +307,7 @@ func TestEnvNamesAreTheDocumentedOnes(t *testing.T) {
 		"LISTEN",
 		"LOG_FORMAT",
 		"LOG_LEVEL",
+		"POOL_STATISTICS",
 		"SCRAPE_TIMEOUT_OFFSET",
 		"SUBNET_INFO",
 		"SUBNET_INFO_LABELS",
@@ -490,6 +492,52 @@ func TestCollectOptionsCarryWhatTheZerosFlagSays(t *testing.T) {
 				t.Errorf("collectOptions = %+v, %v; want OmitAllocationFailureZeros %v", options.Statistics, err, testCase.wantOmit)
 			}
 		})
+	}
+}
+
+func TestCollectOptionsCarryWhatThePoolStatisticsFlagSays(t *testing.T) {
+	// The round runner is built from these options alone, so a flag lost
+	// on the way is one the command line accepts and the exporter then
+	// ignores; with none set, no statistic of a subnet's pools is exported.
+	tests := []struct {
+		name       string
+		args       []string
+		wantExport bool
+	}{
+		{"the default", nil, false},
+		{"turned on", []string{"--pool-statistics"}, true},
+		{"turned off by value", []string{"--pool-statistics=false"}, false},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			_, opts := parsedOptions(t, testCase.args...)
+
+			// Act
+			options, err := opts.collectOptions()
+
+			// Assert
+			if err != nil || options.Statistics.ExportPools != testCase.wantExport {
+				t.Errorf("collectOptions = %+v, %v; want ExportPools %v", options.Statistics, err, testCase.wantExport)
+			}
+		})
+	}
+}
+
+func TestTheEnvironmentTurnsThePoolStatisticsOn(t *testing.T) {
+	// A container is configured by its environment, so the flag is read
+	// from its variable as the documented table says.
+
+	// Arrange
+	flags, opts := parsedOptions(t)
+	env := envOf(map[string]string{"POOL_STATISTICS": "true"})
+
+	// Act
+	problems := applyEnv(flags, env)
+
+	// Assert
+	if len(problems) != 0 || !opts.poolStatistics {
+		t.Errorf("problems %v, pool-statistics %v; want none, true", problems, opts.poolStatistics)
 	}
 }
 

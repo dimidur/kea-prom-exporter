@@ -35,17 +35,22 @@ func newStatisticsScraper(counter unhandledCounter, options StatisticsOptions) s
 // Commands is statistic-get-all, the control command this scraper sends.
 func (statisticsScraper) Commands() []string { return []string{cmdStatisticGetAll} }
 
-// Describe sends the metric of every statistic the scraper exports, and the
-// count of those it cannot read.
+// Describe sends the metric of every statistic the scraper exports, those of
+// each subnet's pools only when options say to export them, and the count of
+// those it cannot read.
 func (s statisticsScraper) Describe(out chan<- *prometheus.Desc) {
 	for _, exported := range exportedStatisticMetrics() {
+		if exported.perPool && !s.options.ExportPools {
+			continue
+		}
 		out <- exported.desc
 	}
 	s.counter.Describe(out)
 }
 
 // Scrape sends statistic-get-all through recorder and a metric for each
-// statistic it reports, then, unless options say not to, a 0 for each
+// statistic it reports, those of each subnet's pools only when options say
+// to export them, then, unless options say not to, a 0 for each
 // statistic unreportedZeros finds Kea has not reported for a configured
 // subnet, then the count of statistics it could not read, whether the
 // command succeeded or not. It logs to log. A reply that does not decode
@@ -64,6 +69,10 @@ func (s statisticsScraper) Scrape(ctx context.Context, recorder *outcomeRecorder
 		log:        log,
 		configured: configuredSubnets(stats),
 	}
+	if s.options.ExportPools {
+		reply.exportPools = true
+		reply.configuredPools = configuredPools(stats)
+	}
 	for key, samples := range stats {
 		reply.emitStat(key, samples)
 	}
@@ -77,12 +86,25 @@ func (s statisticsScraper) Scrape(ctx context.Context, recorder *outcomeRecorder
 
 // statisticsReply is one reply of statistic-get-all being read: where its
 // metrics are sent, what notes the statistics it cannot read, where it logs,
-// and the subnets it reports configured.
+// the subnets it reports configured, whether the statistics of each subnet's
+// pools are exported, and if so the pools it reports configured.
 type statisticsReply struct {
-	out        chan<- prometheus.Metric
-	unhandled  noter
-	log        *slog.Logger
-	configured map[string]struct{}
+	out             chan<- prometheus.Metric
+	unhandled       noter
+	log             *slog.Logger
+	configured      map[string]struct{}
+	exportPools     bool
+	configuredPools map[poolID]struct{}
+}
+
+// leavesOut reports whether the reply leaves out the statistic classified,
+// an exported one: one of a subnet's pools while those are not exported,
+// the assigned gauge of a subnet missing from configured, or a gauge of a
+// pool missing from configuredPools.
+func (r statisticsReply) leavesOut(classified statisticClassification) bool {
+	return (classified.metric.perPool && !r.exportPools) ||
+		isRemovedSubnetGauge(classified, r.configured) ||
+		isPoolGaugeWithoutCapacity(classified, r.configuredPools)
 }
 
 // emitStat translates one statistic, its samples as Kea reported them, into at
@@ -96,9 +118,8 @@ func (r statisticsReply) emitStat(key string, samples json.RawMessage) {
 	case statisticTreatmentNotExported:
 		// Deliberately not exported.
 	case statisticTreatmentExported:
-		// The assigned gauge of a subnet missing from configured is left out
-		// before its value is read.
-		if isRemovedSubnetGauge(classified, r.configured) {
+		// Left out before its value is read.
+		if r.leavesOut(classified) {
 			return
 		}
 		r.emitSample(key, samples, classified)

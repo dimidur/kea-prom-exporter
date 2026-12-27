@@ -146,17 +146,17 @@ var subnetSuffixes = map[string]subnetMapping{
 }
 
 // poolSuffixes covers the suffix of a `subnet[N].pool[P].<suffix>` key: what
-// the statistic of the pools of pool-id P in subnet N is exported as. None is
-// exported: the per-subnet statistics of the same names already count every
-// pool (docs/explanation/metrics.md, "Totals of other series are not
-// exported").
+// the statistic of the pools of pool-id P in subnet N is exported as, labelled
+// with the subnet ID and the pool-id. Each is a metric of its own, beside the
+// per-subnet one that already counts every pool (docs/explanation/metrics.md,
+// "Totals of other series are not exported").
 var poolSuffixes = map[string]statisticMapping{
-	"total-addresses":               notExported,
-	"assigned-addresses":            notExported,
-	"declined-addresses":            notExported,
-	"cumulative-assigned-addresses": notExported,
-	"reclaimed-leases":              notExported,
-	"reclaimed-declined-addresses":  notExported,
+	"total-addresses":               {metric: metricAddressesCapacityByPool},
+	"assigned-addresses":            {metric: metricAddressesAssignedByPool},
+	"declined-addresses":            {metric: metricAddressesDeclinedByPool},
+	"cumulative-assigned-addresses": {metric: metricAssignmentsByPool},
+	"reclaimed-leases":              {metric: metricLeasesReclaimedByPool},
+	"reclaimed-declined-addresses":  {metric: metricDeclinedReclaimedByPool},
 }
 
 // packetSuffixes covers the suffix of a `pkt4-<op><suffix>` key: the metric

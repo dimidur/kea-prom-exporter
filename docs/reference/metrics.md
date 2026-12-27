@@ -12,6 +12,9 @@ means. How to query them without double-counting is in
 | `kea_dhcp4_addresses_assigned` | gauge | `subnet` | leases currently issued; configured subnets only |
 | `kea_dhcp4_addresses_capacity` | gauge | `subnet` | pool size |
 | `kea_dhcp4_addresses_declined` | gauge | `subnet` | addresses currently declined |
+| `kea_dhcp4_addresses_capacity_by_pool` | gauge | `subnet`, `pool` | pool size of the pools of one pool-id of a subnet; `pool` is the pool-id, `0` for every pool without one; never to be added to `kea_dhcp4_addresses_capacity`, which counts the same pools; only with `--pool-statistics` |
+| `kea_dhcp4_addresses_assigned_by_pool` | gauge | `subnet`, `pool` | addresses Kea counts as assigned in the pools of one pool-id of a subnet; never to be added to `kea_dhcp4_addresses_assigned`, which also counts leases outside every pool; after a configuration change a lease outside every pool counts under `0`; left out for a pool-id no pool has; only with `--pool-statistics` |
+| `kea_dhcp4_addresses_declined_by_pool` | gauge | `subnet`, `pool` | addresses Kea counts as declined in the pools of one pool-id of a subnet; never to be added to `kea_dhcp4_addresses_declined`, which also counts leases outside every pool; after a configuration change a lease outside every pool counts under `0`; left out for a pool-id no pool has; only with `--pool-statistics` |
 | `kea_dhcp4_packets_received_total` | counter | `type` | DHCPv4 packets in, by op |
 | `kea_dhcp4_packets_sent_total` | counter | `type` | DHCPv4 packets out, by op |
 | `kea_dhcp4_packets_dropped_total` | counter | *(none)* | inbound packets dropped, **total** |
@@ -22,10 +25,13 @@ means. How to query them without double-counting is in
 | `kea_dhcp4_allocation_failures_by_subnet_and_cause_total` | counter | `subnet`, `cause` | the same failures as `kea_dhcp4_allocation_failures_by_cause_total`, by subnet, never to be added to it or to the by-subnet-and-scope metric; 0 for each cause of a configured subnet Kea has counted no failure under, unless `--allocation-failure-zeros=false`; a removed subnet's as Kea reports them, until Kea restarts or the statistic is removed; a failure in a shared network counts against one of its subnets, which can change from one failure to the next |
 | `kea_dhcp4_assignments_total` | counter | *(none)* | addresses assigned since Kea started or the statistic was reset: new leases and expired ones taken up again, not renewals; **total** |
 | `kea_dhcp4_assignments_by_subnet_total` | counter | `subnet` | the same assignments, by subnet; reset by a configuration change |
+| `kea_dhcp4_assignments_by_pool_total` | counter | `subnet`, `pool` | assignments Kea counts for the pools of one pool-id of a subnet; never to be added to `kea_dhcp4_assignments_by_subnet_total`; reset by a configuration change; only with `--pool-statistics` |
 | `kea_dhcp4_leases_reclaimed_total` | counter | *(none)* | expired leases reclaimed since Kea started or the statistic was reset; **total** |
 | `kea_dhcp4_leases_reclaimed_by_subnet_total` | counter | `subnet` | the same reclaimed leases, by subnet; reset by a configuration change |
+| `kea_dhcp4_leases_reclaimed_by_pool_total` | counter | `subnet`, `pool` | reclaimed leases Kea counts for the pools of one pool-id of a subnet; never to be added to `kea_dhcp4_leases_reclaimed_by_subnet_total`; reset by a configuration change; only with `--pool-statistics` |
 | `kea_dhcp4_declined_reclaimed_total` | counter | *(none)* | declined addresses returned to the pool after probation, each also counted in `kea_dhcp4_leases_reclaimed_total`; **total** |
 | `kea_dhcp4_declined_reclaimed_by_subnet_total` | counter | `subnet` | the same returned addresses, by subnet; reset by a configuration change |
+| `kea_dhcp4_declined_reclaimed_by_pool_total` | counter | `subnet`, `pool` | returned declined addresses Kea counts for the pools of one pool-id of a subnet; never to be added to `kea_dhcp4_declined_reclaimed_by_subnet_total`; reset by a configuration change; only with `--pool-statistics` |
 | `kea_dhcp4_lease_reuses_total` | counter | `subnet` | requests and offers answered from the client's existing lease without writing it (lease caching) |
 | `kea_dhcp4_reservation_conflicts_total` | counter | `subnet` | times a client's reserved address was held by another client's lease, by the subnet of that lease |
 | `kea_dhcp4_sockets_state` | gauge | `state` | state of the DHCP sockets, all of them together, `ready`, `retrying` or `failed`: 1 for the current one, 0 for the others; a state Kea adds later is one more series; **absent when Kea leaves it out** |

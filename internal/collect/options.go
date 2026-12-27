@@ -31,6 +31,9 @@ type StatisticsOptions struct {
 	// configured subnet's allocation failures until Kea counts a failure
 	// under it; by default each is exported at 0 until then.
 	OmitAllocationFailureZeros bool
+	// ExportPools is whether the statistics of each subnet's pools are
+	// exported, by pool-id; by default they are not.
+	ExportPools bool
 }
 
 // SubnetOptions are how Kea's subnet identity is exported.
