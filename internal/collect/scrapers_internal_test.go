@@ -25,12 +25,13 @@ func TestEveryFamilyIsDescribedOnceAndAHealthyKeaYieldsEach(t *testing.T) {
 	// pedantic registry promtest.Gather uses rejects. This pins the rest:
 	// each family is described once, and a healthy Kea yields every family
 	// described, so no description outlives the family it was for, with the
-	// lease and subnet exports off and on.
+	// lease, subnet and per-pool exports off and on.
 	tests := []struct {
 		name    string
 		options Options
 	}{
 		{"the lease export off", Options{}},
+		{"the per-pool export", Options{Statistics: StatisticsOptions{ExportPools: true}}},
 		{"the all lease export", leaseOptions(leaseInterval)},
 		{"the active lease export", activeOptions(leaseInterval)},
 		{"the subnet export", subnetOptions()},

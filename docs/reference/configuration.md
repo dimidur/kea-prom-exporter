@@ -30,6 +30,7 @@ as an unknown flag is.
 | `--subnet-info-labels` | `SUBNET_INFO_LABELS` | *(empty)* | user-context keys, separated by commas, each a label named `context_` followed by the key, a character a label name cannot hold as `_`; keys that come out alike are numbered `_conflict1`, `_conflict2`, each renaming logged at startup with `--subnet-info`; spaces around a key and empty keys are left out, and a key cannot hold a comma |
 | `--subnet-info-refresh-interval` | `SUBNET_INFO_REFRESH_INTERVAL` | `5m` | how long after a read of Kea's subnet identity the next is due; 0 or less is refused at startup with exit 1 |
 | `--allocation-failure-zeros` | `ALLOCATION_FAILURE_ZEROS` | `true` | exports each scope and cause of a configured subnet's allocation failures at 0 until Kea counts a failure under it; `false` leaves it out until then, for a server with many subnets |
+| `--pool-statistics` | `POOL_STATISTICS` | `false` | exports the statistics of each subnet's pools, by pool-id, in the `_by_pool` families of [the metric reference](metrics.md), from the `statistic-get-all` every scrape sends; `false` exports none of them |
 | `--version` | *(none)* | *(none)* | prints build identity and exits; deliberately has no env form |
 
 Credentials in `--kea-url`, as in `http://user:password@host:8001/`, are

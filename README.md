@@ -164,7 +164,8 @@ Grouped by milestone rather than date.
   series an alert needs.
 - [ ] Per-pool subnet metrics (`subnet[N].pool[P].*`), the Kea 3.x dimension,
   under names of their own: the per-subnet metrics already count every pool,
-  so the per-pool keys are not exported today rather than added to them.
+  so the per-pool keys are exported only with `--pool-statistics`, in `_by_pool`
+  families, rather than added to them.
   Kea 3.2 counts a pool's `total-addresses` and `assigned-addresses` again on
   every `subnet4-add`, adding to the values already there, so they stay wrong
   until the next full reconfiguration. Read in Kea's source, 3.0 does the

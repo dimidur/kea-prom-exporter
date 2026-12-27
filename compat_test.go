@@ -138,9 +138,10 @@ func gatherRound(t *testing.T, runner *collect.RoundRunner, settings kea.Setting
 
 func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 	// One scrape of the Kea under test, the lease export's second read of
-	// the table and the subnet export's identity included, and one read of
-	// its leases a page at a time, held to each property the exporter
-	// depends on, or a reader of lease pages would.
+	// the table, the subnet export's identity and the statistics of each
+	// subnet's pools included, and one read of its leases a page at a time,
+	// held to each property the exporter depends on, or a reader of lease
+	// pages would.
 	// Each subtest is one property; its name is what a failure reports.
 	// Kea's replies to the rounds and to the lease reads are saved to
 	// t.ArtifactDir(), formatted as fixtures.
@@ -155,7 +156,7 @@ func TestARealKeaMeetsWhatTheExporterDependsOn(t *testing.T) {
 	runner, records, clock := newCompatRound(t, settings, transport, "--lease-export=active",
 		"--lease-refresh-interval="+leaseRefreshInterval.String(),
 		fmt.Sprintf("--lease-page-size=%d", leasePageSize),
-		"--subnet-info", contextLabelsFlag)
+		"--subnet-info", contextLabelsFlag, poolStatisticsOn)
 	gatherRound(t, runner, settings)
 	changeLeases(t, kea.NewClient(settings, nil))
 	clock.Advance(leaseRefreshInterval)

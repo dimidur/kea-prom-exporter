@@ -9,12 +9,14 @@ package collect
 
 import "github.com/prometheus/client_golang/prometheus"
 
-// statisticMetric is a metric family a statistic is exported as, and the
-// type of its value. Each is defined once below.
+// statisticMetric is a metric family a statistic is exported as, the type of
+// its value, and whether it counts the pools of one pool-id of a subnet. Each
+// is defined once below.
 type statisticMetric struct {
-	name string
-	desc *prometheus.Desc
-	typ  prometheus.ValueType
+	name    string
+	desc    *prometheus.Desc
+	typ     prometheus.ValueType
+	perPool bool
 }
 
 // gaugeStatisticMetric is a gauge prefixed with dhcp4Namespace.
@@ -27,12 +29,41 @@ func counterStatisticMetric(name, help string, labels ...string) *statisticMetri
 	return newStatisticMetric(name, help, prometheus.CounterValue, labels)
 }
 
+// poolLabels are the labels of a statistic of the pools of one pool-id of a
+// subnet: the subnet ID, then the pool-id.
+var poolLabels = []string{"subnet", "pool"}
+
+// poolGaugeStatisticMetric is a gauge prefixed with dhcp4Namespace, of the
+// pools of one pool-id of a subnet, labelled poolLabels.
+func poolGaugeStatisticMetric(name, help string) *statisticMetric {
+	return newPoolStatisticMetric(name, help, prometheus.GaugeValue)
+}
+
+// poolCounterStatisticMetric is a counter prefixed with dhcp4Namespace, of
+// the pools of one pool-id of a subnet, labelled poolLabels.
+func poolCounterStatisticMetric(name, help string) *statisticMetric {
+	return newPoolStatisticMetric(name, help, prometheus.CounterValue)
+}
+
+// newPoolStatisticMetric is the metric called name, prefixed with
+// dhcp4Namespace, of the pools of one pool-id of a subnet, labelled
+// poolLabels, its help ended by poolLabelHelp.
+func newPoolStatisticMetric(name, help string, typ prometheus.ValueType) *statisticMetric {
+	metric := newStatisticMetric(name, help+" "+poolLabelHelp, typ, poolLabels)
+	metric.perPool = true
+	return metric
+}
+
 // newStatisticMetric is the metric called name, prefixed with
 // dhcp4Namespace.
 func newStatisticMetric(name, help string, typ prometheus.ValueType, labels []string) *statisticMetric {
 	fullName := dhcp4Namespace + name
 	return &statisticMetric{name: fullName, desc: prometheus.NewDesc(fullName, help, labels, nil), typ: typ}
 }
+
+// poolLabelHelp ends the help of each per-pool metric: what its pool label
+// holds.
+const poolLabelHelp = `The pool label is the pool-id, "0" for every pool configured without one.`
 
 // sharedNetworkFailureHelp ends the help of each per-subnet allocation
 // failure metric: which subnet a failure in a shared network counts
@@ -100,3 +131,29 @@ var (
 		"Times a client's reserved address was held by another client's lease, by the subnet of that lease.",
 		"subnet")
 )
+
+// A statistic of a subnet's pools has a metric of its own, named apart from
+// the subnet's, which already counts every pool, so the two are never summed
+// together (docs/explanation/metrics.md, "Totals of other series are not
+// exported").
+var (
+	metricAddressesCapacityByPool = poolGaugeStatisticMetric("_addresses_capacity_by_pool",
+		"Total IPv4 addresses in the pools of one pool-id of a subnet; never add it to "+dhcp4Namespace+"_addresses_capacity, which counts the same pools.")
+	metricAddressesAssignedByPool = poolGaugeStatisticMetric("_addresses_assigned_by_pool",
+		"IPv4 addresses Kea counts as assigned in the pools of one pool-id of a subnet; never add it to "+dhcp4Namespace+"_addresses_assigned, which also counts leases outside every pool. "+
+			poolRecountHelp)
+	metricAddressesDeclinedByPool = poolGaugeStatisticMetric("_addresses_declined_by_pool",
+		"Addresses Kea counts as declined in the pools of one pool-id of a subnet; never add it to "+dhcp4Namespace+"_addresses_declined, which also counts leases outside every pool. "+
+			poolRecountHelp)
+	metricAssignmentsByPool = poolCounterStatisticMetric("_assignments_by_pool_total",
+		"Assignments Kea counts for the pools of one pool-id of a subnet; never add them to "+dhcp4Namespace+"_assignments_by_subnet_total. Kea resets these to 0 on every configuration change.")
+	metricLeasesReclaimedByPool = poolCounterStatisticMetric("_leases_reclaimed_by_pool_total",
+		"Reclaimed leases Kea counts for the pools of one pool-id of a subnet; never add them to "+dhcp4Namespace+"_leases_reclaimed_by_subnet_total. Kea resets these to 0 on every configuration change.")
+	metricDeclinedReclaimedByPool = poolCounterStatisticMetric("_declined_reclaimed_by_pool_total",
+		"Returned declined addresses Kea counts for the pools of one pool-id of a subnet; never add them to "+dhcp4Namespace+"_declined_reclaimed_by_subnet_total. Kea resets these to 0 on every configuration change.")
+)
+
+// poolRecountHelp ends the help of the per-pool assigned and declined
+// gauges: which pool-id Kea counts a lease under, and the one left out.
+const poolRecountHelp = "Kea counts a lease under the pool its address is in, and on a configuration change counts every lease again under the pool-id the lease holds, which puts a lease outside every pool under 0. " +
+	"Left out for a pool-id with no pools, which such a count fills and never clears."

@@ -268,9 +268,10 @@ have a name ending in `test`: CI refuses a binary that imports one.
 - **Unknown statistics must never fail a scrape.** They are logged once and
   skipped. A Kea release that adds statistics should cost you *missing* metrics,
   never *no* metrics.
-- **Per-pool statistics are not exported.** A test guards this against a fixture
-  that really does contain them. Why they are a breakdown of the per-subnet
-  ones is in
+- **Per-pool statistics never feed the per-subnet families.** They are
+  exported only with `--pool-statistics`, in `_by_pool` families of their own;
+  a test guards the per-subnet families against a fixture that really does
+  contain them. Why they are a breakdown of the per-subnet ones is in
   [docs/explanation/metrics.md](docs/explanation/metrics.md#totals-of-other-series-are-not-exported).
 - **Metric names are an API.** Renaming one breaks dashboards and alerts
   downstream, so treat it as a breaking change.

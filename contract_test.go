@@ -60,15 +60,20 @@ func counter(labels ...string) family { return family{dto.MetricType_COUNTER, la
 var metricContract = map[string]family{
 	"kea_command_up":                                          gauge("command"),
 	"kea_dhcp4_addresses_assigned":                            gauge("subnet"),
+	"kea_dhcp4_addresses_assigned_by_pool":                    gauge("pool", "subnet"),
 	"kea_dhcp4_addresses_capacity":                            gauge("subnet"),
+	"kea_dhcp4_addresses_capacity_by_pool":                    gauge("pool", "subnet"),
 	"kea_dhcp4_addresses_declined":                            gauge("subnet"),
+	"kea_dhcp4_addresses_declined_by_pool":                    gauge("pool", "subnet"),
 	"kea_dhcp4_allocation_failures_by_cause_total":            counter("cause"),
 	"kea_dhcp4_allocation_failures_by_scope_total":            counter("scope"),
 	"kea_dhcp4_allocation_failures_by_subnet_and_cause_total": counter("cause", "subnet"),
 	"kea_dhcp4_allocation_failures_by_subnet_and_scope_total": counter("scope", "subnet"),
+	"kea_dhcp4_assignments_by_pool_total":                     counter("pool", "subnet"),
 	"kea_dhcp4_assignments_by_subnet_total":                   counter("subnet"),
 	"kea_dhcp4_assignments_total":                             counter(),
 	"kea_dhcp4_config_load_time_seconds":                      gauge(),
+	"kea_dhcp4_declined_reclaimed_by_pool_total":              counter("pool", "subnet"),
 	"kea_dhcp4_declined_reclaimed_by_subnet_total":            counter("subnet"),
 	"kea_dhcp4_declined_reclaimed_total":                      counter(),
 	"kea_dhcp4_ha_communication_interrupted":                  gauge("peer", "relationship"),
@@ -85,6 +90,7 @@ var metricContract = map[string]family{
 	"kea_dhcp4_ha_relationship_info":                          gauge("mode", "partner_role", "peer", "relationship", "role"),
 	"kea_dhcp4_ha_scope_served":                               gauge("peer", "relationship", "scope", "server"),
 	"kea_dhcp4_lease_reuses_total":                            counter("subnet"),
+	"kea_dhcp4_leases_reclaimed_by_pool_total":                counter("pool", "subnet"),
 	"kea_dhcp4_leases_reclaimed_by_subnet_total":              counter("subnet"),
 	"kea_dhcp4_leases_reclaimed_total":                        counter(),
 	"kea_dhcp4_multi_threading_enabled":                       gauge(),
@@ -171,7 +177,7 @@ func TestExportedMetricSetIsExactlyTheContract(t *testing.T) {
 	controlSocket := exportsControlSocket(t)
 
 	// Act
-	families := exportedFamilies(t, controlSocket, leaseExportOn, subnetExportOn)
+	families := exportedFamilies(t, controlSocket, leaseExportOn, subnetExportOn, poolStatisticsOn)
 
 	// Assert
 	assertExportsExactly(t, families, metricContract)
@@ -189,26 +195,27 @@ func TestKeaWithoutHAExportsTheContractWithoutRelationshipMetrics(t *testing.T) 
 	controlSocket.Replies["status-get"] = keatest.Reply(t, keatest.StatusGetNoHA)
 
 	// Act
-	families := exportedFamilies(t, controlSocket, leaseExportOn, subnetExportOn)
+	families := exportedFamilies(t, controlSocket, leaseExportOn, subnetExportOn, poolStatisticsOn)
 
 	// Assert
 	assertExportsExactly(t, families, withoutRelationshipMetrics(metricContract))
 }
 
 func TestAnOptionalExportOffExportsTheContractWithoutItsFamilies(t *testing.T) {
-	// The lease and subnet exports are each off unless asked for, and an
-	// export off leaves out exactly its own families, whatever Kea would
-	// answer: a family of an export not asked for would cost Kea commands
-	// nobody wanted, and the subnet export's config-get fallback returns
-	// Kea's secrets.
+	// The lease, subnet and per-pool exports are each off unless asked for,
+	// and an export off leaves out exactly its own families, whatever Kea
+	// would answer: a family of an export not asked for would cost Kea
+	// commands or series nobody wanted, and the subnet export's config-get
+	// fallback returns Kea's secrets.
 	tests := []struct {
 		name    string
 		args    []string
 		missing []string
 	}{
-		{"both off", nil, slices.Concat(leaseFamilies, subnetFamilies)},
-		{"the lease export off", []string{subnetExportOn}, leaseFamilies},
-		{"the subnet export off", []string{leaseExportOn}, subnetFamilies},
+		{"all off", nil, slices.Concat(leaseFamilies, subnetFamilies, poolFamilies)},
+		{"the lease export off", []string{subnetExportOn, poolStatisticsOn}, leaseFamilies},
+		{"the subnet export off", []string{leaseExportOn, poolStatisticsOn}, subnetFamilies},
+		{"the per-pool export off", []string{leaseExportOn, subnetExportOn}, poolFamilies},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -226,8 +233,9 @@ func TestAnOptionalExportOffExportsTheContractWithoutItsFamilies(t *testing.T) {
 
 // The arguments that turn an optional export on.
 const (
-	leaseExportOn  = "--lease-export=all"
-	subnetExportOn = "--subnet-info"
+	leaseExportOn    = "--lease-export=all"
+	subnetExportOn   = "--subnet-info"
+	poolStatisticsOn = "--pool-statistics"
 )
 
 // exportsControlSocket returns a healthy control socket that also answers
@@ -249,6 +257,12 @@ var leaseFamilies = []string{"kea_dhcp4_lease_expiry_time_seconds", "kea_exporte
 
 // subnetFamilies are the families of the subnet export.
 var subnetFamilies = []string{"kea_dhcp4_subnet_info", "kea_exporter_subnet_info_read_time_seconds"}
+
+// poolFamilies are the families of the per-pool export.
+var poolFamilies = []string{
+	"kea_dhcp4_addresses_assigned_by_pool", "kea_dhcp4_addresses_capacity_by_pool", "kea_dhcp4_addresses_declined_by_pool",
+	"kea_dhcp4_assignments_by_pool_total", "kea_dhcp4_declined_reclaimed_by_pool_total", "kea_dhcp4_leases_reclaimed_by_pool_total",
+}
 
 // withoutFamilies is contract without the families named.
 func withoutFamilies(contract map[string]family, names []string) map[string]family {

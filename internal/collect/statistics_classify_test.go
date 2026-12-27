@@ -26,10 +26,11 @@ func TestEveryShapeOfStatisticKeyIsClassified(t *testing.T) {
 		{"subnet capacity", "subnet[1].total-addresses", exportedAs(metricAddressesCapacity, "1")},
 		{"multi-digit subnet id", "subnet[42].assigned-addresses", exportedAs(metricAddressesAssigned, "42")},
 
-		// docs/explanation/metrics.md, "Totals of other series are not
-		// exported".
-		{"per-pool is not exported", "subnet[1].pool[0].assigned-addresses", notExportedStatistic},
-		{"per-pool under a pool-id is not exported", "subnet[2].pool[9].total-addresses", notExportedStatistic},
+		// A metric of its own, beside the subnet's (docs/explanation/metrics.md,
+		// "Totals of other series are not exported"); whether it is exported
+		// is the scraper's option.
+		{"per-pool assigned", "subnet[1].pool[0].assigned-addresses", exportedAs(metricAddressesAssignedByPool, "1", "0")},
+		{"per-pool capacity under a pool-id", "subnet[2].pool[9].total-addresses", exportedAs(metricAddressesCapacityByPool, "2", "9")},
 
 		// docs/explanation/metrics.md, "Totals of other series are not
 		// exported".
