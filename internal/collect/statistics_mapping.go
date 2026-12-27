@@ -145,6 +145,20 @@ var subnetSuffixes = map[string]subnetMapping{
 	"v4-allocation-fail-classes": bySubnet(notExportedMetric),
 }
 
+// poolSuffixes covers the suffix of a `subnet[N].pool[P].<suffix>` key: what
+// the statistic of the pools of pool-id P in subnet N is exported as. None is
+// exported: the per-subnet statistics of the same names already count every
+// pool (docs/explanation/metrics.md, "Totals of other series are not
+// exported").
+var poolSuffixes = map[string]statisticMapping{
+	"total-addresses":               notExported,
+	"assigned-addresses":            notExported,
+	"declined-addresses":            notExported,
+	"cumulative-assigned-addresses": notExported,
+	"reclaimed-leases":              notExported,
+	"reclaimed-declined-addresses":  notExported,
+}
+
 // packetSuffixes covers the suffix of a `pkt4-<op><suffix>` key: the metric
 // its statistic is exported as, labelled with the operation alone.
 var packetSuffixes = map[string]*statisticMetric{
@@ -165,6 +179,9 @@ func exportedStatisticMetrics() []*statisticMetric {
 		add(entry.metric)
 	}
 	for _, entry := range subnetSuffixes {
+		add(entry.metric)
+	}
+	for _, entry := range poolSuffixes {
 		add(entry.metric)
 	}
 	for _, exported := range packetSuffixes {

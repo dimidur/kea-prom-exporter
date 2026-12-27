@@ -162,7 +162,7 @@ Grouped by milestone rather than date.
 - [x] Allocation failures per subnet, at 0 for each configured subnet until
   Kea counts one (`--allocation-failure-zeros`), so a healthy server has the
   series an alert needs.
-- [ ] Per-pool subnet metrics (`subnet[N].pool[M].*`), the Kea 3.x dimension,
+- [ ] Per-pool subnet metrics (`subnet[N].pool[P].*`), the Kea 3.x dimension,
   under names of their own: the per-subnet metrics already count every pool,
   so the per-pool keys are not exported today rather than added to them.
   Kea 3.2 counts a pool's `total-addresses` and `assigned-addresses` again on

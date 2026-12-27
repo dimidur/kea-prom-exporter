@@ -4,8 +4,11 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 )
 
 // Tests for statistics_classify.go: how a Kea statistic name is read.
@@ -26,6 +29,7 @@ func TestEveryShapeOfStatisticKeyIsClassified(t *testing.T) {
 		// docs/explanation/metrics.md, "Totals of other series are not
 		// exported".
 		{"per-pool is not exported", "subnet[1].pool[0].assigned-addresses", notExportedStatistic},
+		{"per-pool under a pool-id is not exported", "subnet[2].pool[9].total-addresses", notExportedStatistic},
 
 		// docs/explanation/metrics.md, "Totals of other series are not
 		// exported".
@@ -40,6 +44,7 @@ func TestEveryShapeOfStatisticKeyIsClassified(t *testing.T) {
 
 		{"unknown global", "some-future-statistic", unmappedStatistic},
 		{"unknown subnet suffix", "subnet[1].some-future-thing", unmappedStatistic},
+		{"unknown per-pool suffix", "subnet[1].pool[0].some-future-thing", unmappedStatistic},
 		{"unknown pkt4 shape", "pkt4-some-future-counter", unmappedStatistic},
 		{"empty key", "", unmappedStatistic},
 
@@ -48,8 +53,14 @@ func TestEveryShapeOfStatisticKeyIsClassified(t *testing.T) {
 		{"subnet with no closing bracket", "subnet[1.assigned-addresses", unmappedStatistic},
 		{"subnet truncated after bracket", "subnet[1]", unmappedStatistic},
 		{"subnet with no dot after the bracket", "subnet[1]_assigned-addresses", unmappedStatistic},
+		{"subnet with a known suffix straight after the bracket", "subnet[1]assigned-addresses", unmappedStatistic},
 		{"pool-like key with no dot after the bracket", "subnet[1]_pool[0].assigned-addresses", unmappedStatistic},
 		{"subnet id containing a bracket", "subnet[1]].assigned-addresses", unmappedStatistic},
+		{"pool with no closing bracket", "subnet[1].pool[0.assigned-addresses", unmappedStatistic},
+		{"pool truncated after bracket", "subnet[1].pool[0]", unmappedStatistic},
+		{"pool with no dot after the bracket", "subnet[1].pool[0]_assigned-addresses", unmappedStatistic},
+		{"pool with a known suffix straight after the bracket", "subnet[1].pool[0]total-addresses", unmappedStatistic},
+		{"bracketed subnet suffix that is not a pool", "subnet[1].x].total-addresses", unmappedStatistic},
 
 		// An empty subnet id still yields one label, because the descriptor
 		// has one either way; passing zero would panic in Gather.
@@ -141,6 +152,16 @@ func TestNoPacketSuffixEndsAnother(t *testing.T) {
 // labels.
 func exportedAs(metric *statisticMetric, labels ...string) statisticClassification {
 	return statisticClassification{treatment: statisticTreatmentExported, metric: metric, labels: labels}
+}
+
+// mappedAs is the classification of a statistic of mapping: exported as its
+// metric, labelled with leading and then its fixed labels, or not exported,
+// with no labels, for a mapping with no metric.
+func mappedAs(mapping statisticMapping, leading ...string) statisticClassification {
+	if mapping.metric == nil {
+		return notExportedStatistic
+	}
+	return exportedAs(mapping.metric, append(leading, mapping.fixedLabels...)...)
 }
 
 // assertStatisticClassification fails the test unless got is want: the same
@@ -274,10 +295,24 @@ func TestTablesAndClassifierAgree(t *testing.T) {
 			// (statistics_unreported.go), so the two forms of a key agree.
 			const subnetID = "7"
 			key := subnetStatisticKey(subnetID, suffix)
-			wantClassification := exportedAs(want.metric, append([]string{subnetID}, want.fixedLabels...)...)
-			if want.metric == nil {
-				wantClassification = notExportedStatistic
-			}
+			wantClassification := mappedAs(want.statisticMapping, subnetID)
+
+			// Act
+			got := classifyStatistic(key)
+
+			// Assert
+			assertStatisticClassification(t, key, got, wantClassification)
+		})
+	}
+
+	for suffix, want := range poolSuffixes {
+		t.Run("pool suffix "+suffix, func(t *testing.T) {
+			// Arrange: the subnet id and the pool-id are the first labels,
+			// then the entry's fixed labels, or none for a suffix not
+			// exported.
+			const subnetID, poolID = 7, 9
+			key := keatest.PoolKey(subnetID, poolID, suffix)
+			wantClassification := mappedAs(want, strconv.Itoa(subnetID), strconv.Itoa(poolID))
 
 			// Act
 			got := classifyStatistic(key)

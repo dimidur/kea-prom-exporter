@@ -91,10 +91,9 @@ A statistic that counts what exported series already count would double any
 - the server-wide `v4-lease-reuses` and `v4-reservation-conflicts`, the sums of
   the per-subnet ones; Kea keeps the per-subnet ones across a configuration
   change, unlike the per-subnet counters below;
-- the per-pool statistics (`subnet[N].pool[M].<name>`): the address gauges are
+- the per-pool statistics (`subnet[N].pool[P].<name>`): the address gauges are
   exported per subnet, and the per-pool ones count only the addresses inside a
-  pool. No per-pool key is exported, including ones the exporter does not
-  otherwise know.
+  pool. No per-pool key is exported.
 
 ## Counters Kea resets on reconfiguration
 
@@ -152,10 +151,9 @@ To leave out the removed subnets' remaining series too, join on
 
 ## Statistics the exporter cannot export
 
-A statistic the exporter has no mapping for is counted, not exported; per-pool
-keys are the exception, not exported as above and not counted. A mapped
-statistic whose value is not a number is counted the same way, since it means
-Kea changed what the statistic holds.
+A statistic the exporter has no mapping for is counted, not exported, a
+per-pool one included. A mapped statistic whose value is not a number is
+counted the same way, since it means Kea changed what the statistic holds.
 
 A mapped statistic with no value, an empty sample list or a null, is left out of
 that scrape and not counted: its mapping is complete. Kea itself does not send
