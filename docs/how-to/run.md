@@ -121,6 +121,56 @@ per-subnet series by subnet ID. It is off by default.
    with. A failed read sets that command's `kea_command_up` to 0 and is
    logged at `ERROR`, while the identity read earlier is still exported.
 
+## Export per-pool statistics
+
+The exporter can export the capacity, use and lease counters of each
+subnet's pools, in the `_by_pool` families of the
+[metric reference](../reference/metrics.md). It is off by default.
+
+1. If subnets were added or changed by command since Kea loaded its
+   configuration file, save them to it with `config-write`: loading the file
+   later drops whatever it does not hold. `config-write` replaces the file
+   with the running configuration, without its comments, so run it before
+   editing the file, not after.
+2. Give each pool a `pool-id` of its own, 1 or higher, in the file's `Dhcp4`
+   configuration. Kea counts pools with the same pool-id in a subnet
+   together, and every pool without one under 0:
+
+   ```json
+   "pools": [
+     { "pool": "192.0.2.10 - 192.0.2.99", "pool-id": 1 },
+     { "pool": "192.0.2.150 - 192.0.2.199", "pool-id": 2 }
+   ]
+   ```
+
+   Give one to every pool of the subnet: after a configuration change Kea
+   also counts leases outside every pool under 0, so a pool left at 0 can show
+   more addresses assigned than it holds.
+3. Check the file with `kea-dhcp4 -T <file>`, then load it, with
+   `config-reload` or by restarting Kea. A Kea restarted with a file it
+   refuses serves no one.
+4. If the subnet already had leases, load the file once more when every lease
+   from before has been renewed or has ended: after the longest valid
+   lifetime, or after `decline-probation-period`, 24 hours by default, if that
+   is longer and an address was declined. Until then the pools' assigned and
+   declined addresses are too low, and can be below 0. With Kea's memfile
+   lease database, the lowest pool-id with leases can stay 1 too low even then
+   ([why](../explanation/metrics.md#leases-move-to-a-new-pool-id-late)).
+
+   In an HA pair, give both servers the same pool-ids, count the wait from
+   when the second has loaded them, and load the file again on both: each
+   stores the pool-id its partner sends with a lease.
+5. Start the exporter with `--pool-statistics` (`POOL_STATISTICS=true`).
+6. Check `kea_dhcp4_addresses_capacity_by_pool`: it has a series for each
+   pool-id of each subnet. A subnet that has pools but no series is one whose
+   pools' capacities do not add up to its own, as after a `subnet4-add`
+   ([why](../explanation/metrics.md#per-pool-gauges-kea-counts-again)).
+   Loading the file again puts them right, once the added subnet is saved to
+   it as in step 1.
+
+What to ask of them is in
+[Querying the metrics](query.md#how-full-each-pool-is).
+
 ## Docker
 
 The released images, their tags and the command to run one are in the

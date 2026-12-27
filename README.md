@@ -23,13 +23,17 @@ exported too, also off by default. Without Kea's `subnet_cmds` hook they are
 read from `config-get`, Kea's whole configuration, secrets included
 ([how](docs/how-to/run.md#export-subnet-identity)).
 
+The capacity, use and lease counters of each subnet's pools are a third
+export, also off by default
+([how](docs/how-to/run.md#export-per-pool-statistics)).
+
 ## Status
 
 **Early, but working.** Verified end-to-end against **both nodes** of a live
 **Kea 3.2.1** hot-standby HA pair: every metric in the
 [metric reference](docs/reference/metrics.md) returns real data, apart from
-the lease and subnet identity exports. These paths are not exercised against
-real hardware:
+the lease, subnet identity and per-pool exports. These paths are not
+exercised against real hardware:
 
 - **The lease export** runs in CI against the compatibility check's Kea,
   which has no HA, so the `active` export's choice by HA scope is covered by
@@ -37,6 +41,9 @@ real hardware:
 - **The subnet identity export:** CI checks the compatibility check's Kea
   answers its commands as it needs, with the `subnet_cmds` hook and without
   it, and runs an exporter round against the Kea without it.
+- **The per-pool export** runs in CI against the compatibility check's Kea,
+  after a `subnet4-add` has counted its pools again and once Kea counts them
+  right.
 - **Multiple HA relationships** (hub-and-spoke) need a topology this project
   has no lab for; they are covered by constructed `status-get` payloads only,
   shaped to the example in the Kea Administrator Reference Manual (ARM).
@@ -102,13 +109,13 @@ docker run --rm -p 9547:9547 \
 How-to:
 
 - [Running the exporter](docs/how-to/run.md): building and running from
-  source, exporting leases and subnet identity, shutdown, Kubernetes, your
-  own image.
+  source, exporting leases, subnet identity and per-pool statistics,
+  shutdown, Kubernetes, your own image.
 - [Scraping it](docs/how-to/scrape.md): Prometheus and Grafana Alloy.
 - [Querying the metrics](docs/how-to/query.md): PromQL that does not
-  double-count, configured subnets only, naming subnets by prefix,
-  allocation failures by subnet, alerts on a server's health, HA state and
-  restarts, and finding leases.
+  double-count, configured subnets only, naming subnets by prefix, how full
+  each pool is, allocation failures by subnet, alerts on a server's health,
+  HA state and restarts, and finding leases.
 
 Reference:
 
@@ -162,14 +169,12 @@ Grouped by milestone rather than date.
 - [x] Allocation failures per subnet, at 0 for each configured subnet until
   Kea counts one (`--allocation-failure-zeros`), so a healthy server has the
   series an alert needs.
-- [ ] Per-pool subnet metrics (`subnet[N].pool[P].*`), the Kea 3.x dimension,
-  under names of their own: the per-subnet metrics already count every pool,
-  so the per-pool keys are exported only with `--pool-statistics`, in `_by_pool`
-  families, rather than added to them.
-  Kea 3.2 counts a pool's `total-addresses` and `assigned-addresses` again on
-  every `subnet4-add`, adding to the values already there, so they stay wrong
-  until the next full reconfiguration. Read in Kea's source, 3.0 does the
-  same, and both do on every `network4-add`.
+- [x] Per-pool subnet metrics (`subnet[N].pool[P].*`), the Kea 3.x dimension,
+  with `--pool-statistics`, in `_by_pool` families of their own, since the
+  per-subnet metrics already count every pool. A subnet's per-pool capacity
+  and assigned gauges are left out while its pools' capacities do not add up
+  to its own: from a `subnet4-add` or `network4-add` until a full
+  reconfiguration or a `subnet_cmds` update or deletion.
 - [x] Subnet identity (`--subnet-info`): a `kea_dhcp4_subnet_info` metric
   giving each subnet ID its prefix, shared network and chosen `user-context`
   keys, read from Kea's `subnet_cmds` hook, or from `config-get` when the

@@ -1,10 +1,10 @@
 # Querying the metrics
 
 How to read the exporter's metrics in PromQL: counting without
-double-counting, keeping to configured subnets, naming subnets by prefix,
-allocation failures by subnet, alerting on whether a server is serving, its
-HA state and when it restarted, and finding leases. What each metric is, is
-in the [metric reference](../reference/metrics.md).
+double-counting, keeping to configured subnets, naming subnets by prefix, how
+full each pool is, allocation failures by subnet, alerting on whether a
+server is serving, its HA state and when it restarted, and finding leases.
+What each metric is, is in the [metric reference](../reference/metrics.md).
 
 ## Counting events without double-counting them
 
@@ -73,6 +73,9 @@ sum(rate(kea_dhcp4_leases_reclaimed_total[5m]))
 sum by (subnet) (rate(kea_dhcp4_leases_reclaimed_by_subnet_total[5m]))
 ```
 
+**Per-pool metrics.** Each `_by_pool` metric counts addresses or leases its
+per-subnet metric counts already: use one or the other, never their sum.
+
 ## Configured subnets only
 
 The exporter leaves out the assigned gauge of a subnet removed from Kea's
@@ -119,6 +122,46 @@ address in use, and a sum over both counts each twice.
 
 A subnet not yet in the cached identity drops out of such a join until the
 next refresh reads it.
+
+## How full each pool is
+
+With the per-pool export on, and a pool-id given to each pool
+([how](run.md#export-per-pool-statistics)), divide a pool's assigned
+addresses by its capacity. The `pool` label is the pool-id:
+
+```promql
+# Share of each pool's addresses in use, declined ones included.
+kea_dhcp4_addresses_assigned_by_pool / kea_dhcp4_addresses_capacity_by_pool
+
+# Pools more than 90 % full.
+kea_dhcp4_addresses_assigned_by_pool / kea_dhcp4_addresses_capacity_by_pool > 0.9
+
+# The same share, with the subnet's prefix, with the identity export on.
+(kea_dhcp4_addresses_assigned_by_pool / kea_dhcp4_addresses_capacity_by_pool)
+  * on (instance, subnet) group_left (prefix)
+    kea_dhcp4_subnet_info
+```
+
+A pool can read one address too few with Kea's memfile lease database, and
+lower still just after it is given a pool-id
+([why](../explanation/metrics.md#leases-move-to-a-new-pool-id-late)), so set
+the threshold of a small pool with that in mind: a full pool of 10 can read
+0.9, which the second query does not match.
+
+The exporter leaves both gauges out for a subnet whose pools' capacities do
+not add up to its own, as after a `subnet4-add`
+([why](../explanation/metrics.md#per-pool-gauges-kea-counts-again)), so an
+alert on the queries above is silent for that subnet. This lists such subnets,
+and every subnet of a server whose exporter has the per-pool export off:
+
+```promql
+kea_dhcp4_addresses_capacity > 0
+  unless on (instance, subnet) kea_dhcp4_addresses_capacity_by_pool
+```
+
+For an alert that keeps working meanwhile, use the per-subnet
+`kea_dhcp4_addresses_assigned / kea_dhcp4_addresses_capacity`, which Kea
+counts right throughout.
 
 ## Allocation failures by subnet
 
