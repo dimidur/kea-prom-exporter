@@ -9,8 +9,8 @@ means. How to query them without double-counting is in
 
 | metric | type | labels | meaning |
 | --- | --- | --- | --- |
-| `kea_dhcp4_addresses_assigned` | gauge | `subnet` | leases currently issued; configured subnets only |
-| `kea_dhcp4_addresses_capacity` | gauge | `subnet` | pool size |
+| `kea_dhcp4_addresses_assigned` | gauge | `subnet` | leases currently issued, declined ones and those outside every pool included; configured subnets only |
+| `kea_dhcp4_addresses_capacity` | gauge | `subnet` | pool size: the addresses in the subnet's pools, and none outside them, so `kea_dhcp4_addresses_assigned` can exceed it |
 | `kea_dhcp4_addresses_declined` | gauge | `subnet` | addresses currently declined |
 | `kea_dhcp4_addresses_capacity_by_pool` | gauge | `subnet`, `pool` | pool size of the pools of one pool-id of a subnet; `pool` is the pool-id, `0` for every pool without one; never to be added to `kea_dhcp4_addresses_capacity`, which counts the same pools; left out for a subnet whose pools' capacities do not add up to its own, or cannot be read; only with `--pool-statistics` |
 | `kea_dhcp4_addresses_assigned_by_pool` | gauge | `subnet`, `pool` | addresses Kea counts as assigned in the pools of one pool-id of a subnet; never to be added to `kea_dhcp4_addresses_assigned`, which also counts leases outside every pool; after a configuration change a lease outside every pool counts under `0`; left out for a pool-id no pool has, and for a subnet whose pools' capacities do not add up to its own, or cannot be read; only with `--pool-statistics` |

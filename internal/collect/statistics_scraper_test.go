@@ -78,7 +78,7 @@ func TestSubnetsAndLeaseCountersAreExportedAtTheirExactValues(t *testing.T) {
 	// Arrange
 	collector := statisticsCollectorOf(keatest.Arguments(t, keatest.StatisticGetAll))
 	subnetExpected := `
-# HELP kea_dhcp4_addresses_assigned Currently assigned IPv4 addresses in the subnet, for configured subnets only. Includes declined addresses: Kea keeps them assigned so pool-utilisation stays meaningful, so do not add kea_dhcp4_addresses_declined to this.
+# HELP kea_dhcp4_addresses_assigned Currently assigned IPv4 addresses in the subnet, for configured subnets only. Includes declined addresses, which Kea keeps assigned, so do not add kea_dhcp4_addresses_declined to this. Includes leases outside every pool, which kea_dhcp4_addresses_capacity does not count, so this can exceed it.
 # TYPE kea_dhcp4_addresses_assigned gauge
 kea_dhcp4_addresses_assigned{subnet="1"} 23
 # HELP kea_dhcp4_addresses_capacity Pool size: total IPv4 addresses in the subnet's pools.

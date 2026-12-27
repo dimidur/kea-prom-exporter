@@ -76,7 +76,8 @@ const sharedNetworkFailureHelp = "A failure in a shared network counts against o
 // "Counters Kea resets on reconfiguration").
 var (
 	metricAddressesAssigned = gaugeStatisticMetric("_addresses_assigned",
-		"Currently assigned IPv4 addresses in the subnet, for configured subnets only. Includes declined addresses: Kea keeps them assigned so pool-utilisation stays meaningful, so do not add "+dhcp4Namespace+"_addresses_declined to this.",
+		"Currently assigned IPv4 addresses in the subnet, for configured subnets only. Includes declined addresses, which Kea keeps assigned, so do not add "+dhcp4Namespace+"_addresses_declined to this. "+
+			"Includes leases outside every pool, which "+dhcp4Namespace+"_addresses_capacity does not count, so this can exceed it.",
 		"subnet")
 	metricAddressesCapacity = gaugeStatisticMetric("_addresses_capacity",
 		"Pool size: total IPv4 addresses in the subnet's pools.", "subnet")
