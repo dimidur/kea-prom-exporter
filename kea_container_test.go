@@ -45,7 +45,8 @@ const (
 	keaLogReadTimeout = 10 * time.Second
 )
 
-// seededLease is the arguments of the lease4-add that adds one lease.
+// seededLease is the arguments of the lease4-add that adds one lease; Expires
+// is when it expires, in Unix time, its valid lifetime from now when 0.
 type seededLease struct {
 	Address     string         `json:"ip-address"`
 	MAC         string         `json:"hw-address"`
@@ -53,6 +54,7 @@ type seededLease struct {
 	Hostname    string         `json:"hostname,omitempty"`
 	State       int            `json:"state,omitempty"`
 	PoolID      int            `json:"pool-id,omitempty"`
+	Expires     int64          `json:"expire,omitempty"`
 	UserContext map[string]any `json:"user-context,omitempty"`
 }
 
@@ -255,8 +257,8 @@ func configFile(path string, content []byte) testcontainers.ContainerFile {
 }
 
 // Kea's DHCP port takes UDP, which can lose any datagram, so a packet the
-// test needs Kea to count is sent up to sendAttempts times, sendInterval
-// apart, until Kea has counted it.
+// test needs Kea to act on is sent up to sendAttempts times, sendInterval
+// apart, until Kea has.
 const (
 	sendAttempts = 10
 	sendInterval = time.Second
@@ -294,15 +296,15 @@ func dialDHCP(t *testing.T, container *testcontainers.DockerContainer) net.Conn 
 }
 
 // sendUntil sends packet through conn, then again sendInterval later, until
-// counted holds, up to sendAttempts times, and returns whether it held; a
-// packet that cannot be sent fails t.
-func sendUntil(t *testing.T, conn net.Conn, packet []byte, counted func() bool) bool {
+// done holds, up to sendAttempts times, and returns whether it held; a packet
+// that cannot be sent fails t.
+func sendUntil(t *testing.T, conn net.Conn, packet []byte, done func() bool) bool {
 	t.Helper()
 	for range sendAttempts {
 		if _, err := conn.Write(packet); err != nil {
 			t.Fatalf("send Kea a packet: %v", err)
 		}
-		if counted() {
+		if done() {
 			return true
 		}
 		time.Sleep(sendInterval)

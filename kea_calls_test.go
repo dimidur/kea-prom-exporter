@@ -49,8 +49,16 @@ func callKeaErr(t *testing.T, client *kea.Client, command string, arguments any)
 // nothing in it.
 func reconfigure(t *testing.T, client *kea.Client) {
 	t.Helper()
-	config := decodeInto[map[string]any](t, "config-get", callKea(t, client, "config-get", nil))
-	callKea(t, client, "config-set", map[string]any{"Dhcp4": config["Dhcp4"]})
+	reconfigureWith(t, client, func(map[string]any) {})
+}
+
+// reconfigureWith sets Kea's configuration, read through client with
+// config-get, again with config-set, with edit applied to its Dhcp4.
+func reconfigureWith(t *testing.T, client *kea.Client, edit func(dhcp4 map[string]any)) {
+	t.Helper()
+	config := decodeInto[struct{ Dhcp4 map[string]any }](t, "config-get", callKea(t, client, "config-get", nil))
+	edit(config.Dhcp4)
+	callKea(t, client, "config-set", map[string]any{"Dhcp4": config.Dhcp4})
 }
 
 // sample is the newest value of one of Kea's statistics and when Kea set
