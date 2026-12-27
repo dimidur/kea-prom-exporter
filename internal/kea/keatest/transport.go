@@ -15,12 +15,14 @@ var ErrNoKea = errors.New("no Kea in this test")
 
 // StubTransport stands in for the network under an http.Client. A round trip
 // shows the request to Observe, as observe describes, then fails with Err
-// when it is set; otherwise it answers with Status and Body.
+// when it is set; otherwise it answers with Status and Body, and with
+// Location as its Location header when that is set.
 type StubTransport struct {
-	Status  int
-	Body    io.ReadCloser
-	Err     error
-	Observe func(req *http.Request)
+	Status   int
+	Location string
+	Body     io.ReadCloser
+	Err      error
+	Observe  func(req *http.Request)
 }
 
 // observe shows req to hook when hook is set, and hook may block, as a
@@ -41,9 +43,13 @@ func (s StubTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if s.Err != nil {
 		return nil, s.Err
 	}
+	header := http.Header{}
+	if s.Location != "" {
+		header.Set("Location", s.Location)
+	}
 	return &http.Response{
 		StatusCode: s.Status,
-		Header:     http.Header{},
+		Header:     header,
 		Body:       s.Body,
 		Request:    req,
 	}, nil

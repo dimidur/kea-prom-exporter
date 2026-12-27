@@ -20,6 +20,11 @@ control socket fully.
 - **Kea's HTTP control socket is plaintext** unless you have configured
   `socket-type: https`. Keep the exporter and Kea on the same trusted segment,
   or on the same host.
+- **A proxy sees the credential** when `HTTP_PROXY` names one in the exporter's
+  environment and `--kea-url` is an `http://` URL of another host. Name Kea in
+  `NO_PROXY`, or use `https://`, which a proxy only passes through.
+- **A redirect is never followed**, so nothing the control socket answers can
+  send the credential elsewhere.
 - **Give Kea a dedicated control-socket account** if your deployment supports
   it, rather than reusing an administrative one.
 
@@ -38,7 +43,7 @@ internal address and let your scraper reach it there rather than publishing it.
   PodSecurity `restricted` accept it without a `securityContext` override.
   A bind-mounted password file must be readable by that uid.
 - No capabilities required; the process connects out only to the Kea control
-  socket, and binds one port.
+  socket, or to the proxy its environment names for it, and binds one port.
 - CI runs `govulncheck` and `gosec` on every push, so a dependency advisory or a
   new unsafe pattern fails the build rather than shipping.
 

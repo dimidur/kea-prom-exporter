@@ -32,8 +32,8 @@ export, also off by default
 **Early, but working.** Verified end-to-end against **both nodes** of a live
 **Kea 3.2.1** hot-standby HA pair: every metric in the
 [metric reference](docs/reference/metrics.md) returns real data, apart from
-the lease, subnet identity and per-pool exports. These paths are not
-exercised against real hardware:
+the lease and subnet identity exports and part of the per-pool one. These
+paths are not exercised against real hardware:
 
 - **The lease export** runs in CI against the compatibility check's Kea,
   which has no HA, so the `active` export's choice by HA scope is covered by
@@ -41,9 +41,11 @@ exercised against real hardware:
 - **The subnet identity export:** CI checks the compatibility check's Kea
   answers its commands as it needs, with the `subnet_cmds` hook and without
   it, and runs an exporter round against the Kea without it.
-- **The per-pool export** runs in CI against the compatibility check's Kea,
-  after a `subnet4-add` has counted its pools again and once Kea counts them
-  right.
+- **The per-pool export's declined gauge and counters.** Its capacity and
+  assigned gauges were checked on both nodes of the pair, after a pool in use
+  was given a pool-id and the configuration loaded a second time. The whole
+  export runs in CI against the compatibility check's Kea, after a
+  `subnet4-add` has counted its pools again and once Kea counts them right.
 - **Multiple HA relationships** (hub-and-spoke) need a topology this project
   has no lab for; they are covered by constructed `status-get` payloads only,
   shaped to the example in the Kea Administrator Reference Manual (ARM).

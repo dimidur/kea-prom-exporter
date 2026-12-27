@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -31,6 +32,37 @@ func TestStubTransportAnswersWithItsStatusAndBody(t *testing.T) {
 	}
 	if observed != req {
 		t.Error("Observe did not see the request")
+	}
+}
+
+func TestStubTransportSendsALocationOnlyWhenItHasOne(t *testing.T) {
+	// http.Client reads a redirect's address from this header, so a test of
+	// a redirect needs it sent, and every other test needs it absent.
+	tests := []struct {
+		name     string
+		location string
+		want     []string
+	}{
+		{"a redirect", "http://elsewhere.test/", []string{"http://elsewhere.test/"}},
+		{"any other answer", "", nil},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			transport := StubTransport{Status: http.StatusOK, Location: testCase.location}
+			req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://kea.test/", nil)
+
+			// Act
+			resp, err := transport.RoundTrip(req)
+
+			// Assert
+			if err != nil {
+				t.Fatalf("RoundTrip: %v", err)
+			}
+			if got := resp.Header.Values("Location"); !slices.Equal(got, testCase.want) {
+				t.Errorf("Location = %q, want %q", got, testCase.want)
+			}
+		})
 	}
 }
 

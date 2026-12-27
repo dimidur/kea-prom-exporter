@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -178,7 +179,8 @@ func TestTheRequestIsTheOneNewRequestBuildsFromTheURL(t *testing.T) {
 	// again, so the request must still be the one NewRequestWithContext
 	// builds from the URL's text: the same target and Host header, an empty
 	// port trimmed from both, and a body whose length is known and which a
-	// redirect can send again.
+	// transport can send again, as http.Transport does when a reused
+	// connection turns out closed before anything was written to it.
 
 	// Arrange
 	const raw = "http://kea.example:/control?socket=dhcp4"
@@ -215,9 +217,9 @@ func TestTheRequestIsTheOneNewRequestBuildsFromTheURL(t *testing.T) {
 }
 
 func TestEveryRequestHasItsOwnURL(t *testing.T) {
-	// A request's URL may be changed by whatever handles it, such as a
-	// redirect, and the client's settings must not change with it, or the
-	// next command would go wherever the last one was sent.
+	// A request's URL may be changed by whatever handles it, and the client's
+	// settings must not change with it, or the next command would go wherever
+	// the last one was sent.
 
 	// Arrange
 	client := NewClient(Settings{URL: keaExample, Service: "dhcp4"}, nil)
@@ -431,6 +433,47 @@ func TestKeasOwnRefusalsAreReportedByTheirFixedDescriptions(t *testing.T) {
 			}
 			if !body.closed || body.unreadAtClose != 0 {
 				t.Errorf("reply closed %v with %d bytes unread, want it read away and closed", body.closed, body.unreadAtClose)
+			}
+		})
+	}
+}
+
+func TestARedirectIsReportedAndNotFollowed(t *testing.T) {
+	// The credentials and the command are for the control socket configured,
+	// and nothing it answers may send either anywhere else. http.Client on its
+	// own follows each of these.
+	tests := []struct {
+		name     string
+		status   int
+		location string
+		want     string
+	}{
+		{"from https to http", http.StatusMovedPermanently, "http://kea.example/", `kea call "status-get": HTTP 301 (Moved Permanently)`},
+		{"to another port", http.StatusFound, "https://kea.example:8443/", `kea call "status-get": HTTP 302 (Found)`},
+		{"to a subdomain", http.StatusSeeOther, "https://sub.kea.example/", `kea call "status-get": HTTP 303 (See Other)`},
+		{"to another host", http.StatusTemporaryRedirect, "https://elsewhere.example/", `kea call "status-get": HTTP 307 (Temporary Redirect)`},
+		{"to another path", http.StatusPermanentRedirect, "/elsewhere", `kea call "status-get": HTTP 308 (Permanent Redirect)`},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			var sent []string
+			client := NewClient(Settings{URL: parsedURL(t, "https://kea.example/"), User: "kea", Password: NewPassword("kea-password")}, keatest.StubTransport{
+				Status:   testCase.status,
+				Location: testCase.location,
+				Body:     http.NoBody,
+				Observe:  func(req *http.Request) { sent = append(sent, req.URL.String()) },
+			})
+
+			// Act
+			_, err := client.Call(t.Context(), "status-get", nil)
+
+			// Assert
+			if err == nil || err.Error() != testCase.want {
+				t.Errorf("Call failed with %v, want %s", err, testCase.want)
+			}
+			if want := []string{"https://kea.example/"}; !slices.Equal(sent, want) {
+				t.Errorf("requests went to %q, want %q alone", sent, want)
 			}
 		})
 	}
