@@ -24,9 +24,12 @@ var errUserWithoutPassword = errors.New("a Kea user is set, by --kea-user or in 
 // --kea-password-file, else --kea-password, else the URL. A user left
 // without a password is errUserWithoutPassword.
 func (o *options) credentials(readFile func(string) ([]byte, error)) (string, kea.Password, error) {
-	password, err := loadPassword(readFile, o.keaPasswordFile, o.keaPassword)
-	if err != nil {
-		return "", kea.Password{}, err
+	password := o.keaPassword
+	if !o.keaPasswordFile.IsZero() {
+		var err error
+		if password, err = readPassword(readFile, o.keaPasswordFile); err != nil {
+			return "", kea.Password{}, fmt.Errorf("read --kea-password-file: %w", err)
+		}
 	}
 	user := o.keaUser
 	if user == "" {
@@ -41,22 +44,17 @@ func (o *options) credentials(readFile func(string) ([]byte, error)) (string, ke
 	return user, password, nil
 }
 
-// loadPassword returns the password from file when one is named, read with
-// readFile, and inline otherwise. A read failure names the flag and its
-// cause, never the file: the path of an *fs.PathError is dropped and its
-// cause kept, which errors.Is still matches, and any other error is kept
-// whole.
-func loadPassword(readFile func(string) ([]byte, error), file secretPath, inline kea.Password) (kea.Password, error) {
-	if file.IsZero() {
-		return inline, nil
-	}
+// readPassword returns the password file holds, read with readFile. A failure
+// is reported by its cause, never the file: the path of an *fs.PathError is
+// dropped and its cause kept, and any other error is kept whole.
+func readPassword(readFile func(string) ([]byte, error), file secretPath) (kea.Password, error) {
 	contents, err := readFile(file.path())
 	if err != nil {
 		var pathErr *fs.PathError
 		if errors.As(err, &pathErr) {
 			err = pathErr.Err
 		}
-		return kea.Password{}, fmt.Errorf("read --kea-password-file: %w", err)
+		return kea.Password{}, err
 	}
 	return kea.NewPassword(passwordInFile(contents)), nil
 }

@@ -1,9 +1,8 @@
 package main
 
-// Serving /metrics: each scrape gathered under its own time limit, beside
-// the exporter's own metrics.
+// Serving a scrape: metrics gathered under the scrape's own time limit.
 //
-// One reason to change: how a /metrics request becomes a response.
+// One reason to change: how a scrape's request becomes a response.
 
 import (
 	"context"
@@ -21,30 +20,23 @@ import (
 // written out.
 const writeMargin = time.Second
 
-// contextGatherer gathers metric families under a context, whose deadline
-// bounds how long that may take.
-type contextGatherer interface {
-	Gather(ctx context.Context) ([]*dto.MetricFamily, error)
-}
-
-// scrapeHandler serves /metrics: a round gathered from rounds under the
-// scrape's limit, together with own, the exporter's own metrics, which also
-// holds promhttp's error counter. Each scrape gathers a round of its own,
-// which ends when the scrape's client goes away. A failed gather is answered
-// 500, counted there and written to errorLog.
+// scrapeHandler answers each scrape with what metrics gathers for it, under
+// the scrape's limit and until its client goes away. A failed gather is
+// answered 500, counted by promhttp's error counter, which is registered on
+// failures, and written to errorLog.
 type scrapeHandler struct {
-	rounds   contextGatherer
-	own      *prometheus.Registry
+	metrics  contextGatherer
+	failures prometheus.Registerer
 	timeouts scrapeTimeouts
 	log      *slog.Logger
 	errorLog *log.Logger
 }
 
-// newScrapeHandler returns the scrapeHandler gathering rounds and own,
-// choosing each scrape's limit by timeouts, logging to logger and writing
-// gather errors to errorLog.
-func newScrapeHandler(rounds contextGatherer, own *prometheus.Registry, timeouts scrapeTimeouts, logger *slog.Logger, errorLog *log.Logger) *scrapeHandler {
-	return &scrapeHandler{rounds: rounds, own: own, timeouts: timeouts, log: logger, errorLog: errorLog}
+// newScrapeHandler returns the scrapeHandler gathering metrics, counting
+// failed gathers on failures, choosing each scrape's limit by timeouts,
+// logging to logger and writing gather errors to errorLog.
+func newScrapeHandler(metrics contextGatherer, failures prometheus.Registerer, timeouts scrapeTimeouts, logger *slog.Logger, errorLog *log.Logger) *scrapeHandler {
+	return &scrapeHandler{metrics: metrics, failures: failures, timeouts: timeouts, log: logger, errorLog: errorLog}
 }
 
 // ServeHTTP answers one scrape within its limit.
@@ -60,8 +52,8 @@ func (h *scrapeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), limit)
 	defer cancel()
-	round := prometheus.GathererFunc(func() ([]*dto.MetricFamily, error) { return h.rounds.Gather(ctx) })
-	promhttp.HandlerFor(prometheus.Gatherers{h.own, round}, promhttp.HandlerOpts{ErrorLog: h.errorLog, Registry: h.own}).ServeHTTP(w, r)
+	gatherer := prometheus.GathererFunc(func() ([]*dto.MetricFamily, error) { return h.metrics.Gather(ctx) })
+	promhttp.HandlerFor(gatherer, promhttp.HandlerOpts{ErrorLog: h.errorLog, Registry: h.failures}).ServeHTTP(w, r)
 }
 
 // longestResponse is the most time a scrape may take to be answered and

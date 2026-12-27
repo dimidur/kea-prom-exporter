@@ -258,8 +258,9 @@ func TestRunServesUntilASignalAndExitsCleanly(t *testing.T) {
 func TestRunServesMetricsFromTheConfiguredKea(t *testing.T) {
 	// A scrape of /metrics asks the Kea that --kea-url names, through the
 	// process's transport, reports the build the binary was stamped with,
-	// times itself by the process's clock, and logs a failed command on the
-	// process's logger. The process keeps serving until a signal arrives.
+	// times itself by the process's clock, shows how many scrapes failed to
+	// gather, by cause, and logs a failed command on the process's logger.
+	// The process keeps serving until a signal arrives.
 
 	// Arrange: every request to Kea takes one second of the process's clock.
 	fake := newFakeProcess(nil, nil)
@@ -289,6 +290,7 @@ func TestRunServesMetricsFromTheConfiguredKea(t *testing.T) {
 		"runtime_probe":               promtest.SumOf(families, "runtime_probe"),
 		"build info of the revision":  promtest.ValuesByLabel(families, "kea_exporter_build_info", "revision")["abc123"],
 		"build info of the Go":        promtest.ValuesByLabel(families, "kea_exporter_build_info", "goversion")["go0.0.0-sentinel"],
+		"causes of failed gathers":    float64(promtest.FamilySize(families, promhttpErrors)),
 	}
 	want := map[string]float64{
 		"kea_up":                      0,
@@ -296,6 +298,7 @@ func TestRunServesMetricsFromTheConfiguredKea(t *testing.T) {
 		"runtime_probe":               1,
 		"build info of the revision":  1,
 		"build info of the Go":        1,
+		"causes of failed gathers":    2, // gathering and encoding
 	}
 	if !maps.Equal(samples, want) {
 		t.Errorf("/metrics = %v, want %v", samples, want)
@@ -663,7 +666,7 @@ func TestRunRefusesToStartWithoutWhatItNeeds(t *testing.T) {
 			name:      "a Kea URL that does not parse",
 			args:      []string{"--kea-url=://no-scheme"},
 			wantLog:   "invalid configuration",
-			wantCause: errKeaURLUnparsable.Error(),
+			wantCause: "--kea-url does not parse as a URL",
 		},
 		{
 			name:      "a user without a password",
@@ -827,25 +830,25 @@ var secretRefusals = []struct {
 		name:    "a password in a Kea URL that does not parse",
 		args:    []string{"--kea-url=http://admin:" + sentinelPassword + "%zz@127.0.0.1:1/"},
 		message: "invalid configuration",
-		err:     errKeaURLUnparsable.Error(),
+		err:     "--kea-url does not parse as a URL",
 	},
 	{
 		name:    "credentials read as a scheme and an opaque part",
 		args:    []string{"--kea-url=exporter:" + sentinelPassword + "@kea.test:8001"},
 		message: "invalid configuration",
-		err:     errKeaURLNotHTTP.Error(),
+		err:     "--kea-url is not an absolute http or https URL with a host",
 	},
 	{
 		name:    "an opaque URL with credentials",
 		args:    []string{"--kea-url=http:admin:" + sentinelPassword + "@kea.test"},
 		message: "invalid configuration",
-		err:     errKeaURLNotHTTP.Error(),
+		err:     "--kea-url is not an absolute http or https URL with a host",
 	},
 	{
 		name:    "a password pasted where the URL belongs",
 		args:    []string{"--kea-url=" + sentinelPassword},
 		message: "invalid configuration",
-		err:     errKeaURLNotHTTP.Error(),
+		err:     "--kea-url is not an absolute http or https URL with a host",
 	},
 	{
 		name:    "the URL's credentials when nothing else is wrong with it",
@@ -863,7 +866,7 @@ var secretRefusals = []struct {
 		name:    "a password in the URL without a user",
 		args:    []string{"--kea-url=http://:" + sentinelPassword + "@127.0.0.1:1/"},
 		message: "invalid configuration",
-		err:     errKeaURLPasswordWithoutUser.Error(),
+		err:     "--kea-url holds a password but no user",
 	},
 	{
 		name:    "--kea-user, which does not take the URL's password",
