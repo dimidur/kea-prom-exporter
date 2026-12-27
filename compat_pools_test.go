@@ -6,18 +6,23 @@ package main
 // a pool under, how a subnet's pool capacities relate to its own, which pool
 // a lease counts against, and what adding, updating and deleting a subnet,
 // adding a shared network, and a full reconfiguration do to them, on a Kea
-// of its own whose subnets have pools with and without a pool-id. Each property is a subtest; the replies are
-// saved to the test's t.ArtifactDir(), formatted as fixtures, for captures to
-// be taken from.
+// of its own whose subnets have pools with and without a pool-id; and what an
+// exporter round exports while Kea counts them again and once it counts them
+// right. Each property is a subtest; the replies are saved to the test's
+// t.ArtifactDir(), formatted as fixtures, for captures to be taken from.
 
 import (
 	"maps"
 	"net/http"
+	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/dimidur/kea-prom-exporter/internal/collect"
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
+	"github.com/dimidur/kea-prom-exporter/internal/promtest"
+	dto "github.com/prometheus/client_model/go"
 )
 
 // The pool-ids of the per-pool check's pools: noPoolID, under which Kea
@@ -75,15 +80,20 @@ var (
 // addedNetwork is the shared network network4-add adds networkSubnet in.
 const addedNetwork = "compat-pools-net"
 
+// declinedState is the state Kea holds a declined lease in, its
+// Lease::STATE_DECLINED.
+const declinedState = 1
+
 // poolLeases are the leases the test adds to poolsSubnets. In the subnet
-// whose pools have no pool-id: one in each pool and one outside both. In the
+// whose pools have no pool-id: one in each pool, the second declined, which
+// Kea counts as assigned too, and one outside both. In the
 // one whose pools have one each: one in each pool with its pool-id, as Kea
 // stores a lease it hands out from that pool; one in the first pool without
 // a pool-id, as Kea stores a lease from before the pool had one; one in the
 // second pool with the first pool's pool-id; and one outside both pools.
 var poolLeases = []seededLease{
 	{Address: "192.0.2.10", MAC: "02:00:00:05:00:01"},
-	{Address: "192.0.2.30", MAC: "02:00:00:05:00:02"},
+	{Address: "192.0.2.30", MAC: "02:00:00:05:00:02", State: declinedState},
 	{Address: "192.0.2.100", MAC: "02:00:00:05:00:03"},
 	{Address: "198.51.100.10", MAC: "02:00:00:05:00:04", PoolID: firstPoolID},
 	{Address: "198.51.100.30", MAC: "02:00:00:05:00:05", PoolID: secondPoolID},
@@ -91,6 +101,14 @@ var poolLeases = []seededLease{
 	{Address: "198.51.100.31", MAC: "02:00:00:05:00:07", PoolID: firstPoolID},
 	{Address: "198.51.100.100", MAC: "02:00:00:05:00:08"},
 }
+
+// declinedPools is the key of the declined addresses of the pools
+// poolLeases' declined lease, 192.0.2.30, counts against.
+var declinedPools = keatest.PoolKey(unnumberedPoolsSubnetID, noPoolID, keatest.DeclinedAddresses)
+
+// declinedLeases is how many declined leases declinedPools counts:
+// 192.0.2.30.
+const declinedLeases = 1
 
 // recountedNumberedPools is what a recount of the leases leaves the pools of
 // the subnet whose pools each have a pool-id with assigned, by pool-id: the
@@ -162,6 +180,28 @@ func assertConfiguredPools(t *testing.T, stats map[string]sample, subnetID int, 
 	}
 }
 
+// labelsOf returns ids as an exporter's labels write them, in their order.
+func labelsOf(ids ...int) []string {
+	labels := make([]string, 0, len(ids))
+	for _, id := range ids {
+		labels = append(labels, strconv.Itoa(id))
+	}
+	return labels
+}
+
+// assertPoolSubnets checks that each family in want, a family of the
+// statistics of a subnet's pools in families, has series for exactly the
+// subnets it lists, by subnet ID sorted as text.
+func assertPoolSubnets(t *testing.T, families []*dto.MetricFamily, want map[string][]string) {
+	t.Helper()
+	for name, wantSubnets := range want {
+		subnets := slices.Compact(slices.Sorted(slices.Values(promtest.LabelValues(families, name, "subnet"))))
+		if !slices.Equal(subnets, wantSubnets) {
+			t.Errorf("%s has series for subnets %v, want %v", name, subnets, wantSubnets)
+		}
+	}
+}
+
 // requireCountedAgain fails t, as a property not exercised, unless Kea, read
 // through client, counts the pools of the subnet with the given ID more than
 // once.
@@ -176,20 +216,21 @@ func TestARealKeaCountsPerPoolStatisticsAsAPerPoolExportNeeds(t *testing.T) {
 	// Kea's per-pool statistics, held to each property an export of them
 	// would depend on: what the key's pool-id stands for, that a subnet's
 	// pool capacities add up to its own while Kea counts them right, which
-	// commands count them wrong and which put them right, and which pool
-	// Kea counts a lease against. Each subtest is one property; its name is
-	// what a failure reports. One Kea serves every subtest, started here
-	// since a container per property would multiply the run's time, and
-	// apart from the other tests' Kea, whose subnets this one's commands
-	// would change. The subtests run in order, each on the state the ones
-	// before it left.
+	// commands count them wrong and which put them right, which pool Kea
+	// counts a lease against, and what an exporter round exports while Kea
+	// counts them wrong and once it counts them right. Each subtest is one
+	// property; its name is what a failure reports. One Kea serves every
+	// subtest, started here since a container per property would multiply
+	// the run's time, and apart from the other tests' Kea, whose subnets this
+	// one's commands would change. The subtests run in order, each on the
+	// state the ones before it left.
 
 	// Arrange
 	settings, _ := runKea(t, poolsKeaConfig(t))
 	client := kea.NewClient(settings, newRecordingTransport(t.ArtifactDir(), http.DefaultTransport))
 
-	// Act: each subtest adds leases, sends subnet commands or sets the
-	// configuration again.
+	// Act: each subtest adds leases, sends subnet commands, sets the
+	// configuration again or runs an exporter round.
 
 	// Assert: each property in a subtest of its own.
 
@@ -235,7 +276,7 @@ func TestARealKeaCountsPerPoolStatisticsAsAPerPoolExportNeeds(t *testing.T) {
 		// A lease Kea is given counts against the subnet and, when its
 		// address is in a pool, against that pool, whatever pool-id the
 		// lease holds; one outside every pool counts against the subnet
-		// alone.
+		// alone. A declined lease counts as assigned and as declined.
 
 		// Arrange
 		wantPools := map[int]map[int]float64{
@@ -255,12 +296,17 @@ func TestARealKeaCountsPerPoolStatisticsAsAPerPoolExportNeeds(t *testing.T) {
 
 		// Assert
 		assertAssigned(t, stats, wantPools, wantSubnets)
+		if got := stats[declinedPools].value; got != declinedLeases {
+			t.Errorf("%s is %v, want %d", declinedPools, got, declinedLeases)
+		}
 	})
 	t.Run("subnet4_add_counts_every_existing_pool_again", func(t *testing.T) {
 		// subnet4-add counts every pool Kea already had again, on top of
 		// what it held: each one's capacity, and the leases Kea holds,
-		// counted against the pool-id each lease holds. The subnets' own
-		// statistics stay right, and so do the added subnet's.
+		// counted against the pool-id each lease holds. A pool's declined
+		// addresses are set to the leases it holds, not counted on top, so
+		// they stay right, as do the subnets' own statistics and the added
+		// subnet's.
 
 		// Arrange
 		wantMultiples := map[int]float64{unnumberedPoolsSubnetID: 2, numberedPoolsSubnetID: 2, addedSubnet.ID: 1}
@@ -284,15 +330,50 @@ func TestARealKeaCountsPerPoolStatisticsAsAPerPoolExportNeeds(t *testing.T) {
 		// Assert
 		assertCapacityMultiples(t, stats, wantMultiples)
 		assertAssigned(t, stats, wantPools, wantSubnets)
+		if got := stats[declinedPools].value; got != declinedLeases {
+			t.Errorf("%s is %v after subnet4-add, want %d: the declined lease counted once", declinedPools, got, declinedLeases)
+		}
+	})
+	t.Run("an_exporter_round_leaves_out_the_pool_gauges_kea_counts_again", func(t *testing.T) {
+		// While Kea counts subnets 1 and 2's pools twice, an exporter round
+		// leaves out their pools' capacity and assigned gauges and exports
+		// the added subnet's; every subnet keeps its pools' declined gauges.
+
+		// Arrange
+		runner, _, _ := newCompatRound(t, settings, newRecordingTransport(t.ArtifactDir(), http.DefaultTransport), poolStatisticsOn)
+		want := map[string][]string{
+			"kea_dhcp4_addresses_capacity_by_pool": labelsOf(addedSubnet.ID),
+			"kea_dhcp4_addresses_assigned_by_pool": labelsOf(addedSubnet.ID),
+			"kea_dhcp4_addresses_declined_by_pool": labelsOf(unnumberedPoolsSubnetID, numberedPoolsSubnetID, addedSubnet.ID),
+		}
+
+		// Act
+		families := gatherRound(t, runner, settings)
+
+		// Assert
+		assertPoolSubnets(t, families, want)
 	})
 	t.Run("network4_add_counts_every_existing_pool_again", func(t *testing.T) {
 		// network4-add counts every pool Kea already had again, as
-		// subnet4-add does, and the added network's subnet right.
+		// subnet4-add does, its capacity and its leases by the pool-id each
+		// holds; the subnets' own statistics stay right, and so do the added
+		// network's subnet's.
 
 		// Arrange
 		want := map[int]float64{
 			unnumberedPoolsSubnetID: 3, numberedPoolsSubnetID: 3, addedSubnet.ID: 2, networkSubnet.ID: 1,
 		}
+		wantPools := map[int]map[int]float64{
+			// 5 before, and all 3 leases of the subnet, under pool-id 0,
+			// counted again.
+			unnumberedPoolsSubnetID: {noPoolID: 8},
+			// Before: 2, 4 and 3. Again: 2 under pool-id 0, 2 under the
+			// first pool-id and 1 under the second.
+			numberedPoolsSubnetID: {noPoolID: 4, firstPoolID: 6, secondPoolID: 4},
+			addedSubnet.ID:        {noPoolID: 0},
+			networkSubnet.ID:      {noPoolID: 0},
+		}
+		wantSubnets := map[int]float64{unnumberedPoolsSubnetID: 3, numberedPoolsSubnetID: 5, addedSubnet.ID: 0, networkSubnet.ID: 0}
 
 		// Act
 		callKea(t, client, "network4-add", map[string]any{
@@ -302,6 +383,7 @@ func TestARealKeaCountsPerPoolStatisticsAsAPerPoolExportNeeds(t *testing.T) {
 
 		// Assert
 		assertCapacityMultiples(t, stats, want)
+		assertAssigned(t, stats, wantPools, wantSubnets)
 	})
 	t.Run("subnet4_update_recounts_every_pool", func(t *testing.T) {
 		// subnet4-update removes the statistics of every configured pool
@@ -332,6 +414,36 @@ func TestARealKeaCountsPerPoolStatisticsAsAPerPoolExportNeeds(t *testing.T) {
 		assertConfiguredPools(t, stats, numberedPoolsSubnetID, recountedNumberedPools)
 		if got := stats[orphan].value; got != wantOrphan {
 			t.Errorf("%s is %v after subnet4-update, want %v: what it held and its %d leases", orphan, got, wantOrphan, leasesUnderNoPoolID)
+		}
+	})
+	t.Run("an_exporter_round_exports_every_pool_gauge_once_kea_counts_right_again", func(t *testing.T) {
+		// Once a recount puts the capacities right, an exporter round
+		// exports every subnet's pools' capacity and assigned gauges again,
+		// subnet 2's pool-id 0, which none of its pools has, still left out
+		// of assigned.
+
+		// Arrange
+		runner, _, _ := newCompatRound(t, settings, newRecordingTransport(t.ArtifactDir(), http.DefaultTransport), poolStatisticsOn)
+		wantSubnets := map[string][]string{
+			"kea_dhcp4_addresses_capacity_by_pool": labelsOf(unnumberedPoolsSubnetID, numberedPoolsSubnetID, addedSubnet.ID, networkSubnet.ID),
+			"kea_dhcp4_addresses_assigned_by_pool": labelsOf(unnumberedPoolsSubnetID, numberedPoolsSubnetID, addedSubnet.ID, networkSubnet.ID),
+		}
+		wantNumberedPools := labelsOf(secondPoolID, firstPoolID)
+
+		// Act
+		families := gatherRound(t, runner, settings)
+
+		// Assert
+		assertPoolSubnets(t, families, wantSubnets)
+		var numberedPools []string
+		for metric := range promtest.FamilyMetrics(families, "kea_dhcp4_addresses_assigned_by_pool") {
+			if labels := promtest.Labels(metric); labels["subnet"] == strconv.Itoa(numberedPoolsSubnetID) {
+				numberedPools = append(numberedPools, labels["pool"])
+			}
+		}
+		slices.Sort(numberedPools)
+		if !slices.Equal(numberedPools, wantNumberedPools) {
+			t.Errorf("subnet 2 exports assigned for pool-ids %v, want %v", numberedPools, wantNumberedPools)
 		}
 	})
 	t.Run("subnet4_del_counts_every_pool_capacity_right_again", func(t *testing.T) {

@@ -1,6 +1,7 @@
 package collect
 
 import (
+	"encoding/json"
 	"maps"
 	"reflect"
 	"slices"
@@ -122,6 +123,27 @@ func TestEveryShapeOfStatisticKeyIsClassified(t *testing.T) {
 			// Assert
 			assertStatisticClassification(t, key, got, testCase.want)
 		})
+	}
+}
+
+func TestClassifiedStatisticsStopWhenTheCallerStops(t *testing.T) {
+	// A range over an iterator that goes on yielding after its caller
+	// breaks makes the runtime panic, so a caller that wanted only the
+	// first configured subnet would crash the scrape.
+
+	// Arrange
+	stats := keatest.Statistics[json.RawMessage](t, keatest.StatisticGetAllPoolsReconfigured321)
+	var read int
+
+	// Act
+	for range classifiedStatistics(stats, metricAddressesCapacity) {
+		read++
+		break
+	}
+
+	// Assert
+	if read != 1 {
+		t.Errorf("read %d statistics before breaking, want 1", read)
 	}
 }
 

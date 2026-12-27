@@ -72,6 +72,14 @@ func (s statisticsScraper) Scrape(ctx context.Context, recorder *outcomeRecorder
 	if s.options.ExportPools {
 		reply.exportPools = true
 		reply.configuredPools = configuredPools(stats)
+		reply.unbalanced = unbalancedSubnets(stats)
+		for id, balance := range reply.unbalanced {
+			attrs := []any{"subnet", id, "capacities_read", balance.read}
+			if balance.read {
+				attrs = append(attrs, "pools_capacity", balance.pools, "subnet_capacity", balance.subnet)
+			}
+			log.Debug("per-pool capacity and assigned gauges left out; the pools' capacities do not add up to the subnet's", attrs...)
+		}
 	}
 	for key, samples := range stats {
 		reply.emitStat(key, samples)
@@ -87,7 +95,8 @@ func (s statisticsScraper) Scrape(ctx context.Context, recorder *outcomeRecorder
 // statisticsReply is one reply of statistic-get-all being read: where its
 // metrics are sent, what notes the statistics it cannot read, where it logs,
 // the subnets it reports configured, whether the statistics of each subnet's
-// pools are exported, and if so the pools it reports configured.
+// pools are exported, and if so the pools it reports configured and the
+// subnets whose pools' capacities do not add up to their own.
 type statisticsReply struct {
 	out             chan<- prometheus.Metric
 	unhandled       noter
@@ -95,16 +104,19 @@ type statisticsReply struct {
 	configured      map[string]struct{}
 	exportPools     bool
 	configuredPools map[poolID]struct{}
+	unbalanced      map[string]poolBalance
 }
 
 // leavesOut reports whether the reply leaves out the statistic classified,
 // an exported one: one of a subnet's pools while those are not exported,
-// the assigned gauge of a subnet missing from configured, or a gauge of a
-// pool missing from configuredPools.
+// the assigned gauge of a subnet missing from configured, a gauge of a pool
+// missing from configuredPools, or the capacity or assigned gauge of a pool
+// of a subnet in unbalanced.
 func (r statisticsReply) leavesOut(classified statisticClassification) bool {
 	return (classified.metric.perPool && !r.exportPools) ||
 		isRemovedSubnetGauge(classified, r.configured) ||
-		isPoolGaugeWithoutCapacity(classified, r.configuredPools)
+		isPoolGaugeWithoutCapacity(classified, r.configuredPools) ||
+		isUnbalancedPoolGauge(classified, r.unbalanced)
 }
 
 // emitStat translates one statistic, its samples as Kea reported them, into at

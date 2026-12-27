@@ -8,7 +8,11 @@ package collect
 // `pkt4-<op><suffix>`). What each name is exported as lives in
 // statistics_mapping.go.
 
-import "strings"
+import (
+	"encoding/json"
+	"iter"
+	"strings"
+)
 
 // statisticTreatment is what this exporter does with a statistic.
 type statisticTreatment int
@@ -53,6 +57,18 @@ func classifyStatistic(key string) statisticClassification {
 		return classifyPacketStatistic(key)
 	}
 	return unmappedStatistic
+}
+
+// classifiedStatistics yields the labels and the samples of each statistic of
+// stats classified as metric.
+func classifiedStatistics(stats map[string]json.RawMessage, metric *statisticMetric) iter.Seq2[[]string, json.RawMessage] {
+	return func(yield func([]string, json.RawMessage) bool) {
+		for key, samples := range stats {
+			if classified := classifyStatistic(key); classified.metric == metric && !yield(classified.labels, samples) {
+				return
+			}
+		}
+	}
 }
 
 // statisticClassificationOf is the classification of a statistic whose

@@ -156,11 +156,28 @@ On a configuration change Kea counts every lease again under the pool-id the
 lease holds, not the pool its address is in. A lease outside every pool holds
 pool-id 0, and so does one stored before its pool had a pool-id, so in a
 subnet whose pools all have one, those leases collect under a pool-id no pool
-has. Kea never clears that statistic: each change adds the same leases on top
-of what it held. Kea reports `total-addresses` only for a pool-id some pool
-has, so the exporter leaves out `kea_dhcp4_addresses_assigned_by_pool` and
+has. Kea never removes that statistic: each change adds the assigned leases on
+top of what it held, and sets the declined ones anew. Kea reports
+`total-addresses` only for a pool-id some pool has, so the exporter leaves out
+`kea_dhcp4_addresses_assigned_by_pool` and
 `kea_dhcp4_addresses_declined_by_pool` for a pool-id without one; any counters
 Kea reports for it are exported as they are.
+
+## Per-pool gauges Kea counts again
+
+`subnet4-add` and `network4-add`, from Kea's `subnet_cmds` hook, count every
+existing pool's capacity again on top of what it held, and its assigned leases
+again on top too, while the subnet's own capacity and assigned addresses stay
+right; a pool's declined addresses are set anew, not counted again. The values
+stay that way until a full reconfiguration, `subnet4-update` or `subnet4-del`
+counts every pool anew. While Kea counts them right, a subnet's pool
+capacities add up to its own, so a reply in which they do not shows Kea's
+figures for the subnet's pools are not right. For such a subnet the exporter
+leaves out `kea_dhcp4_addresses_capacity_by_pool` and
+`kea_dhcp4_addresses_assigned_by_pool`, logs the subnet at debug with both
+capacities, and exports the rest as Kea reports them. A subnet whose own
+capacity or a pool's cannot be read is treated the same way, since nothing
+then shows its pools are right, and is logged without capacities.
 
 ## Statistics the exporter cannot export
 

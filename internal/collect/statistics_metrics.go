@@ -138,10 +138,11 @@ var (
 // exported").
 var (
 	metricAddressesCapacityByPool = poolGaugeStatisticMetric("_addresses_capacity_by_pool",
-		"Total IPv4 addresses in the pools of one pool-id of a subnet; never add it to "+dhcp4Namespace+"_addresses_capacity, which counts the same pools.")
+		"Total IPv4 addresses in the pools of one pool-id of a subnet; never add it to "+dhcp4Namespace+"_addresses_capacity, which counts the same pools. "+
+			poolCountedAgainHelp)
 	metricAddressesAssignedByPool = poolGaugeStatisticMetric("_addresses_assigned_by_pool",
 		"IPv4 addresses Kea counts as assigned in the pools of one pool-id of a subnet; never add it to "+dhcp4Namespace+"_addresses_assigned, which also counts leases outside every pool. "+
-			poolRecountHelp)
+			poolRecountHelp+" "+poolCountedAgainHelp)
 	metricAddressesDeclinedByPool = poolGaugeStatisticMetric("_addresses_declined_by_pool",
 		"Addresses Kea counts as declined in the pools of one pool-id of a subnet; never add it to "+dhcp4Namespace+"_addresses_declined, which also counts leases outside every pool. "+
 			poolRecountHelp)
@@ -153,7 +154,12 @@ var (
 		"Returned declined addresses Kea counts for the pools of one pool-id of a subnet; never add them to "+dhcp4Namespace+"_declined_reclaimed_by_subnet_total. Kea resets these to 0 on every configuration change.")
 )
 
-// poolRecountHelp ends the help of the per-pool assigned and declined
-// gauges: which pool-id Kea counts a lease under, and the one left out.
+// poolRecountHelp says which pool-id Kea counts a lease under, and that the
+// gauge is left out for a pool-id no pool has.
 const poolRecountHelp = "Kea counts a lease under the pool its address is in, and on a configuration change counts every lease again under the pool-id the lease holds, which puts a lease outside every pool under 0. " +
-	"Left out for a pool-id with no pools, which such a count fills and never clears."
+	"Left out for a pool-id with no pools, which such a count fills and Kea never removes."
+
+// poolCountedAgainHelp says the gauge is left out for a subnet whose pools'
+// capacities do not add up to its own, and which Kea commands leave them so.
+const poolCountedAgainHelp = "Left out for a subnet whose pools' capacities do not add up to its own, or cannot be read, " +
+	"as Kea leaves them after subnet4-add or network4-add until it counts every pool anew."

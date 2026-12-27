@@ -9,11 +9,12 @@ import "fmt"
 
 // Kea's names for statistics it keeps for each subnet, server-wide and for
 // the pools of each pool-id of a subnet: the addresses its pools hold, those
-// assigned, and the counters of addresses assigned, leases reclaimed and
-// declined addresses reclaimed.
+// assigned, those declined, and the counters of addresses assigned, leases
+// reclaimed and declined addresses reclaimed.
 const (
 	TotalAddresses     = "total-addresses"
 	AssignedAddresses  = "assigned-addresses"
+	DeclinedAddresses  = "declined-addresses"
 	CumulativeAssigned = "cumulative-assigned-addresses"
 	ReclaimedLeases    = "reclaimed-leases"
 	ReclaimedDeclined  = "reclaimed-declined-addresses"
