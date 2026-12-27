@@ -52,8 +52,9 @@ Use one or the other, never their sum, and alert on the total.
 
 **Declined addresses.** `kea_dhcp4_addresses_declined` is a subset of
 `kea_dhcp4_addresses_assigned`, not a sibling of it: Kea keeps declined leases
-counted as assigned. `assigned / capacity` is already right, and
-`assigned + declined` is not.
+counted as assigned. So `assigned / capacity` includes them already, and
+`assigned + declined` counts them twice. How far that ratio says how full the
+pools are is [below](#how-full-each-pool-is).
 
 **Lease counters.** Each `_by_subnet_total` metric breaks down the total beside
 it, counting since the last configuration change: use one or the other, never
@@ -160,8 +161,11 @@ kea_dhcp4_addresses_capacity > 0
 ```
 
 For an alert that keeps working meanwhile, use the per-subnet
-`kea_dhcp4_addresses_assigned / kea_dhcp4_addresses_capacity`, which Kea
-counts right throughout.
+`kea_dhcp4_addresses_assigned / kea_dhcp4_addresses_capacity`. It says how
+full the pools are only where every lease lies in one: Kea counts a lease
+outside every pool, such as that of an address reserved outside them, as
+assigned in the subnet, but the capacity is the pools' alone. With such leases
+the ratio reads high, and can exceed 1.
 
 ## Allocation failures by subnet
 
