@@ -228,6 +228,102 @@ func TestPoolStatisticsAreExportedUnderNamesOfTheirOwnWhenAskedFor(t *testing.T)
 	}
 }
 
+func TestASubnetWhosePoolsKeaCountsAgainLosesItsPoolCapacityAndAssignedGauges(t *testing.T) {
+	// Right after a subnet4-add Kea counts subnets 1 and 2's pools twice, so
+	// their pools' capacity and assigned gauges are left out, each subnet
+	// logged with both capacities; their declined gauges and counters, and
+	// the added subnet 3's every gauge, are exported as Kea reports them.
+
+	// Arrange
+	want := map[string]map[string]float64{
+		"kea_dhcp4_addresses_capacity_by_pool":     {"3/0": 10},
+		"kea_dhcp4_addresses_assigned_by_pool":     {"3/0": 0},
+		"kea_dhcp4_addresses_declined_by_pool":     {"1/0": 0, "2/7": 0, "2/9": 0, "3/0": 0},
+		"kea_dhcp4_assignments_by_pool_total":      {"1/0": 0, "2/7": 0, "2/9": 0, "3/0": 0},
+		"kea_dhcp4_leases_reclaimed_by_pool_total": {"1/0": 0, "2/7": 0, "2/9": 0, "3/0": 0},
+	}
+	logger, records := logtest.CapturingLogger(slog.LevelDebug)
+	collector := statisticsCollectorWith(StatisticsOptions{ExportPools: true}, &collecttest.KeyRecorder{},
+		keatest.Arguments(t, keatest.StatisticGetAllPoolsAfterSubnet4Add321))
+	collector.log = logger
+
+	// Act
+	families := promtest.Gather(t, collector)
+
+	// Assert
+	for name, wantSeries := range want {
+		if got := poolSeries(families, name); !maps.Equal(got, wantSeries) {
+			t.Errorf("%s holds %v by subnet/pool, want %v", name, got, wantSeries)
+		}
+	}
+	for _, subnet := range []string{"1", "2"} {
+		if !records.Has(slog.LevelDebug, unbalancedPoolsMessage, slog.String("subnet", subnet), slog.Bool("capacities_read", true),
+			slog.Float64("pools_capacity", 30), slog.Float64("subnet_capacity", 15)) {
+			t.Errorf("logged %+v, want subnet %s's pools named at debug with both capacities", records.All(), subnet)
+		}
+	}
+}
+
+// unbalancedPoolsMessage is the message a scrape logs a subnet with,
+// whose pools' capacity and assigned gauges it leaves out.
+const unbalancedPoolsMessage = "per-pool capacity and assigned gauges left out; the pools' capacities do not add up to the subnet's"
+
+func TestASubnetWhosePoolCapacityCannotBeReadIsLoggedWithoutItsCapacities(t *testing.T) {
+	// A capacity Kea reports no number for cannot be logged as one, and a
+	// placeholder number would read as a real capacity, so the record says
+	// the capacities were not read and carries neither.
+
+	// Arrange
+	arguments := keatest.DerivedArguments(t, keatest.StatisticGetAllPoolsReconfigured321, func(stats map[string]any) {
+		stats["subnet[2].pool[9].total-addresses"] = keaSamples("text")
+	})
+	logger, records := logtest.CapturingLogger(slog.LevelDebug)
+	collector := statisticsCollectorWith(StatisticsOptions{ExportPools: true}, &collecttest.KeyRecorder{}, arguments)
+	collector.log = logger
+
+	// Act
+	promtest.Gather(t, collector)
+
+	// Assert
+	var logged []logtest.Record
+	for _, record := range records.All() {
+		if record.Message == unbalancedPoolsMessage {
+			logged = append(logged, record)
+		}
+	}
+	if len(logged) != 1 || logged[0].Attrs["subnet"].String() != "2" || logged[0].Attrs["capacities_read"].Bool() {
+		t.Fatalf("logged %+v, want one record of subnet 2 with capacities_read false", logged)
+	}
+	for _, attribute := range []string{"pools_capacity", "subnet_capacity"} {
+		if value, ok := logged[0].Attrs[attribute]; ok {
+			t.Errorf("the record carries %s %v, want no capacity for capacities not read", attribute, value)
+		}
+	}
+}
+
+func TestNoPoolCapacityOrAssignedGaugeIsExportedWhileEverySubnetsPoolsAreCountedAgain(t *testing.T) {
+	// The failures capture was taken after a subnet4-add of a subnet without
+	// pools, so every subnet with pools is counted twice: none has a pool
+	// capacity or assigned gauge, while their declined gauges stay.
+
+	// Arrange
+	collector := statisticsCollectorWith(StatisticsOptions{ExportPools: true}, &collecttest.KeyRecorder{},
+		keatest.Arguments(t, keatest.StatisticGetAllWithFailures321))
+
+	// Act
+	families := promtest.Gather(t, collector)
+
+	// Assert
+	for _, name := range []string{"kea_dhcp4_addresses_capacity_by_pool", "kea_dhcp4_addresses_assigned_by_pool"} {
+		if size := promtest.FamilySize(families, name); size != 0 {
+			t.Errorf("%s has %d series, want none", name, size)
+		}
+	}
+	if got := len(poolSeries(families, "kea_dhcp4_addresses_declined_by_pool")); got != 4 {
+		t.Errorf("kea_dhcp4_addresses_declined_by_pool has %d series, want one for each of the 4 subnets with pools", got)
+	}
+}
+
 func TestPoolStatisticsAreNeitherDescribedNorExportedUnlessAskedFor(t *testing.T) {
 	// The per-pool export is off by default, so a round exports no family
 	// of a subnet's pools and describes none, while the subnet's own

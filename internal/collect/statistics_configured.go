@@ -6,29 +6,14 @@ package collect
 //
 // One reason to change: how Kea reports what it is not configured with.
 
-import (
-	"encoding/json"
-	"iter"
-)
-
-// classifiedLabels yields the labels of each statistic of stats classified
-// as metric.
-func classifiedLabels(stats map[string]json.RawMessage, metric *statisticMetric) iter.Seq[[]string] {
-	return func(yield func([]string) bool) {
-		for key := range stats {
-			if classified := classifyStatistic(key); classified.metric == metric && !yield(classified.labels) {
-				return
-			}
-		}
-	}
-}
+import "encoding/json"
 
 // configuredSubnets is the IDs of the subnets Kea is configured with, read
 // from the statistics as those with a capacity: Kea reports total-addresses
 // only for configured subnets.
 func configuredSubnets(stats map[string]json.RawMessage) map[string]struct{} {
 	configured := map[string]struct{}{}
-	for labels := range classifiedLabels(stats, metricAddressesCapacity) {
+	for labels := range classifiedStatistics(stats, metricAddressesCapacity) {
 		configured[labels[0]] = struct{}{}
 	}
 	return configured
@@ -55,7 +40,7 @@ type poolID struct {
 // a pool-id some pool of the subnet has.
 func configuredPools(stats map[string]json.RawMessage) map[poolID]struct{} {
 	configured := map[poolID]struct{}{}
-	for labels := range classifiedLabels(stats, metricAddressesCapacityByPool) {
+	for labels := range classifiedStatistics(stats, metricAddressesCapacityByPool) {
 		configured[poolID{subnet: labels[0], pool: labels[1]}] = struct{}{}
 	}
 	return configured

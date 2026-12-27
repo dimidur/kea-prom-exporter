@@ -66,27 +66,6 @@ func TestConfiguredSubnetsAreThoseWithACapacity(t *testing.T) {
 	}
 }
 
-func TestClassifiedLabelsStopWhenTheCallerStops(t *testing.T) {
-	// A range over an iterator that goes on yielding after its caller
-	// breaks makes the runtime panic, so a caller that wanted only the
-	// first configured subnet would crash the scrape.
-
-	// Arrange
-	stats := keatest.Statistics[json.RawMessage](t, keatest.StatisticGetAllPoolsReconfigured321)
-	var read int
-
-	// Act
-	for range classifiedLabels(stats, metricAddressesCapacity) {
-		read++
-		break
-	}
-
-	// Assert
-	if read != 1 {
-		t.Errorf("read %d labels before breaking, want 1", read)
-	}
-}
-
 func TestConfiguredPoolsAreThoseWithACapacity(t *testing.T) {
 	// Kea reports total-addresses only for a pool-id some pool of the subnet
 	// has, so that key alone marks a pool as configured: after a full

@@ -149,6 +149,9 @@
     "internal/collect/statistics_metrics.go": {
       "statements": 95
     },
+    "internal/collect/statistics_pool_balance.go": {
+      "statements": 95
+    },
     "internal/collect/statistics_sample.go": {
       "statements": 95
     },
