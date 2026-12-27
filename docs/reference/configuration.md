@@ -14,7 +14,7 @@ as an unknown flag is.
 | Flag | Env | Default | Notes |
 | --- | --- | --- | --- |
 | `--listen` | `LISTEN` | `:9547` | |
-| `--kea-url` | `KEA_URL` | `http://127.0.0.1:8001/` | an absolute `http` or `https` URL, checked at startup, else exit 1; `http://` sends basic auth in the clear, so use `https://` for a Kea that is not local |
+| `--kea-url` | `KEA_URL` | `http://127.0.0.1:8001/` | an absolute `http` or `https` URL, checked at startup, else exit 1; `http://` sends basic auth in the clear, so use `https://` for a Kea that is not local; a redirect is not followed: the command fails with its HTTP status, so give the URL Kea itself answers at |
 | `--kea-user` | `KEA_USER` | *(empty)* | empty disables basic auth |
 | `--kea-password-file` | `KEA_PASSWORD_FILE` | *(empty)* | preferred over the inline form |
 | `--kea-password` | `KEA_PASSWORD` | *(empty)* | visible in `docker inspect`, and as a flag to any local user in the process list (`ps`, `/proc/<pid>/cmdline`), so prefer the file |

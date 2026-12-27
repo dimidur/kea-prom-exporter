@@ -51,15 +51,22 @@ type Client struct {
 // transport; nil means http.DefaultTransport. Credentials in the settings'
 // URL are dropped: the client sends only User and Password, and holds nothing
 // that prints a password. An empty port is trimmed from the URL's host, as
-// http.NewRequestWithContext trims one.
+// http.NewRequestWithContext trims one. The client follows no redirect, so
+// no request goes to any other URL.
 func NewClient(settings Settings, transport http.RoundTripper) *Client {
 	settings.URL.User = nil
 	settings.URL.Host = strings.TrimSuffix(settings.URL.Host, ":")
 	return &Client{
 		settings:   settings,
-		httpClient: &http.Client{Transport: transport, Timeout: settings.Timeout},
+		httpClient: &http.Client{Transport: transport, Timeout: settings.Timeout, CheckRedirect: keepRedirect},
 	}
 }
+
+// keepRedirect is an http.Client's CheckRedirect that returns the redirect
+// itself as the response. Following one would send the credentials on to any
+// port of the same host or a subdomain of it, even from https to http, and a
+// 307 or 308 would send the command to any host.
+func keepRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // requestBody is the JSON body of a control-command request: the command, the
 // services it is sent to, and the command's arguments, left out when there
