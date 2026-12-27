@@ -25,10 +25,10 @@ import (
 	dto "github.com/prometheus/client_model/go"
 )
 
-// The pool-ids of the per-pool check's pools: noPoolID, under which Kea
-// counts every pool without one, and the two of the subnet whose pools each
-// have one, numbered apart from the pools' positions and out of their order,
-// so the key cannot be read as a position.
+// The pool-ids of the pools the checks give Kea: noPoolID, under which Kea
+// counts every pool without one, and two for the first and second pool of a
+// subnet, numbered apart from the pools' positions and out of their order, so
+// the key cannot be read as a position.
 const (
 	noPoolID     = 0
 	firstPoolID  = 9
@@ -165,18 +165,20 @@ func assertAssigned(t *testing.T, stats map[string]sample, wantPools map[int]map
 	}
 }
 
-// assertConfiguredPools checks that the pools of the subnet with the given ID
-// have the assigned addresses want lists for each pool-id in it, whatever
-// stats holds for other pool-ids.
-func assertConfiguredPools(t *testing.T, stats map[string]sample, subnetID int, want map[int]float64) {
+// assertConfiguredPools checks that the statistic called name of the pools of
+// the subnet with the given ID has the value want lists for each pool-id in
+// it, whatever stats holds for other pool-ids.
+func assertConfiguredPools(t *testing.T, stats map[string]sample, subnetID int, name string, want map[int]float64) {
 	t.Helper()
-	assigned := keatest.PoolValues(sampleValues(stats), subnetID, keatest.AssignedAddresses)
+	values := keatest.PoolValues(sampleValues(stats), subnetID, name)
 	got := map[int]float64{}
 	for poolID := range want {
-		got[poolID] = assigned[poolID]
+		if value, ok := values[poolID]; ok {
+			got[poolID] = value
+		}
 	}
 	if !maps.Equal(got, want) {
-		t.Errorf("subnet %d's configured pools have %v assigned by pool-id, want %v", subnetID, got, want)
+		t.Errorf("subnet %d's configured pools have %s %v by pool-id, want %v", subnetID, name, got, want)
 	}
 }
 
@@ -411,7 +413,7 @@ func TestARealKeaCountsPerPoolStatisticsAsAPerPoolExportNeeds(t *testing.T) {
 
 		// Assert
 		assertCapacityMultiples(t, stats, want)
-		assertConfiguredPools(t, stats, numberedPoolsSubnetID, recountedNumberedPools)
+		assertConfiguredPools(t, stats, numberedPoolsSubnetID, keatest.AssignedAddresses, recountedNumberedPools)
 		if got := stats[orphan].value; got != wantOrphan {
 			t.Errorf("%s is %v after subnet4-update, want %v: what it held and its %d leases", orphan, got, wantOrphan, leasesUnderNoPoolID)
 		}
@@ -435,13 +437,7 @@ func TestARealKeaCountsPerPoolStatisticsAsAPerPoolExportNeeds(t *testing.T) {
 
 		// Assert
 		assertPoolSubnets(t, families, wantSubnets)
-		var numberedPools []string
-		for metric := range promtest.FamilyMetrics(families, "kea_dhcp4_addresses_assigned_by_pool") {
-			if labels := promtest.Labels(metric); labels["subnet"] == strconv.Itoa(numberedPoolsSubnetID) {
-				numberedPools = append(numberedPools, labels["pool"])
-			}
-		}
-		slices.Sort(numberedPools)
+		numberedPools := slices.Sorted(maps.Keys(exportedPools(families, "kea_dhcp4_addresses_assigned_by_pool", numberedPoolsSubnetID)))
 		if !slices.Equal(numberedPools, wantNumberedPools) {
 			t.Errorf("subnet 2 exports assigned for pool-ids %v, want %v", numberedPools, wantNumberedPools)
 		}
@@ -491,7 +487,7 @@ func TestARealKeaCountsPerPoolStatisticsAsAPerPoolExportNeeds(t *testing.T) {
 		// Assert
 		assertCapacityMultiples(t, stats, wantMultiples)
 		assertAssigned(t, stats, wantUnnumbered, wantSubnets)
-		assertConfiguredPools(t, stats, numberedPoolsSubnetID, recountedNumberedPools)
+		assertConfiguredPools(t, stats, numberedPoolsSubnetID, keatest.AssignedAddresses, recountedNumberedPools)
 		if _, ok := stats[keatest.PoolKey(numberedPoolsSubnetID, noPoolID, keatest.AssignedAddresses)]; !ok {
 			t.Errorf("subnet %d has no %s for pool-id 0, want the leases that hold no pool-id of it counted there", numberedPoolsSubnetID, keatest.AssignedAddresses)
 		}

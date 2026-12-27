@@ -53,7 +53,10 @@ particular numbers.
   pool-id, and checks how adding, updating and deleting a subnet, adding a
   shared network, and a full reconfiguration leave them, and that an
   exporter round leaves out the per-pool gauges Kea counts again and exports
-  them once Kea counts them right. Its Kea persists its leases, since a full
+  them once Kea counts them right. Another gives pools in use a pool-id, and
+  checks when Kea counts their leases under it and which lease the memfile
+  database miscounts, since the documented steps for the per-pool export rest
+  on both. Each of these Keas persists its leases, since a full
   reconfiguration of one that does not starts it with none.
 - **A hook more, or none.** The subnet commands come from the `subnet_cmds`
   hook, which a site may or may not load, so one test starts the Kea with
