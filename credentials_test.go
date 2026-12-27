@@ -10,7 +10,6 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/dimidur/kea-prom-exporter/internal/kea"
 	"github.com/dimidur/kea-prom-exporter/internal/kea/keatest"
 )
 
@@ -149,10 +148,10 @@ func TestAnUnreadablePasswordFileIsNamedByItsFlagNeverItsPath(t *testing.T) {
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			// Arrange
-			file := newSecretPath(testCase.file)
+			_, opts := parsedOptions(t, "--kea-password-file="+testCase.file)
 
 			// Act
-			_, err := loadPassword(testCase.readFile, file, kea.Password{})
+			_, _, err := opts.credentials(testCase.readFile)
 
 			// Assert
 			if !errors.Is(err, testCase.want) {
@@ -172,9 +171,10 @@ func TestAPasswordFileErrorWithoutAPathIsKeptWhole(t *testing.T) {
 	// Arrange
 	busy := errors.New("device busy")
 	readFile := func(string) ([]byte, error) { return nil, busy }
+	_, opts := parsedOptions(t, "--kea-password-file=/run/secrets/kea")
 
 	// Act
-	_, err := loadPassword(readFile, newSecretPath("/run/secrets/kea"), kea.Password{})
+	_, _, err := opts.credentials(readFile)
 
 	// Assert
 	if !errors.Is(err, busy) || err.Error() != "read --kea-password-file: device busy" {

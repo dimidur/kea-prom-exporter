@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -20,16 +21,15 @@ import (
 	"github.com/prometheus/common/model"
 )
 
-// Tests for scrape_handler.go: a /metrics request answered within its limit,
-// against fake rounds; how a real round runs is internal/collect's to test,
-// and the whole exporter's is run_test.go's. The timing tests run in a
-// synctest bubble, whose clock moves only when every goroutine in it is
-// blocked.
+// Tests for scrape_handler.go: a scrape answered within its limit, against
+// fake gatherers; how a real round runs is internal/collect's to test, and
+// the whole exporter's is run_test.go's. The timing tests run in a synctest
+// bubble, whose clock moves only when every goroutine in it is blocked.
 
-// handlerFor returns the scrapeHandler that gathers rounds beside own,
-// limits scrapes by timeouts and logs to logger.
-func handlerFor(rounds contextGatherer, own *prometheus.Registry, timeouts scrapeTimeouts, logger *slog.Logger) *scrapeHandler {
-	return newScrapeHandler(rounds, own, timeouts, logger, errorLogFor(logger))
+// handlerFor returns the scrapeHandler that gathers metrics, counts failed
+// gathers on failures, limits scrapes by timeouts and logs to logger.
+func handlerFor(metrics contextGatherer, failures prometheus.Registerer, timeouts scrapeTimeouts, logger *slog.Logger) *scrapeHandler {
+	return newScrapeHandler(metrics, failures, timeouts, logger, errorLogFor(logger))
 }
 
 // scrapeRequest is a /metrics request carrying header as Prometheus's scrape
@@ -207,15 +207,12 @@ func TestTheLongestResponseIsTheLongestScrapeAndItsWrite(t *testing.T) {
 	}
 }
 
-func TestAScrapeShowsTheRoundAndTheExportersOwnMetrics(t *testing.T) {
-	// A scrape answers with the round's families and the registry's
-	// metrics, among them promhttp's error counter, from the very first
-	// scrape.
+func TestAScrapeShowsOnlyWhatItsGathererGathers(t *testing.T) {
+	// The handler adds no family of its own, not even the failure counter,
+	// so which metrics a scrape shows is decided by its gatherer alone.
 
 	// Arrange
-	up := prometheus.NewGauge(prometheus.GaugeOpts{Name: "kea_up", Help: "Stands in for a round."})
-	up.Set(1)
-	rounds := &deadlineGatherer{families: promtest.Gather(t, up)}
+	rounds := &deadlineGatherer{families: gaugeOf(t, "kea_up", 1)}
 	handler := handlerFor(rounds, newRegistry(runtimeProbe()), newScrapeTimeouts(time.Minute, 0), logtest.QuietLogger)
 
 	// Act
@@ -223,16 +220,30 @@ func TestAScrapeShowsTheRoundAndTheExportersOwnMetrics(t *testing.T) {
 
 	// Assert
 	if response.Code != http.StatusOK {
-		t.Fatalf("/metrics = %d, want 200", response.Code)
+		t.Fatalf("the scrape is answered %d, want 200", response.Code)
 	}
-	if got, ok := keaUp(t, response.Body.String()); !ok || got != 1 {
-		t.Errorf("kea_up = %v (present %v), want the round's 1", got, ok)
+	if up, ok := keaUp(t, response.Body.String()); !ok || up != 1 {
+		t.Errorf("kea_up = %v (present %v), want the gatherer's 1", up, ok)
 	}
-	families := exposed(t, response.Body.String())
-	for _, want := range []string{"runtime_probe", promhttpErrors} {
-		if _, ok := families[want]; !ok {
-			t.Errorf("/metrics has no %s", want)
-		}
+	if got := slices.Collect(maps.Keys(exposed(t, response.Body.String()))); !slices.Equal(got, []string{"kea_up"}) {
+		t.Errorf("the scrape shows %q, want kea_up alone", got)
+	}
+}
+
+func TestTheFailureCounterIsShownFromTheFirstScrapeOfItsRegistry(t *testing.T) {
+	// An alert on the counter's increase needs it there before the first
+	// failure, so the scrape that registers it already shows it.
+
+	// Arrange
+	failures := prometheus.NewRegistry()
+	handler := handlerFor(immediateGatherer{failures}, failures, newScrapeTimeouts(time.Minute, 0), logtest.QuietLogger)
+
+	// Act
+	response := serve(handler, "/metrics")
+
+	// Assert
+	if _, ok := exposed(t, response.Body.String())[promhttpErrors]; !ok {
+		t.Errorf("the first scrape has no %s", promhttpErrors)
 	}
 }
 
@@ -283,7 +294,7 @@ func TestAFailedGatherIsAnsweredCountedAndLogged(t *testing.T) {
 	// Arrange
 	logger, records := logtest.CapturingLogger(slog.LevelInfo)
 	own := newRegistry(failingCollector{prometheus.NewDesc("failing", "Always fails.", nil, nil)})
-	handler := handlerFor(&deadlineGatherer{}, own, newScrapeTimeouts(time.Minute, 0), logger)
+	handler := handlerFor(immediateGatherer{own}, own, newScrapeTimeouts(time.Minute, 0), logger)
 
 	// Act
 	response := serve(handler, "/metrics")

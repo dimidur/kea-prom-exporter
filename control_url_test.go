@@ -10,13 +10,13 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
 )
 
-// Tests for control_url.go: what makes a --kea-url value usable, with its
-// credentials kept apart.
+// Tests for control_url.go: what makes a control socket's URL usable, with
+// its credentials kept apart.
 
 func TestAControlURLKeepsItsCredentialsApart(t *testing.T) {
-	// A --kea-url value is held without its userinfo from the moment it is
-	// read, its user kept and its password held as a kea.Password. Each
-	// value replaces whatever the flag held before, credentials included.
+	// A control socket's URL is held without its userinfo from the moment it
+	// is read, its user kept and its password held as a kea.Password. Each
+	// value replaces whatever was held before, credentials included.
 	cases := []struct {
 		name         string
 		value        string
@@ -65,16 +65,16 @@ func TestAControlURLThatCannotBeUsedHoldsWhyAndNothingElse(t *testing.T) {
 		value string
 		want  error
 	}{
-		{"a bare percent in the password", "http://admin:" + sentinelPassword + "%zz@127.0.0.1:1/", errKeaURLUnparsable},
-		{"a slash in the password", "http://admin:" + sentinelPassword + "/x@kea.test:8001/", errKeaURLUnparsable},
-		{"no scheme", "://" + sentinelPassword, errKeaURLUnparsable},
-		{"credentials read as a scheme", "exporter:" + sentinelPassword + "@kea.test:8001", errKeaURLNotHTTP},
-		{"a host and port alone", "kea.test:8001", errKeaURLNotHTTP},
-		{"a password pasted alone", sentinelPassword, errKeaURLNotHTTP},
-		{"an opaque URL with credentials", "http:admin:" + sentinelPassword + "@kea.test", errKeaURLNotHTTP},
-		{"no host", "http:///" + sentinelPassword, errKeaURLNotHTTP},
-		{"another scheme", "ftp://kea.test/", errKeaURLNotHTTP},
-		{"a password without a user", "http://:" + sentinelPassword + "@127.0.0.1:1/", errKeaURLPasswordWithoutUser},
+		{"a bare percent in the password", "http://admin:" + sentinelPassword + "%zz@127.0.0.1:1/", errURLUnparsable},
+		{"a slash in the password", "http://admin:" + sentinelPassword + "/x@kea.test:8001/", errURLUnparsable},
+		{"no scheme", "://" + sentinelPassword, errURLUnparsable},
+		{"credentials read as a scheme", "exporter:" + sentinelPassword + "@kea.test:8001", errURLNotHTTP},
+		{"a host and port alone", "kea.test:8001", errURLNotHTTP},
+		{"a password pasted alone", sentinelPassword, errURLNotHTTP},
+		{"an opaque URL with credentials", "http:admin:" + sentinelPassword + "@kea.test", errURLNotHTTP},
+		{"no host", "http:///" + sentinelPassword, errURLNotHTTP},
+		{"another scheme", "ftp://kea.test/", errURLNotHTTP},
+		{"a password without a user", "http://:" + sentinelPassword + "@127.0.0.1:1/", errURLPasswordWithoutUser},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -110,8 +110,8 @@ func TestKeaSettingsRefuseAnUnusableURLWithItsProblem(t *testing.T) {
 	_, err := opts.keaSettings(filesOf(nil))
 
 	// Assert
-	if !errors.Is(err, errKeaURLPasswordWithoutUser) {
-		t.Errorf("keaSettings error = %v, want %v", err, errKeaURLPasswordWithoutUser)
+	if !errors.Is(err, errURLPasswordWithoutUser) {
+		t.Errorf("keaSettings error = %v, want %v", err, errURLPasswordWithoutUser)
 	}
 }
 

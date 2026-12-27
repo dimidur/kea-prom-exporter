@@ -670,7 +670,7 @@ func TestKeaSettingsRefuseWithTheFirstProblemFound(t *testing.T) {
 		args []string
 		want error
 	}{
-		{"an unusable URL", []string{"--kea-url=" + sentinelPassword, "--kea-user=exporter", "--kea-service=dhcp6"}, errKeaURLNotHTTP},
+		{"an unusable URL", []string{"--kea-url=" + sentinelPassword, "--kea-user=exporter", "--kea-service=dhcp6"}, errURLNotHTTP},
 		{"a user without a password", []string{"--kea-user=exporter", "--kea-service=dhcp6"}, errUserWithoutPassword},
 		{"dhcp6 service", []string{"--kea-service=dhcp6"}, errUnsupportedService},
 		{"empty service", []string{"--kea-service="}, errUnsupportedService},

@@ -103,7 +103,7 @@ func runExporter(opts *options, proc process, logger *slog.Logger, build buildID
 	runner := newKeaRoundRunner(settings, collectOptions, proc.keaTransport, logger, proc.now)
 	ownMetrics := newRegistry(append([]prometheus.Collector{buildInfoGauge(build)}, proc.runtimeCollectors...)...)
 	errorLog := errorLogFor(logger)
-	metrics := newScrapeHandler(runner, ownMetrics, opts.scrapeTimeouts(), logger, errorLog)
+	metrics := newScrapeHandler(jointGatherer{immediateGatherer{ownMetrics}, runner}, ownMetrics, opts.scrapeTimeouts(), logger, errorLog)
 	server := newDrainingServer(metrics, listener, logger, errorLog, metrics.longestResponse())
 
 	if err := server.serveUntilSignal(ctx, stop); err != nil {

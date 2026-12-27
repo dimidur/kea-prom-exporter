@@ -5,7 +5,7 @@ package main
 //
 // One reason to change: a knob is added, renamed or refused, or its
 // precedence changes. Where the Kea credential comes from is in
-// credentials.go, what makes a --kea-url usable is in control_url.go, what
+// credentials.go, what makes its URL usable is in control_url.go, what
 // each flag value type accepts is in that type's own file, and the logger
 // the options configure is in logging.go.
 
@@ -173,7 +173,7 @@ func (o *options) scrapeTimeouts() scrapeTimeouts {
 // service's.
 func (o *options) keaSettings(readFile func(string) ([]byte, error)) (kea.Settings, error) {
 	if o.keaURL.problem != nil {
-		return kea.Settings{}, o.keaURL.problem
+		return kea.Settings{}, fmt.Errorf("--kea-url %w", o.keaURL.problem)
 	}
 	user, password, err := o.credentials(readFile)
 	if err != nil {

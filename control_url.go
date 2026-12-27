@@ -1,9 +1,10 @@
 package main
 
-// Reading --kea-url: the URL, the credentials it may carry kept apart from
-// the moment the value is read, and why a value cannot be used.
+// Reading the URL of a Kea control socket: the URL, the credentials it may
+// carry kept apart from the moment the value is read, and why a value cannot
+// be used.
 //
-// One reason to change: what makes a --kea-url value usable.
+// One reason to change: what makes a control socket's URL usable.
 
 import (
 	"errors"
@@ -12,19 +13,19 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
 )
 
-// Why a --kea-url value cannot be used. None quotes the value, which may
-// hold a password, and url.Parse's error quotes fragments of what it could
-// not read.
+// Why a control socket's URL cannot be used, each worded to follow the name of
+// the setting that gave it. None quotes the value, which may hold a password,
+// and url.Parse's error quotes fragments of what it could not read.
 var (
-	errKeaURLUnparsable          = errors.New("--kea-url does not parse as a URL")
-	errKeaURLNotHTTP             = errors.New("--kea-url is not an absolute http or https URL with a host")
-	errKeaURLPasswordWithoutUser = errors.New("--kea-url holds a password but no user")
+	errURLUnparsable          = errors.New("does not parse as a URL")
+	errURLNotHTTP             = errors.New("is not an absolute http or https URL with a host")
+	errURLPasswordWithoutUser = errors.New("holds a password but no user")
 )
 
-// controlURL is a --kea-url value as read: the URL without its userinfo, the
-// user and password the userinfo held, the password held as a kea.Password
-// so it is never held or printed as plain text, and the problem that makes
-// the value unusable, if one does.
+// controlURL is the URL of a control socket as read: the URL without its
+// userinfo, the user and password the userinfo held, the password held as a
+// kea.Password so it is never held or printed as plain text, and the problem
+// that makes the value unusable, if one does.
 type controlURL struct {
 	target   url.URL
 	user     string
@@ -44,18 +45,18 @@ func (c *controlURL) Set(value string) error {
 	*c = controlURL{}
 	target, err := url.Parse(value)
 	if err != nil {
-		c.problem = errKeaURLUnparsable
+		c.problem = errURLUnparsable
 		return nil
 	}
 	if (target.Scheme != "http" && target.Scheme != "https") || target.Host == "" {
-		c.problem = errKeaURLNotHTTP
+		c.problem = errURLNotHTTP
 		return nil
 	}
 	if target.User != nil {
 		user := target.User.Username()
 		password, _ := target.User.Password()
 		if user == "" && password != "" {
-			c.problem = errKeaURLPasswordWithoutUser
+			c.problem = errURLPasswordWithoutUser
 			return nil
 		}
 		c.user, c.password = user, kea.NewPassword(password)
