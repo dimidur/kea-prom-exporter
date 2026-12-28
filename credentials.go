@@ -8,7 +8,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"strings"
 
 	"github.com/dimidur/kea-prom-exporter/internal/kea"
@@ -45,16 +44,11 @@ func (o *options) credentials(readFile func(string) ([]byte, error)) (string, ke
 }
 
 // readPassword returns the password file holds, read with readFile. A failure
-// is reported by its cause, never the file: the path of an *fs.PathError is
-// dropped and its cause kept, and any other error is kept whole.
+// is reported by its cause, never the file.
 func readPassword(readFile func(string) ([]byte, error), file secretPath) (kea.Password, error) {
 	contents, err := readFile(file.path())
 	if err != nil {
-		var pathErr *fs.PathError
-		if errors.As(err, &pathErr) {
-			err = pathErr.Err
-		}
-		return kea.Password{}, err
+		return kea.Password{}, withoutPath(err)
 	}
 	return kea.NewPassword(passwordInFile(contents)), nil
 }

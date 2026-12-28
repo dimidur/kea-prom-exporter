@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/url"
 	"os"
@@ -259,6 +260,7 @@ func TestFlagDefaultsAreTheDocumentedOnes(t *testing.T) {
 		{"kea-password", ""},
 		{"kea-timeout", "10s"},
 		{"kea-service", "dhcp4"},
+		{"targets-file", ""},
 		{"log-level", "info"},
 		{"log-format", "text"},
 		{"scrape-timeout-offset", "250ms"},
@@ -312,6 +314,7 @@ func TestEnvNamesAreTheDocumentedOnes(t *testing.T) {
 		"SUBNET_INFO",
 		"SUBNET_INFO_LABELS",
 		"SUBNET_INFO_REFRESH_INTERVAL",
+		"TARGETS_FILE",
 	}
 	flags, _ := parsedOptions(t)
 	var queried []string
@@ -687,6 +690,134 @@ func TestKeaSettingsRefuseWithTheFirstProblemFound(t *testing.T) {
 			// Assert
 			if !errors.Is(err, testCase.want) {
 				t.Errorf("keaSettings error = %v, want %v", err, testCase.want)
+			}
+		})
+	}
+}
+
+func TestTheOptionsNameOneKeaOrTheTargetsOfAFile(t *testing.T) {
+	// The exporter serves the Kea of the --kea-* flags at /metrics, or each
+	// target of the file at /probe, never both: a setting for one beside the
+	// other would do nothing. Each target's commands get the same longest
+	// time a scrape may take.
+
+	// Arrange
+	_, one := parsedOptions(t, "--kea-url=http://kea.test:8001/")
+	_, several := parsedOptions(t, "--targets-file="+targetsPath, "--kea-timeout=3s")
+
+	// Act
+	single, noTargets, singleErr := one.keas(filesOf(nil))
+	noSingle, targets, targetsErr := several.keas(filesOf(twoTargets()))
+
+	// Assert
+	if singleErr != nil || single == nil || single.URL.Host != "kea.test:8001" || noTargets != nil {
+		t.Errorf("--kea-url gives %+v, targets %+v, %v; want its Kea alone", single, noTargets, singleErr)
+	}
+	if targetsErr != nil || noSingle != nil || len(targets) != 2 {
+		t.Fatalf("--targets-file gives %+v, targets %+v, %v; want two targets alone", noSingle, targets, targetsErr)
+	}
+	for i, want := range []struct{ name, host string }{{"kea1", "kea1.test:8001"}, {"kea2", "kea2.test:8001"}} {
+		got := targets[i]
+		if string(got.name) != want.name || got.settings.URL.Host != want.host || got.settings.Timeout != 3*time.Second {
+			t.Errorf("target %d is %s at %s with a timeout of %v, want %s at %s with 3s",
+				i, got.name, got.settings.URL.Host, got.settings.Timeout, want.name, want.host)
+		}
+	}
+}
+
+func TestEveryFlagOfOneKeaIsKnownAsOne(t *testing.T) {
+	// A flag of one Kea that singleKeaFlags does not list would be ignored in
+	// silence beside a targets file, so a new --kea-* flag has to be listed,
+	// or named here as one that holds for every target.
+
+	// Arrange
+	forEveryTarget := []string{"kea-timeout"}
+	flags, _ := parsedOptions(t)
+	var want []string
+
+	// Act: the flags are listed in lexicographical order.
+	flags.VisitAll(func(defined *flag.Flag) {
+		if strings.HasPrefix(defined.Name, "kea-") && !slices.Contains(forEveryTarget, defined.Name) {
+			want = append(want, defined.Name)
+		}
+	})
+
+	// Assert
+	if !slices.Equal(singleKeaFlags, want) {
+		t.Errorf("singleKeaFlags = %q, want %q", singleKeaFlags, want)
+	}
+}
+
+func TestAFlagOfOneKeaBesideATargetsFileIsRefused(t *testing.T) {
+	// A password or a URL that is set and does nothing is worse than a
+	// refusal, wherever it is set; the refusal names the flag alone.
+	// --kea-timeout holds for every target, so it is not one of them.
+	tests := []struct {
+		flag  string
+		value string
+	}{
+		{"kea-password", sentinelPassword},
+		{"kea-password-file", "/run/secrets/" + sentinelPassword},
+		{"kea-service", "dhcp4"},
+		{"kea-url", "http://admin:" + sentinelPassword + "@kea.test/"},
+		{"kea-user", "exporter"},
+	}
+	for _, testCase := range tests {
+		for _, source := range []string{"flag", "environment"} {
+			t.Run(testCase.flag+" from the "+source, func(t *testing.T) {
+				// Arrange
+				args := []string{"--targets-file=" + targetsPath}
+				env := map[string]string{}
+				if source == "flag" {
+					args = append(args, "--"+testCase.flag+"="+testCase.value)
+				} else {
+					env[envName(testCase.flag)] = testCase.value
+				}
+				flags, opts := parsedOptions(t, args...)
+				applyEnv(flags, envOf(env))
+				want := "--" + testCase.flag + " cannot be set together with --targets-file, which lists every Kea"
+
+				// Act
+				_, _, err := opts.keas(filesOf(twoTargets()))
+
+				// Assert
+				if !errors.Is(err, errSingleKeaWithTargets) || err.Error() != want {
+					t.Errorf("keas failed with %v, want %s", err, want)
+				}
+			})
+		}
+	}
+}
+
+func TestATargetsFileTheExporterCannotUseIsNamedByItsFlag(t *testing.T) {
+	// The refusal says which setting is wrong, and which target in the file,
+	// but not where the file is: a password may be set where its path
+	// belongs.
+	tests := []struct {
+		name string
+		path string
+		is   error
+		want string
+	}{
+		{"a file that is not there", "/" + sentinelPassword, fs.ErrNotExist, "read --targets-file: file does not exist"},
+		{"a file with no targets", "/empty", errNoTargets, "--targets-file: no target is listed"},
+		{"a target without a URL", "/no-url", errTargetWithoutURL, "--targets-file: target kea2: url is missing"},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange
+			readFile := filesOf(map[string]string{
+				"/empty":  "",
+				"/no-url": "targets:\n  kea2:\n  kea1:\n    url: http://kea1.test/\n",
+			})
+			_, opts := parsedOptions(t, "--targets-file="+testCase.path)
+
+			// Act
+			_, _, err := opts.keas(readFile)
+
+			// Assert
+			if !errors.Is(err, testCase.is) || err.Error() != testCase.want {
+				t.Errorf("keas failed with %v, want %s", err, testCase.want)
 			}
 		})
 	}

@@ -26,6 +26,12 @@ func newSecretPath(path string) secretPath {
 	return secretPath{value: &path}
 }
 
+// UnmarshalText reads a path as newSecretPath does. It never fails.
+func (f *secretPath) UnmarshalText(text []byte) error {
+	*f = newSecretPath(string(text))
+	return nil
+}
+
 // IsZero reports whether no file is named.
 func (f secretPath) IsZero() bool {
 	return f.value == nil

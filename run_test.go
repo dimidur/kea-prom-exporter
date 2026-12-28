@@ -172,31 +172,42 @@ func scrapeMetricsWithHeader(t *testing.T, conn net.Conn, header http.Header) st
 // of a 200, or why there is none. It fails no test, so a goroutine of a test
 // may call it.
 func fetchMetrics(conn net.Conn, header http.Header) (string, error) {
-	if err := conn.SetDeadline(time.Now().Add(testWait)); err != nil {
-		return "", fmt.Errorf("set deadline: %w", err)
-	}
-	req, err := http.NewRequest(http.MethodGet, "http://exporter/metrics", nil)
+	status, body, err := fetchPath(conn, "/metrics", header)
 	if err != nil {
-		return "", fmt.Errorf("new request: %w", err)
+		return "", err
+	}
+	if status != http.StatusOK {
+		return "", fmt.Errorf("/metrics = %d %q, want 200", status, body)
+	}
+	return body, nil
+}
+
+// fetchPath sends GET path with header over conn and returns the status and
+// body it is answered with. It fails no test, so a goroutine of a test may
+// call it.
+func fetchPath(conn net.Conn, path string, header http.Header) (int, string, error) {
+	if err := conn.SetDeadline(time.Now().Add(testWait)); err != nil {
+		return 0, "", fmt.Errorf("set deadline: %w", err)
+	}
+	req, err := http.NewRequest(http.MethodGet, "http://exporter"+path, nil)
+	if err != nil {
+		return 0, "", fmt.Errorf("new request: %w", err)
 	}
 	req.Header = header
 	req.Close = true
 	if err := req.Write(conn); err != nil {
-		return "", fmt.Errorf("write request: %w", err)
+		return 0, "", fmt.Errorf("write request: %w", err)
 	}
 	resp, err := http.ReadResponse(bufio.NewReader(conn), req)
 	if err != nil {
-		return "", fmt.Errorf("read response: %w", err)
+		return 0, "", fmt.Errorf("read response: %w", err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", fmt.Errorf("read body: %w", err)
+		return 0, "", fmt.Errorf("read body: %w", err)
 	}
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("/metrics = %d %q, want 200", resp.StatusCode, body)
-	}
-	return string(body), nil
+	return resp.StatusCode, string(body), nil
 }
 
 func TestExitCodesAreTheConventionalOnes(t *testing.T) {
@@ -879,6 +890,12 @@ var secretRefusals = []struct {
 		args:    []string{"--kea-password-file=/nonexistent/" + sentinelPassword},
 		message: "invalid configuration",
 		err:     "read --kea-password-file: file does not exist",
+	},
+	{
+		name:    "a password where the targets file's path belongs",
+		args:    []string{"--targets-file=" + sentinelPassword},
+		message: "invalid configuration",
+		err:     "read --targets-file: file does not exist",
 	},
 	{
 		name:    "the password where its file's path belongs",
