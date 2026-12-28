@@ -16,8 +16,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dimidur/kea-prom-exporter/internal/collect"
-	"github.com/dimidur/kea-prom-exporter/internal/kea"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -79,7 +77,7 @@ func run(name string, args []string, proc process) int {
 // runExporter serves the exporter that opts describe until a shutdown
 // signal, and returns the exit code.
 func runExporter(opts *options, proc process, logger *slog.Logger, build buildID) int {
-	settings, err := opts.keaSettings(proc.readFile)
+	single, targets, err := opts.keas(proc.readFile)
 	if err != nil {
 		logger.Error("invalid configuration", "err", err)
 		return exitFailure
@@ -100,24 +98,23 @@ func runExporter(opts *options, proc process, logger *slog.Logger, build buildID
 		return exitFailure
 	}
 	logger.Info("listening", "addr", listener.Addr().String())
-	runner := newKeaRoundRunner(settings, collectOptions, proc.keaTransport, logger, proc.now)
-	ownMetrics := newRegistry(append([]prometheus.Collector{buildInfoGauge(build)}, proc.runtimeCollectors...)...)
-	errorLog := errorLogFor(logger)
-	metrics := newScrapeHandler(jointGatherer{immediateGatherer{ownMetrics}, runner}, ownMetrics, opts.scrapeTimeouts(), logger, errorLog)
-	server := newDrainingServer(metrics, listener, logger, errorLog, metrics.longestResponse())
+	paths := endpoints{
+		exports:   collectOptions,
+		transport: proc.keaTransport,
+		now:       proc.now,
+		timeouts:  opts.scrapeTimeouts(),
+		own:       newRegistry(append([]prometheus.Collector{buildInfoGauge(build)}, proc.runtimeCollectors...)...),
+		log:       logger,
+	}
+	metrics := paths.metrics(single)
+	httpServer := newHTTPServer(metrics, paths.probe(targets), errorLogFor(logger))
+	server := newDrainingServer(httpServer, listener, logger, metrics.longestResponse())
 
 	if err := server.serveUntilSignal(ctx, stop); err != nil {
 		logger.Error("http server failed", "err", err)
 		return exitFailure
 	}
 	return exitOK
-}
-
-// newKeaRoundRunner returns the runner of the exporter's rounds against the
-// Kea that settings name, with the exports options turn on, its commands
-// sent through transport, logging to log and reading the time from now.
-func newKeaRoundRunner(settings kea.Settings, options collect.Options, transport http.RoundTripper, log *slog.Logger, now func() time.Time) *collect.RoundRunner {
-	return collect.NewRoundRunner(kea.NewClient(settings, transport), options, log, now)
 }
 
 // newRegistry returns a registry holding collectors.

@@ -5,15 +5,18 @@ package main
 //
 // One reason to change: a knob is added, renamed or refused, or its
 // precedence changes. Where the Kea credential comes from is in
-// credentials.go, what makes its URL usable is in control_url.go, what
-// each flag value type accepts is in that type's own file, and the logger
-// the options configure is in logging.go.
+// credentials.go, what makes its URL usable is in control_url.go, what a
+// targets file and a target in it may hold is in targets_file.go and
+// target.go, what each flag value type accepts is in that type's own file,
+// and the logger the options configure is in logging.go.
 
 import (
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,8 +27,11 @@ import (
 // supportedService is the only Kea service the exporter implements.
 const supportedService = "dhcp4"
 
-// options holds what the flags parsed to.
+// options holds what the flags parsed to, and flags the set they are in,
+// which knows the ones that were set.
 type options struct {
+	flags *flag.FlagSet
+
 	showVersion     bool
 	listen          string
 	keaURL          controlURL
@@ -35,6 +41,7 @@ type options struct {
 	keaTimeout      time.Duration
 	scrapeOffset    time.Duration
 	keaService      string
+	targetsFile     string
 	logLevel        string
 	logFormat       string
 
@@ -73,7 +80,7 @@ const (
 func defineFlags(name string, output io.Writer) (*flag.FlagSet, *options) {
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(output)
-	opts := &options{}
+	opts := &options{flags: flags}
 	flags.BoolVar(&opts.showVersion, "version", false, "Print version information and exit.")
 	flags.StringVar(&opts.listen, "listen", ":9547", "Prometheus metrics listen address.")
 	_ = opts.keaURL.Set("http://127.0.0.1:8001/")
@@ -92,6 +99,8 @@ func defineFlags(name string, output io.Writer) (*flag.FlagSet, *options) {
 	opts.scrapeOffset = defaultScrapeOffset
 	flags.Var((*duration)(&opts.scrapeOffset), "scrape-timeout-offset", "Taken off Prometheus's scrape timeout to leave time to answer, as a `duration`.")
 	flags.StringVar(&opts.keaService, "kea-service", supportedService, "Kea service name to scrape. Only "+supportedService+" is implemented.")
+	flags.StringVar(&opts.targetsFile, "targets-file", "",
+		"Path to a YAML `file` listing several Keas by name, each served at /probe?target=<name>. Replaces the --kea-* flags, except --kea-timeout.")
 	flags.StringVar(&opts.logLevel, "log-level", "info", "Log level: debug, info, warn or error.")
 	flags.StringVar(&opts.logFormat, "log-format", "text", "Log format: text or json.")
 	flags.TextVar(&opts.leaseExport, "lease-export", opts.leaseExport,
@@ -190,6 +199,62 @@ func (o *options) keaSettings(readFile func(string) ([]byte, error)) (kea.Settin
 		return kea.Settings{}, err
 	}
 	return settings, nil
+}
+
+// keas returns the Keas the options name, with readFile reading the files
+// they name: those of --targets-file when it is set, and otherwise the single
+// one of the other flags, which is nil beside targets. Settings the exporter
+// cannot run with are refused, as targets and keaSettings refuse them.
+func (o *options) keas(readFile func(string) ([]byte, error)) (single *kea.Settings, targets []target, err error) {
+	if o.targetsFile != "" {
+		targets, err = o.targets(readFile)
+		return nil, targets, err
+	}
+	settings, err := o.keaSettings(readFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &settings, nil, nil
+}
+
+// singleKeaFlags are the flags that name one Kea, whose place a targets file
+// takes.
+var singleKeaFlags = []string{"kea-password", "kea-password-file", "kea-service", "kea-url", "kea-user"}
+
+// errSingleKeaWithTargets refuses a flag of singleKeaFlags set beside
+// --targets-file, worded to follow the flag's name: it would be ignored.
+var errSingleKeaWithTargets = errors.New("cannot be set together with --targets-file, which lists every Kea")
+
+// targets returns the Keas that --targets-file lists, sorted by name, with
+// readFile reading that file and the password files it names. Settings the
+// exporter cannot run with are refused, with the first problem found: a flag
+// set that names one Kea, from the command line or the environment, the
+// targets file's, or a target's.
+func (o *options) targets(readFile func(string) ([]byte, error)) ([]target, error) {
+	var set []string
+	o.flags.Visit(func(visited *flag.Flag) { set = append(set, visited.Name) })
+	for _, name := range singleKeaFlags {
+		if slices.Contains(set, name) {
+			return nil, fmt.Errorf("--%s %w", name, errSingleKeaWithTargets)
+		}
+	}
+	contents, err := readFile(o.targetsFile)
+	if err != nil {
+		return nil, fmt.Errorf("read --targets-file: %w", withoutPath(err))
+	}
+	entries, err := parseTargets(contents)
+	if err != nil {
+		return nil, fmt.Errorf("--targets-file: %w", err)
+	}
+	targets := make([]target, 0, len(entries))
+	for _, name := range slices.Sorted(maps.Keys(entries)) {
+		settings, err := entries[name].settings(readFile, o.scrapeTimeouts().longest)
+		if err != nil {
+			return nil, fmt.Errorf("--targets-file: target %s: %w", name, err)
+		}
+		targets = append(targets, target{name: name, settings: settings})
+	}
+	return targets, nil
 }
 
 // noEnv holds the flags no environment variable sets: meta-flags that exit

@@ -42,9 +42,46 @@ scrape may take to be answered and written out. Docker and Docker Compose wait
 so set `docker run --stop-timeout` or Compose's `stop_grace_period` above the
 grace if a scrape in flight at shutdown should still be answered. The
 exporter exits 0 even if the grace expires; a slow shutdown is not a crash.
-Each `/metrics` response must be written within its scrape's limit plus one
-second, so a scraper that stops reading cannot hold its connection open
-longer.
+Each scrape's response must be written within its limit plus one second, so a
+scraper that stops reading cannot hold its connection open longer.
+
+## Scrape several Keas
+
+One exporter can serve several Keas, each scraped by its name. Where you can,
+run one exporter beside each Kea instead: when a shared exporter or its host
+fails, every Kea it serves goes dark at once.
+
+1. Make each Kea's control socket reachable from the exporter. Kea listens on
+   the local host by default, so set the socket's `socket-address`. Use
+   `socket-type: https`, or keep both on a network you trust, since `http`
+   sends the password in the clear. The exporter has no client certificate to
+   show, so an `https` socket needs `cert-required: false`. For certificates
+   of a CA of your own, name its file in the exporter's `SSL_CERT_FILE`
+   variable.
+2. Put each password in a file of its own, readable by the exporter.
+3. List the Keas in a [targets file](../reference/configuration.md#targets-file):
+
+   ```yaml
+   targets:
+     kea1:
+       url: https://kea1.example.net:8001/
+       user: kea-ops
+       password_file: /run/secrets/kea1-password
+     kea2:
+       url: https://kea2.example.net:8001/
+       user: kea-ops
+       password_file: /run/secrets/kea2-password
+   ```
+
+4. Start the exporter with `--targets-file=targets.yaml`
+   (`TARGETS_FILE=targets.yaml`) and without `--kea-url` or the other flags
+   for one Kea. It logs `target served` for each.
+5. Check `curl 'http://127.0.0.1:9547/probe?target=kea1'`: `kea_up` is 1.
+6. Point Prometheus at the names ([how](scrape.md#several-keas)).
+
+To change the file or a password, restart the exporter.
+`kea_scrape_errors_total` then starts again from 0, and the leases and subnet
+identity are read anew.
 
 ## Export leases
 

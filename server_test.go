@@ -11,7 +11,7 @@ import (
 	"github.com/dimidur/kea-prom-exporter/internal/logtest"
 )
 
-// Tests for server.go: assembling the HTTP server, routing /metrics to the
+// Tests for server.go: assembling the HTTP server, routing each path to the
 // handler it is given, and draining on a signal.
 
 // errShutdownFailed is a shutdown that fails to close its listener.
@@ -34,23 +34,30 @@ func (m markerHandler) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte(m.marker))
 }
 
-func TestTheHTTPServerServesMetricsAndPointsTheRootAtThem(t *testing.T) {
-	// /metrics is the whole product, and / is what a person opening the port
-	// in a browser sees; it has to say where the metrics are.
-
-	// Arrange
-	handler := newHTTPServer(markerHandler{"metrics"}, errorLogFor(logtest.QuietLogger)).Handler
-
-	// Act
-	metrics := serve(handler, "/metrics")
-	root := serve(handler, "/")
-
-	// Assert
-	if metrics.Code != http.StatusOK || metrics.Body.String() != "metrics" {
-		t.Errorf("/metrics = %d %q, want 200 from the metrics handler", metrics.Code, metrics.Body)
+func TestTheHTTPServerServesEachPathAndPointsTheRootAtThem(t *testing.T) {
+	// /metrics and /probe are the whole product, and / is what a person
+	// opening the port in a browser sees; it has to say where the metrics are.
+	tests := []struct {
+		path string
+		want string
+	}{
+		{"/metrics", "metrics"},
+		{"/probe", "probe"},
+		{"/", "kea-prom-exporter: see /metrics, and /probe?target=<name> for each Kea of --targets-file\n"},
 	}
-	if root.Code != http.StatusOK || root.Body.String() != "kea-prom-exporter: see /metrics\n" {
-		t.Errorf("/ = %d %q, want 200 pointing at /metrics", root.Code, root.Body)
+	for _, testCase := range tests {
+		t.Run(testCase.path, func(t *testing.T) {
+			// Arrange
+			handler := newHTTPServer(markerHandler{"metrics"}, markerHandler{"probe"}, errorLogFor(logtest.QuietLogger)).Handler
+
+			// Act
+			response := serve(handler, testCase.path)
+
+			// Assert
+			if response.Code != http.StatusOK || response.Body.String() != testCase.want {
+				t.Errorf("%s = %d %q, want 200 %q", testCase.path, response.Code, response.Body, testCase.want)
+			}
+		})
 	}
 }
 
@@ -65,7 +72,7 @@ func TestTheHTTPServerBoundsItsConnectionsAndLogsItsErrors(t *testing.T) {
 	logger, records := logtest.CapturingLogger(slog.LevelError)
 
 	// Act
-	server := newHTTPServer(markerHandler{}, errorLogFor(logger))
+	server := newHTTPServer(markerHandler{}, markerHandler{}, errorLogFor(logger))
 	server.ErrorLog.Print(serverErrorProbe)
 
 	// Assert
@@ -89,22 +96,23 @@ func listeningServerOf(t *testing.T, server drainingServer) listeningServer {
 	return served
 }
 
-func TestTheDrainingServerHasItsListenerGraceAndLogger(t *testing.T) {
-	// The exporter serves on the listener it is given, a shutdown waits the
-	// grace it is given, and the shutdown messages reach the logger that
-	// carries --log-level and --log-format.
+func TestTheDrainingServerHasItsServerListenerGraceAndLogger(t *testing.T) {
+	// The exporter serves the HTTP server it is given on the listener it is
+	// given, a shutdown waits the grace it is given, and the shutdown messages
+	// reach the logger that carries --log-level and --log-format.
 
 	// Arrange
 	logger := logtest.QuietLogger
 	listener := newFakeListener()
+	httpServer := &http.Server{ReadHeaderTimeout: readHeaderTimeout}
 	const grace = 6 * time.Second
 
 	// Act
-	server := newDrainingServer(markerHandler{"metrics"}, listener, logger, errorLogFor(logger), grace)
+	server := newDrainingServer(httpServer, listener, logger, grace)
 
 	// Assert
-	if listeningServerOf(t, server).listener != listener {
-		t.Error("the server does not serve on the given listener")
+	if served := listeningServerOf(t, server); served.Server != httpServer || served.listener != listener {
+		t.Error("the server does not serve the given HTTP server on the given listener")
 	}
 	if server.grace != grace {
 		t.Errorf("grace = %v, want %v", server.grace, grace)
@@ -112,26 +120,6 @@ func TestTheDrainingServerHasItsListenerGraceAndLogger(t *testing.T) {
 	if server.log != logger {
 		t.Error("the server does not log to the given logger")
 	}
-}
-
-func TestTheDrainingServerServesMetricsAndWritesItsErrorsToTheErrorLog(t *testing.T) {
-	// /metrics is the handler the server is given, and the server's own
-	// errors reach the error log it is given, which carries the configured
-	// level and format.
-
-	// Arrange
-	logger, records := logtest.CapturingLogger(slog.LevelError)
-	served := listeningServerOf(t, newDrainingServer(markerHandler{"metrics"}, newFakeListener(), logger, errorLogFor(logger), time.Second))
-
-	// Act
-	metrics := serve(served.Handler, "/metrics").Body.String()
-	served.ErrorLog.Print(serverErrorProbe)
-
-	// Assert
-	if metrics != "metrics" {
-		t.Errorf("/metrics = %q, want the metrics handler's answer", metrics)
-	}
-	assertServerErrorLogged(t, records)
 }
 
 func TestServeUntilSignalReturnsWhatServeFailedWith(t *testing.T) {

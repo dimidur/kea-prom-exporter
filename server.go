@@ -1,7 +1,7 @@
 package main
 
-// Assembling the HTTP server and draining it on a signal. What /metrics
-// answers is scrape_handler.go.
+// Assembling the HTTP server and draining it on a signal. What /metrics and
+// /probe serve is endpoints.go.
 //
 // One reason to change: how the exporter serves and shuts down.
 
@@ -21,14 +21,15 @@ import (
 // indefinitely; a scraper sends its headers at once, so seconds are ample.
 const readHeaderTimeout = 5 * time.Second
 
-// newHTTPServer returns the HTTP server: /metrics is served by metrics, and
-// the server's own errors are logged to errorLog. It sets no write timeout:
-// each /metrics response sets its own, from its scrape's limit.
-func newHTTPServer(metrics http.Handler, errorLog *log.Logger) *http.Server {
+// newHTTPServer returns the HTTP server: /metrics is served by metrics and
+// /probe by probe, and the server's own errors are logged to errorLog. It sets
+// no write timeout: each scrape's response sets its own, from its limit.
+func newHTTPServer(metrics, probe http.Handler, errorLog *log.Logger) *http.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", metrics)
+	mux.Handle("/probe", probe)
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintln(w, "kea-prom-exporter: see /metrics")
+		fmt.Fprintln(w, "kea-prom-exporter: see /metrics, and /probe?target=<name> for each Kea of --targets-file")
 	})
 
 	return &http.Server{
@@ -62,12 +63,11 @@ type drainingServer struct {
 	log        *slog.Logger
 }
 
-// newDrainingServer returns a drainingServer serving metrics on listener,
-// logging to logger and writing the server's own errors to errorLog. A
-// shutdown waits grace for the requests in flight.
-func newDrainingServer(metrics http.Handler, listener net.Listener, logger *slog.Logger, errorLog *log.Logger, grace time.Duration) drainingServer {
+// newDrainingServer returns a drainingServer serving server on listener and
+// logging to logger. A shutdown waits grace for the requests in flight.
+func newDrainingServer(server *http.Server, listener net.Listener, logger *slog.Logger, grace time.Duration) drainingServer {
 	return drainingServer{
-		httpServer: listeningServer{Server: newHTTPServer(metrics, errorLog), listener: listener},
+		httpServer: listeningServer{Server: server, listener: listener},
 		grace:      grace,
 		log:        logger,
 	}

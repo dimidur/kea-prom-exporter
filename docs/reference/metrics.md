@@ -5,6 +5,11 @@ means. How to query them without double-counting is in
 [Querying the metrics](../how-to/query.md); why they are shaped this way, in
 [the metrics explanation](../explanation/metrics.md).
 
+With a [targets file](configuration.md#targets-file), each Kea's metrics are
+at `/probe?target=<name>`, with the names and labels below, and
+`kea_exporter_build_info` stays at `/metrics` with the metrics of the
+exporter's process.
+
 ## Metric table
 
 | metric | type | labels | meaning |

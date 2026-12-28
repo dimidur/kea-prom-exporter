@@ -21,17 +21,22 @@ control socket fully.
   `socket-type: https`. Keep the exporter and Kea on the same trusted segment,
   or on the same host.
 - **A proxy sees the credential** when `HTTP_PROXY` names one in the exporter's
-  environment and `--kea-url` is an `http://` URL of another host. Name Kea in
-  `NO_PROXY`, or use `https://`, which a proxy only passes through.
+  environment and `--kea-url`, or a target's `url`, is an `http://` URL of
+  another host. Name each such Kea in `NO_PROXY`, or use `https://`, which a
+  proxy only passes through.
 - **A redirect is never followed**, so nothing the control socket answers can
   send the credential elsewhere.
+- **A scrape cannot choose where a credential goes.** `/probe?target=<name>`
+  only picks a Kea the targets file lists; any other name, a URL included, is
+  refused and reaches no Kea.
 - **Give Kea a dedicated control-socket account** if your deployment supports
   it, rather than reusing an administrative one.
 
-## Exposure of the metrics endpoint
+## Exposure of the metrics endpoints
 
-`/metrics` carries no credentials, but it does describe your DHCP estate: subnet
-identifiers, pool sizes, lease counts, and HA topology and state. Bind it to an
+`/metrics` and `/probe` carry no credentials, but they do describe your DHCP
+estate: subnet identifiers, pool sizes, lease counts, and HA topology and
+state. With a targets file that is every Kea in it. Bind the exporter to an
 internal address and let your scraper reach it there rather than publishing it.
 
 ## Hardening in the shipped image
@@ -41,9 +46,10 @@ internal address and let your scraper reach it there rather than publishing it.
 - **Runs as uid 65532 (`nonroot`)**, a dedicated identity with its own passwd
   entry rather than the shared `nobody`. Kubernetes `runAsNonRoot` and
   PodSecurity `restricted` accept it without a `securityContext` override.
-  A bind-mounted password file must be readable by that uid.
+  A bind-mounted password file or targets file must be readable by that uid.
 - No capabilities required; the process connects out only to the Kea control
-  socket, or to the proxy its environment names for it, and binds one port.
+  sockets it is configured with, or to the proxy its environment names for
+  them, and binds one port.
 - CI runs `govulncheck` and `gosec` on every push, so a dependency advisory or a
   new unsafe pattern fails the build rather than shipping.
 

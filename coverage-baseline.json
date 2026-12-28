@@ -29,6 +29,12 @@
     "duration.go": {
       "statements": 95
     },
+    "endpoints.go": {
+      "statements": 95
+    },
+    "file_failure.go": {
+      "statements": 95
+    },
     "internal/clocktest/clock.go": {
       "statements": 95
     },
@@ -311,6 +317,9 @@
     "logging.go": {
       "statements": 95
     },
+    "probe_handler.go": {
+      "statements": 95
+    },
     "run.go": {
       "statements": 95
     },
@@ -324,6 +333,12 @@
       "statements": 95
     },
     "server.go": {
+      "statements": 95
+    },
+    "target.go": {
+      "statements": 95
+    },
+    "targets_file.go": {
       "statements": 95
     },
     "toggle.go": {

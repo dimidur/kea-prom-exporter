@@ -66,6 +66,9 @@ func (c *controlURL) Set(value string) error {
 	return nil
 }
 
+// UnmarshalText reads text as Set does, so it never fails either.
+func (c *controlURL) UnmarshalText(text []byte) error { return c.Set(string(text)) }
+
 // String is the URL without its userinfo, or "" when it cannot be used.
 func (c *controlURL) String() string {
 	return c.target.String()
